@@ -148,7 +148,7 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 
     - Run `UserEnvironment` pip freeze via the active interpreter #1678
     - Parse pip versions with a PEP 440 local label (e.g. `torch==2.5.1+cpu`)
-        in `CondaEnvCache`; one such line disabled recompute for the env #PRNUM
+        in `CondaEnvCache`; one such line disabled recompute for the env #1713
 
 - Decoding
 
@@ -185,7 +185,7 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
         #1678
     - Match the v1 recompute environment on required namespaces only, so an
         optional extension loaded in the session (e.g. `ndx-pose`) no longer
-        blocks every recompute attempt #PRNUM
+        blocks every recompute attempt #1713
 
 ## [0.6.0] (Sep 1st 2026)
 
