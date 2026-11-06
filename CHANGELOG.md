@@ -141,6 +141,9 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
+- Orphan checks (`delete_orphans`, `AnalysisNwbfile.get_orphans` and `cleanup`,
+    `IntervalList.cleanup`) no longer raise when a child table shares a
+    secondary attribute with the parent #PRNUM
 
 ### Pipelines
 
