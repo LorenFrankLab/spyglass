@@ -141,6 +141,10 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
+- `convert_dataset_type` keeps a chunked dataset's `maxshape` and leaves the
+    original dataset in place when the dtype conversion fails #PRNUM
+- `_get_peak_amplitude` reads amplitudes at the waveform extractor's
+    `nbefore`, not the window midpoint, for asymmetric windows #PRNUM
 
 ### Pipelines
 
@@ -181,6 +185,11 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     - Split recording and artifact restrictions in merge-id lookup #1678
     - `SpikeSorting.get_sorting` returns a valid zero-unit sorting when no spikes
         #1678
+    - `plot_burst_pair_peaks` handles a single pair and units with more than
+        four channels #PRNUM
+    - Rename `calculate_isi_violation`'s `isi_threshold_s` to
+        `isi_threshold_ms`, since the value is in milliseconds. The old name
+        warns and is removed in a future release #PRNUM
 
 ## [0.6.0] (Sep 1st 2026)
 
