@@ -91,6 +91,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Document admin-only table declaration and MySQL role activation #1678
 - Rewrite the Data Sync notebook for the shared-store workflow, keeping kachery
     in an appendix #1686
+- Fix `Export.md` example calls: `stop_export`, quoted key names, and the
+    `list_file_paths` and `populate_paper` arguments #PRNUM
 
 ### Infrastructure
 
@@ -141,6 +143,12 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
+- Fix `Export` re-export cleanup, which deleted superseded `Export.Table` rows
+    twice and never `Export.File` rows. `File` rows still referenced by
+    `DandiPath` are kept #PRNUM
+- Fix `RestrGraph` cascade abort ("already exists") across a renamed foreign
+    key whose target name the table already has; restrict by the renamed
+    values instead #PRNUM
 
 ### Pipelines
 
