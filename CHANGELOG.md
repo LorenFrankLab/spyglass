@@ -141,6 +141,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
+- Add `spyglass.utils.numerical` validators for integer and finite numeric
+    arguments #XXXX
 
 ### Pipelines
 
