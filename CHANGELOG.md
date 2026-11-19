@@ -142,7 +142,7 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
 - Ingest the test NWB file only for tests that request it, and start the test
-    database on first connection #XXXX
+    database on first connection #1731
 
 ### Pipelines
 
