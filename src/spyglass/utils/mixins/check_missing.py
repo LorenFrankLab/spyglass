@@ -340,6 +340,54 @@ class PathTrackingMixin(BaseMixin):
 
         return n_recovered
 
+    def _update_states(self, tracked, by_path: Dict[str, Dict]) -> int:
+        """Correct the recorded state of findings whose scan state changed.
+
+        A path can move between absences, from `missing` to `empty` once its
+        parent is restored, say. The insert above skips the row it already
+        has, so the state has to be written separately. `run_id` is left
+        alone: it names the run that first recorded the path, which is what
+        `last_covered_run` bounds the absence with.
+
+        Parameters
+        ----------
+        tracked : TrackedPath
+            Declaration being scanned.
+        by_path : dict
+            This run's findings, keyed by path hash.
+
+        Returns
+        -------
+        n_updated : int
+            Rows whose state was corrected.
+        """
+        if not by_path:
+            return 0
+
+        missing_tbl = self._missing_tbl()
+        attr_key = self._attr_key(tracked)
+        # One fetch of the attribute's findings, compared in python. A
+        # restriction naming every hash would be a 17k-term IN clause.
+        recorded = (missing_tbl & attr_key).fetch(
+            "path_hash", "state", as_dict=True
+        )
+
+        n_updated = 0
+        for row in recorded:
+            finding = by_path.get(row["path_hash"])
+            if finding is None or finding["state"] == row["state"]:
+                continue
+            missing_tbl.update1(
+                dict(
+                    attr_key,
+                    path_hash=row["path_hash"],
+                    state=finding["state"],
+                )
+            )
+            n_updated += 1
+
+        return n_updated
+
     def _check_one(self, tracked, run_id, max_workers, verbose=False) -> int:
         """Scan one tracked attribute and record what is absent."""
         pk = list(self.primary_key)
@@ -386,6 +434,7 @@ class PathTrackingMixin(BaseMixin):
         by_path = {finding["path_hash"]: finding for finding in found}
 
         self._missing_tbl().insert(list(by_path.values()), skip_duplicates=True)
+        self._update_states(tracked, by_path)
         self._run_tbl.Coverage().insert1(
             dict(
                 run_id=run_id,

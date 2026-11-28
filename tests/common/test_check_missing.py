@@ -277,6 +277,31 @@ def test_check_missing_records_coverage(
         tracked_table.delete_quick()
 
 
+def test_state_change_updates_the_finding(
+    tracked_table, tracking_tables, tmp_path
+):
+    """A finding's state follows the path; its run_id names the first notice."""
+    _, MissingPath = tracking_tables
+    gone = tmp_path / "gone"
+
+    tracked_table.insert1(dict(holder_id=9, some_path=str(gone)))
+    restr = {"full_table_name": tracked_table.full_table_name}
+    try:
+        tracked_table.check_missing()  # absent
+        first = (MissingPath() & restr).fetch1()
+        assert first["state"] == "missing"
+
+        gone.mkdir()  # present, but holding neither files nor its marker
+        tracked_table.check_missing()
+
+        second = (MissingPath() & restr).fetch1()
+        assert second["state"] == "empty"
+        assert second["run_id"] == first["run_id"]
+    finally:
+        (MissingPath() & restr).delete_quick()
+        tracked_table.delete_quick()
+
+
 def test_last_covered_run_bounds_the_loss(
     tracked_table, tracking_tables, tmp_path
 ):
