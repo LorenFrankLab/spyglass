@@ -22,6 +22,7 @@ STATES = (
     "parent_missing",  # containing directory absent too
     "broken_link",  # symlink outlived its target
     "not_a_dir",  # a file where a directory is declared
+    "not_a_file",  # a directory where a file is declared
     "denied",  # unreadable, so presence is unknown
 )
 
@@ -104,10 +105,17 @@ class PathScanner:
         except KeyError:
             return str(st.st_uid)
 
-    def _walk(self, path: str) -> Tuple[int, int]:
-        """Return the file count and total bytes under a directory."""
+    def _walk(self, path: str) -> Tuple[int, int, bool]:
+        """Return the file count, total bytes, and whether listing failed.
+
+        `os.walk` swallows a listing error and yields nothing for that
+        directory, so without `onerror` an unreadable directory is
+        indistinguishable from an empty one.
+        """
         n_files = size = 0
-        for root, _, files in os.walk(path):
+        failures = []
+
+        for root, _, files in os.walk(path, onerror=failures.append):
             for name in files:
                 st, _ = self._lstat(os.path.join(root, name))
                 if st is None:
@@ -115,8 +123,9 @@ class PathScanner:
                 n_files += 1
                 size += st.st_size
                 if n_files >= self.WALK_CAP:
-                    return n_files, size
-        return n_files, size
+                    return n_files, size, bool(failures)
+
+        return n_files, size, bool(failures)
 
     def _is_whole(self, path: str) -> bool:
         """Return whether a directory holds one of its markers."""
@@ -160,14 +169,20 @@ class PathScanner:
             return dict(found, state="broken_link")
 
         if self.kind == "file":
+            if not os.path.isfile(path):
+                return dict(found, state="not_a_file")
             return dict(found, state="ok", n_files=1, size_bytes=st.st_size)
 
         if not os.path.isdir(path):
             return dict(found, state="not_a_dir", size_bytes=st.st_size)
 
-        n_files, size = self._walk(path)
+        n_files, size, unlistable = self._walk(path)
 
-        if n_files == 0:
+        if unlistable:
+            # An unreadable directory reads as empty, so classify by the
+            # listing failure rather than by the count it produced
+            state = "denied"
+        elif n_files == 0:
             state = "empty"
         elif not self._is_whole(path):
             state = "partial"

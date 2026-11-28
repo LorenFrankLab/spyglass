@@ -145,6 +145,26 @@ def test_scan_denied(scan, mixin_mod, tmp_path):
         os.chmod(blocked, 0o755)
 
 
+def test_scan_unlistable_dir_is_denied(scan, tmp_path):
+    """A directory that cannot be listed is denied, not empty."""
+    blocked = tmp_path / "blocked"
+    blocked.mkdir()
+    (blocked / "flag").write_text("x")
+    os.chmod(blocked, 0o000)
+    try:
+        assert scan(blocked, markers=("flag",))["state"] == "denied"
+    finally:
+        os.chmod(blocked, 0o755)
+
+
+def test_scan_not_a_file(scan, mixin_mod, tmp_path):
+    """A directory where a file is declared is not_a_file, and a loss."""
+    target = tmp_path / "d"
+    target.mkdir()
+    assert scan(target, kind="file")["state"] == "not_a_file"
+    assert "not_a_file" in mixin_mod.LOST_STATES
+
+
 # ============================== TrackedPath ==================================
 
 
