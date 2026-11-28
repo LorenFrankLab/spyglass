@@ -410,6 +410,54 @@ class TestCleanupAndRegistry:
             ).delete_quick()
             AnalysisRegistry.clear_cache()
 
+    def test_hyphenated_prefix_is_supported(
+        self, analysis_registry, dj_conn, common, teardown
+    ):
+        """A prefix carrying a hyphen resolves, and blocks and unblocks.
+
+        MySQL reads an unquoted `a-b.c` as arithmetic, so the trigger DDL is
+        where such a prefix fails rather than at lookup.
+        """
+        from spyglass.utils.dj_mixin import SpyglassAnalysis
+
+        Nwbfile = common.common_nwbfile.Nwbfile  # noqa: F841
+        full_name = "`hyph-test_nwbfile`.`analysis_nwbfile`"
+        # Another test may not have set it, so this does not assume a value
+        original = dj.config["custom"].get("database.prefix")
+        dj.config["custom"]["database.prefix"] = "hyph-test"
+        schema = dj.schema("hyph-test_nwbfile")
+
+        try:
+
+            @schema
+            class AnalysisNwbfile(SpyglassAnalysis, dj.Manual):
+                definition = (
+                    """This definition is managed by SpyglassAnalysis"""
+                )
+
+            assert AnalysisNwbfile.full_table_name == full_name
+
+            # DataJoint skips declaration when the table already exists, and
+            # with it the registration, so a reused container would otherwise
+            # find no entry. insert1 returns the existing row unchanged.
+            analysis_registry.insert1(full_name)
+            assert analysis_registry.get_class(full_name) is not None
+
+            analysis_registry.block_new_inserts()
+            assert analysis_registry._block_exists(full_name)
+            analysis_registry.unblock_new_inserts()
+            assert not analysis_registry._block_exists(full_name)
+        finally:
+            if original is None:
+                dj.config["custom"].pop("database.prefix", None)
+            else:
+                dj.config["custom"]["database.prefix"] = original
+            if teardown:  # the row and the table retire together
+                (
+                    analysis_registry & {"full_table_name": full_name}
+                ).delete_quick()
+                schema.drop(force=True)
+
     @pytest.mark.slow
     def test_orphan_detection_across_tables(
         self,

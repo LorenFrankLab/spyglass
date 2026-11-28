@@ -38,7 +38,7 @@ WHERE TRIGGER_SCHEMA = '{database}'
 """
 
 SQL_BLOCK_TEMPLATE = """
-CREATE TRIGGER {database}.{trigger}
+CREATE TRIGGER `{database}`.`{trigger}`
 BEFORE INSERT ON {table}
 FOR EACH ROW
 BEGIN
@@ -351,8 +351,10 @@ class AnalysisRegistry(BaseMixin, dj.Manual):
         if suffix != "nwbfile":
             err = f"Database suffix must be 'nwbfile': {suffix}"
 
-        # Validate prefix (alphanumeric and underscore only)
-        if not re.match(r"^[a-z0-9_]+$", prefix, re.IGNORECASE):
+        # Hyphen is admitted for schemas that predate the convention. Every
+        # identifier built from a prefix must then be backticked, because
+        # MySQL parses an unquoted `a-b.c` as arithmetic.
+        if not re.match(r"^[a-z0-9_-]+$", prefix, re.IGNORECASE):
             err = f"Invalid prefix format: {prefix}"
 
         if raise_err and err is not None:
@@ -748,7 +750,7 @@ class AnalysisRegistry(BaseMixin, dj.Manual):
                 database, trigger = self._get_block_info(table)
                 if not self._block_exists(table):
                     continue
-                dj.conn().query(f"DROP TRIGGER {database}.{trigger};")
+                dj.conn().query(f"DROP TRIGGER `{database}`.`{trigger}`;")
             except Exception as e:
                 errors.append(f"Failed to unblock {table}: {e}")
 
