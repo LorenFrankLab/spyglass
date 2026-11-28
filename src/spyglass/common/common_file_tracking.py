@@ -15,10 +15,6 @@ from spyglass.utils import SpyglassAnalysis, logger
 
 schema = dj.Schema("common_file_tracking")
 
-# TEMPORARY: the check_missing tables sit on a personal prefix while the
-# design settles. Fold into `schema` before merge.
-schema2 = dj.Schema("claude_missing")
-
 
 @schema
 class AnalysisFileIssues(dj.Manual):
@@ -515,7 +511,7 @@ class AnalysisFileIssues(dj.Manual):
         return ret or []
 
 
-@schema2
+@schema
 class CheckMissingRun(dj.Manual):
     """One `check_missing` pass over the tables that declare tracked paths."""
 
@@ -734,7 +730,7 @@ class CheckMissingRun(dj.Manual):
         )
 
 
-@schema2
+@schema
 class MissingPath(dj.Manual):
     """A tracked path that was absent or unreadable when a run looked.
 
