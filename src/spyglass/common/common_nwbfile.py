@@ -478,8 +478,11 @@ class AnalysisRegistry(BaseMixin, dj.Manual):
         # Create enhanced class
         cls = self._create_class(full_name)
 
-        # Cache it
-        self._class_cache[full_name] = cls
+        # Cache only a resolved class. Caching the None would outlive the
+        # condition that caused it, so declaring the table mid-session would
+        # not take effect.
+        if cls is not None:
+            self._class_cache[full_name] = cls
 
         return cls
 

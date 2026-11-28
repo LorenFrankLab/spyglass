@@ -932,8 +932,8 @@ def test_unblock_new_inserts_skips_absent_and_aggregates_drop_errors(
     assert "Failed to unblock broken_two: second drop failed" in error
     assert checked == tables
     assert drops == [
-        "DROP TRIGGER db.present_trigger;",
-        "DROP TRIGGER db.broken_one_trigger;",
-        "DROP TRIGGER db.broken_two_trigger;",
-        "DROP TRIGGER db.after_trigger;",
+        "DROP TRIGGER `db`.`present_trigger`;",
+        "DROP TRIGGER `db`.`broken_one_trigger`;",
+        "DROP TRIGGER `db`.`broken_two_trigger`;",
+        "DROP TRIGGER `db`.`after_trigger`;",
     ]
