@@ -9,6 +9,7 @@ from datajoint.hash import uuid_from_file
 from datajoint.logging import logger as dj_logger
 from tqdm import tqdm
 
+from spyglass.common.check_missing import check_one, refresh_one
 from spyglass.common.common_nwbfile import AnalysisRegistry
 from spyglass.settings import test_mode
 from spyglass.utils import SpyglassAnalysis, logger
@@ -558,45 +559,35 @@ class CheckMissingRun(dj.Manual):
         """
         self.update1(dict(run_id=run_id, finished=datetime.now()))
 
-    @staticmethod
-    def _import_declaring_modules() -> None:
-        """Import the modules that declare tracked paths.
-
-        A table registers itself when its module is imported, so something
-        has to do the importing. A module missing here is missing from
-        `Coverage` too, which reads as uncovered rather than as clean.
-        """
-        import spyglass.behavior.v1.moseq  # noqa: F401
-        import spyglass.position.v1.position_dlc_model  # noqa: F401
-        import spyglass.position.v1.position_dlc_pose_estimation  # noqa: F401
-        import spyglass.position.v1.position_dlc_project  # noqa: F401
-        import spyglass.spikesorting.v0.spikesorting_curation  # noqa: F401
-        import spyglass.spikesorting.v0.spikesorting_recording  # noqa: F401
-        import spyglass.spikesorting.v0.spikesorting_sorting  # noqa: F401
-
     def _scheduled(self, only: Optional[List[str]] = None) -> List:
-        """Return the tables to scan, smallest first.
+        """Return the declarations to scan, cheapest table first.
 
         Parameters
         ----------
         only : list of str, optional
-            Class names to keep. Default all registered.
+            Keep declarations matching these labels or table names. Default
+            all of `check_missing.TRACKED`.
 
         Returns
         -------
-        tables : list
-            Declaring tables ordered by row count, so the cheap ones report
-            before a 200k-row walk starts.
+        tracked : list of TrackedPath
+            Ordered by the declaring table's row count, so the cheap ones
+            report before a 200k-row walk starts.
         """
-        from spyglass.utils.mixins import PathTrackingMixin
+        from spyglass.common.check_missing import declarations
 
-        self._import_declaring_modules()
-        tables = PathTrackingMixin.tracking_tables()
+        tracked = declarations(only)
+        reachable = [t for t in tracked if t.reachable]
 
-        if only:
-            tables = [t for t in tables if t.__class__.__name__ in only]
+        if skipped := [t.label for t in tracked if t not in reachable]:
+            logger.warning(
+                "Skipping declarations whose table is absent here: "
+                + ", ".join(skipped)
+            )
 
-        return sorted(tables, key=len)
+        counted = [(len(t.table), t) for t in reachable]
+
+        return [tracked for _, tracked in sorted(counted, key=lambda c: c[0])]
 
     def run_all(
         self,
@@ -604,7 +595,7 @@ class CheckMissingRun(dj.Manual):
         max_workers: int = 32,
         verbose: bool = True,
     ) -> Optional[int]:
-        """Scan every table that declares tracked paths, under one run.
+        """Scan every declaration in `check_missing.TRACKED`, under one run.
 
         One run across all tables, so `MissingPath.last_covered_run`
         compares like with like.
@@ -612,7 +603,7 @@ class CheckMissingRun(dj.Manual):
         Parameters
         ----------
         only : list of str, optional
-            Limit to these table class names. Default all registered.
+            Limit to declarations matching these names. Default all.
         max_workers : int, optional
             Threads used to stat paths. Default 16.
         verbose : bool, optional
@@ -621,33 +612,34 @@ class CheckMissingRun(dj.Manual):
         Returns
         -------
         run_id : int or None
-            The run recorded, or None when no table matched.
+            The run recorded, or None when no declaration matched.
         """
         scheduled = self._scheduled(only)
         if not scheduled:
-            logger.error(f"No declaring table matched {only}")
+            logger.error(f"No declaration matched {only}")
             return None
 
         run_id = self.open()
-        logger.info(f"check_missing run {run_id}: {len(scheduled)} tables")
+        logger.info(
+            f"check_missing run {run_id}: {len(scheduled)} declarations"
+        )
 
         try:
-            for tbl in scheduled:
-                name = tbl.__class__.__name__
+            for tracked in scheduled:
                 try:
-                    counts = tbl.check_missing(
+                    n_missing = check_one(
+                        tracked,
                         run_id=run_id,
                         max_workers=max_workers,
                         verbose=verbose,
                     )
                 except Exception as err:  # one table must not end the run
                     logger.error(
-                        f"{name} failed, leaving its coverage absent: "
-                        f"{type(err).__name__}: {err}"
+                        f"{tracked.label} failed, leaving its coverage "
+                        f"absent: {type(err).__name__}: {err}"
                     )
                     continue
-                for attr, n_missing in counts.items():
-                    logger.info(f"  {name}.{attr}: {n_missing} missing")
+                logger.info(f"  {tracked.label}: {n_missing} missing")
         finally:
             self.close(run_id)
 
@@ -675,7 +667,7 @@ class CheckMissingRun(dj.Manual):
         Parameters
         ----------
         only : list of str, optional
-            Limit to these table class names. Default all registered.
+            Limit to declarations matching these names. Default all.
         max_workers : int, optional
             Threads used to stat paths. Default 16.
         verbose : bool, optional
@@ -688,14 +680,14 @@ class CheckMissingRun(dj.Manual):
         """
         n_recovered = 0
 
-        for tbl in self._scheduled(only):
+        for tracked in self._scheduled(only):
             try:
-                n_recovered += tbl.refresh_missing(
-                    max_workers=max_workers, verbose=verbose
+                n_recovered += refresh_one(
+                    tracked, max_workers=max_workers, verbose=verbose
                 )
             except Exception as err:
                 logger.error(
-                    f"{tbl.__class__.__name__} refresh failed: "
+                    f"{tracked.label} refresh failed: "
                     f"{type(err).__name__}: {err}"
                 )
 
@@ -767,7 +759,7 @@ class MissingPath(dj.Manual):
 
         Excludes unreadable paths, where presence is unknown.
         """
-        from spyglass.utils.mixins.check_missing import LOST_STATES
+        from spyglass.common.check_missing import LOST_STATES
 
         return self & [{"state": state} for state in LOST_STATES]
 
