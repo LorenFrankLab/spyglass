@@ -1,9 +1,7 @@
 """Declarations and disk scanning for paths a table stores as a varchar.
 
-The declarations are data, not code: a scan reads each table through
-`dj.FreeTable`, so no declaring module is imported and the scan runs in an
-environment without deeplabcut or spikeinterface. A new tracked path is a
-`TrackedPath` entry in `TRACKED`, with no table-side declaration.
+A scan reads each table through `dj.FreeTable`, importing no declaring
+module. A new tracked path is a `TrackedPath` entry in `TRACKED`.
 """
 
 import os
@@ -90,8 +88,7 @@ class TrackedPath:
     def reachable(self) -> bool:
         """Return whether the declaring table exists for this connection.
 
-        A site that never ran the pipeline has no schema for it, which makes
-        the declaration inapplicable here rather than a failure.
+        A site that never ran the pipeline has no such schema.
         """
         database, table = self.full_table_name.replace("`", "").split(".")
 
@@ -101,8 +98,8 @@ class TrackedPath:
         )
 
 
-# Every varchar path a table stores. Verified against information_schema:
-# `moseq_v1`.`__moseq_model` also exists and is not the live table.
+# Every varchar path a table stores. `moseq_v1`.`__moseq_model` also
+# exists and is not the live table.
 TRACKED = (
     TrackedPath(
         "`spikesorting_sorting`.`__spike_sorting`",
@@ -320,9 +317,7 @@ def _attr_key(tracked: TrackedPath) -> dict:
 def _excluded_keys(tracked: TrackedPath, pk: List[str]) -> set:
     """Return the key tuples this declaration's exclusion skips.
 
-    Reports none rather than failing: the excluding table may be unreachable
-    for the account running the scan, and an exclusion that cannot be read
-    costs findings that are explained elsewhere rather than a lost run.
+    Reports none when the excluding table cannot be read.
     """
     if tracked.exclude is None:
         return set()
@@ -346,11 +341,9 @@ def _excluded_keys(tracked: TrackedPath, pk: List[str]) -> set:
 def _update_states(tracked: TrackedPath, by_path: Dict[str, Dict]) -> int:
     """Correct the recorded state of findings whose scan state changed.
 
-    A path can move between absences, from `missing` to `empty` once its
-    parent is restored, say. The insert skips the row it already has, so the
-    state has to be written separately. `run_id` is left alone: it names the
-    run that first recorded the path, which is what `last_covered_run`
-    bounds the absence with.
+    A path moves between absences, `missing` to `empty` once its parent is
+    restored. `run_id` keeps naming the run that first recorded the path,
+    which is the absence `last_covered_run` bounds.
 
     Parameters
     ----------
@@ -370,8 +363,8 @@ def _update_states(tracked: TrackedPath, by_path: Dict[str, Dict]) -> int:
         return 0
 
     attr_key = _attr_key(tracked)
-    # One fetch of the attribute's findings, compared in python. A
-    # restriction naming every hash would be a 17k-term IN clause.
+    # One fetch of the attribute's findings, compared in python:
+    # restricting by hash is a 17k-term IN clause at this scale
     recorded = (MissingPath() & attr_key).fetch(
         "path_hash", "state", as_dict=True
     )

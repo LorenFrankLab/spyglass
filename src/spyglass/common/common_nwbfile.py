@@ -351,9 +351,8 @@ class AnalysisRegistry(BaseMixin, dj.Manual):
         if suffix != "nwbfile":
             err = f"Database suffix must be 'nwbfile': {suffix}"
 
-        # Hyphen is admitted for schemas that predate the convention. Every
-        # identifier built from a prefix must then be backticked, because
-        # MySQL parses an unquoted `a-b.c` as arithmetic.
+        # A prefix may carry a hyphen, so every identifier built from one
+        # is backticked: MySQL reads an unquoted `a-b.c` as arithmetic
         if not re.match(r"^[a-z0-9_-]+$", prefix, re.IGNORECASE):
             err = f"Invalid prefix format: {prefix}"
 
@@ -478,9 +477,8 @@ class AnalysisRegistry(BaseMixin, dj.Manual):
         # Create enhanced class
         cls = self._create_class(full_name)
 
-        # Cache only a resolved class. Caching the None would outlive the
-        # condition that caused it, so declaring the table mid-session would
-        # not take effect.
+        # Cache only a resolved class, so an entry resolves once its
+        # table is declared
         if cls is not None:
             self._class_cache[full_name] = cls
 
@@ -523,10 +521,8 @@ class AnalysisRegistry(BaseMixin, dj.Manual):
     def all_classes_strict(self) -> List[SpyglassAnalysis]:
         """Return every registered analysis table, or raise if one is unresolved.
 
-        For callers that delete files. An unresolved entry contributes no
-        tracked paths, so its files read as untracked and become deletion
-        candidates, which no ratio guard catches at a few thousand files
-        against millions.
+        For callers that delete files, where an unresolved entry's files
+        read as untracked.
 
         Returns
         -------
@@ -559,8 +555,8 @@ class AnalysisRegistry(BaseMixin, dj.Manual):
     def all_classes(self) -> List[SpyglassAnalysis]:
         """Return all registered analysis table class objects, initialized.
 
-        For monitoring, which should report on what it can reach. A caller
-        that deletes files wants `all_classes_strict` instead.
+        For monitoring. A caller that deletes files wants
+        `all_classes_strict`.
 
         Returns
         -------
@@ -990,9 +986,8 @@ class AnalysisNwbfile(SpyglassAnalysis, dj.Manual):
 
         registry = AnalysisRegistry()
 
-        # Before any trigger, so a refusal here installs nothing. An entry
-        # this registry cannot resolve contributes no tracked paths, which
-        # would offer its files up for deletion.
+        # Resolve before any trigger, so a refusal installs nothing: an
+        # unresolved entry's files read as untracked
         custom_tables = registry.all_classes_strict()
 
         # Stays OUTSIDE the try. Moving it inside would let a partial

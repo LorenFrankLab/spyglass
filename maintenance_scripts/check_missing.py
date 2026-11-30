@@ -26,9 +26,7 @@ from spyglass.common.common_file_tracking import (
 def uncovered(run_id: int) -> list:
     """Return the declarations this run was expected to reach and did not.
 
-    A declaration whose table does not exist on this server is left out: a
-    site that never ran a pipeline has no schema for it, which is not a gap
-    in the run.
+    A declaration whose table does not exist on this server is left out.
 
     Parameters
     ----------
@@ -122,8 +120,6 @@ def main() -> int:
     -------
     status : int
         1 when the run reached nothing, or left a declaration uncovered.
-        A partial run is reported, because an attribute with no `Coverage`
-        row has unknown losses rather than none.
     """
     run_id = CheckMissingRun().run_all(verbose=False)
 
@@ -137,8 +133,7 @@ def main() -> int:
     body = format_summary(run_id, newly, outstanding, missed)
     print(body)
 
-    # Write when the run is worth reading: a new loss, or a gap in coverage.
-    # A run that finds the same losses as the last reports nothing.
+    # Write when the run is worth reading: a new loss, or a gap in coverage
     out_path = os.environ.get("CHECK_MISSING_OUT")
     if out_path and (newly or missed):
         with open(out_path, "w") as out_file:

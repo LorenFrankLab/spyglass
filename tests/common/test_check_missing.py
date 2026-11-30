@@ -222,7 +222,7 @@ def test_tracked_path_rejects_markers_on_file(cm_mod):
 
 
 def test_tracked_path_rejects_unquoted_name(cm_mod):
-    """An unquoted name would break a hyphenated or reserved identifier."""
+    """A declaration's table name must be quoted."""
     with pytest.raises(ValueError, match="must be quoted"):
         cm_mod.TrackedPath("a.b", "some_path")
 

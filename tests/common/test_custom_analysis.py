@@ -415,9 +415,8 @@ class TestCleanupAndRegistry:
     ):
         """Strict resolution raises where the lenient property skips.
 
-        An unresolved entry tracks no files, so cleanup would read its files
-        as untracked. The failed lookup also stays out of the class cache,
-        which would otherwise outlive the condition that caused it.
+        An unresolved entry tracks no files, so cleanup reads its files as
+        untracked. The failed lookup stays out of the class cache.
         """
         from spyglass.common.common_nwbfile import AnalysisRegistry
 
@@ -470,9 +469,8 @@ class TestCleanupAndRegistry:
 
             assert AnalysisNwbfile.full_table_name == full_name
 
-            # DataJoint skips declaration when the table already exists, and
-            # with it the registration, so a reused container would otherwise
-            # find no entry. insert1 returns the existing row unchanged.
+            # DataJoint skips declaration, and with it registration, when
+            # the table exists; insert1 returns the existing row unchanged
             analysis_registry.insert1(full_name)
             assert analysis_registry.get_class(full_name) is not None
 
