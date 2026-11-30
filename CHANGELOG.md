@@ -134,10 +134,13 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     for a new `kachery-legacy` extra #1686
 - Add `digest_file` to return several digests of a file's raw bytes in one read
     #1686
+- Optimize `RestrGraph` generation during export #1673
+- Export logs an unrestricted fetch of a shared table as keys. #1673
+- Export a key whose value holds `%`. #1673
 - Warn users on dirty installs #1601
-    - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
-        logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`,
-        so each row carries its own recompute selections.
+- `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
+    logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
+    each row carries its own recompute selections. #1601
 
 ### Pipelines
 
