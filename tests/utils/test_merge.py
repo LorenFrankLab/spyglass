@@ -1246,6 +1246,58 @@ def test_string_restrict_between_part_field(merge_repro):
     )
 
 
+# ------------- string restrictions spanning parts (item 15) -----------------
+
+
+def test_string_restrict_list_scoped_to_part(merge_repro):
+    """Each string in an OrList applies only to the parts that can hold it."""
+    M = merge_repro["MergeRepro"]()
+    assert len(M & ["a_id = 1", "b_id = 1"]) == 2, (
+        "A list of part-only strings went to every part whole, so each part "
+        "raised on the column it lacks and was dropped."
+    )
+
+
+def test_string_restrict_not_is_set_complement(merge_repro):
+    """Not() over a string matches the dict form: the set complement."""
+    M = merge_repro["MergeRepro"]()
+    matching = len(M & "a_id = 1")
+    complement = len(M - "a_id = 1")
+    assert matching + complement == len(M), (
+        f"'a_id = 1' matched {matching} rows and its Not matched "
+        f"{complement}, which must sum to {len(M)}. A part lacking a_id has "
+        "no row to exclude, so it belongs to the complement whole, as it "
+        "does for dj.Not on a dict."
+    )
+
+
+def test_string_restrict_spanning_parts_raises(merge_repro):
+    """One string naming columns no single part has raises, not selects 0."""
+    M = merge_repro["MergeRepro"]()
+    with pytest.raises(
+        dj.errors.DataJointError, match="No part table has every column"
+    ):
+        len(M & "a_id = 1 OR b_id = 1")
+
+
+def test_string_restrict_source_and_part_field_raises(merge_repro):
+    """A string mixing master `source` with a part column raises."""
+    M = merge_repro["MergeRepro"]()
+    with pytest.raises(
+        dj.errors.DataJointError, match="No part table has every column"
+    ):
+        len(M & 'source = "SourceA" AND a_id = 1')
+
+
+def test_string_restrict_split_form_works(merge_repro):
+    """The split the error message recommends resolves correctly."""
+    M = merge_repro["MergeRepro"]()
+    assert len((M & {"source": "SourceA"}) & "a_id = 1") == 1, (
+        "The raise tells the caller to split a spanning string into a source "
+        "dict and a column string; that form must work."
+    )
+
+
 # ------------- delete_upstream atomicity (item 7) ---------------------------
 
 

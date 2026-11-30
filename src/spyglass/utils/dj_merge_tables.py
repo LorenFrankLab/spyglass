@@ -168,16 +168,16 @@ class Merge(ExportMixin, dj.Manual):
     def _restriction_for_part(cls, restriction, part, lenient=False):
         """Rewrite a restriction so each leaf applies to one part table.
 
-        A dict naming a column the part lacks, or a ``source`` naming a
-        different part, becomes ``False``. A ``Not`` over a part-only column
-        therefore gives the set complement: parts lacking that column
-        contribute all of their rows.
+        A dict or string naming a column the part lacks, or a ``source``
+        naming a different part, becomes ``False``. A ``Not`` over a
+        part-only column therefore gives the set complement: parts lacking
+        that column contribute all of their rows.
 
         Parameters
         ----------
         restriction : dict, str, list, AndList, Not, or QueryExpression
-            Restriction to rewrite. Only dict leaves are rewritten; others
-            pass through so DataJoint applies them unchanged.
+            Restriction to rewrite. Dict and string leaves are rewritten;
+            others pass through so DataJoint applies them unchanged.
         part : dj.Table
             Part table to rewrite the restriction for.
         lenient : bool
@@ -207,7 +207,9 @@ class Merge(ExportMixin, dj.Manual):
         Parameters
         ----------
         restriction : dict, str, list, AndList, Not, or QueryExpression
-            Restriction to rewrite. Only dict leaves are rewritten.
+            Restriction to rewrite. Dict and string leaves are rewritten to
+            ``False`` when they name a column the target lacks; others pass
+            through for DataJoint to apply unchanged.
         names : set of str
             Column names the target has.
         source_name : str
@@ -240,6 +242,10 @@ class Merge(ExportMixin, dj.Manual):
                     k: v for k, v in restriction.items() if k in names
                 }
             return restriction or True
+        if isinstance(restriction, str) and not lenient:
+            columns = {c.lower() for c in extract_column_names(restriction)}
+            lowered = {n.lower() for n in names}
+            return restriction if columns <= lowered else False
         if isinstance(restriction, dj.condition.AndList):  # before list check
             return dj.AndList(recurse(item) for item in restriction)
         if isinstance(restriction, cls._COMPOSITE_RESTRICTION_TYPES):
@@ -350,7 +356,8 @@ class Merge(ExportMixin, dj.Manual):
         DataJointError
             If no extracted name belongs to the master or any part table.
             A name unknown alongside a known one is left to DataJoint, as
-            unknown dict keys are.
+            unknown dict keys are. Also if no single part table has every
+            known name, since each part receives the string whole.
         """
         fields = {f.lower() for f in extract_column_names(restriction)}
         if not fields:
@@ -362,7 +369,19 @@ class Merge(ExportMixin, dj.Manual):
                 "the merge master or any part table."
             )
         part_only = {f.lower() for f in self._get_part_only_fields()}
-        return bool(fields & part_only)
+        if not fields & part_only:
+            return False
+        named = fields & known
+        if not any(
+            named <= {n.lower() for n in part.heading.names}
+            for part in self.parts(as_objects=True)
+        ):
+            raise DataJointError(
+                f"No part table has every column in {restriction!r}. A "
+                "string restriction is applied to each part on its own. "
+                "Split it, e.g. T & {'source': 'X'} & 'col = 1'."
+            )
+        return True
 
     def _resolve_top_restriction(self):
         """Express self's restriction on merge_id alone, for part resolution.

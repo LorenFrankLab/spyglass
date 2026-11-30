@@ -157,9 +157,18 @@ known key at all raises.
     through parts. A restriction naming no known column raises; an unknown name
     alongside a known one is left to DataJoint, as with dict keys.
 
-    A string restriction applies to the parts that have the named column; parts
-    without it are dropped. This differs from `dj.Not` on a dict, which returns the
-    set complement.
+    A string leaf applies to the parts that have the columns it names, and selects
+    no rows from the others, so a list of strings and `dj.Not` over a string select
+    the same rows as the equivalent dict forms.
+
+    Each part receives the string whole, so one string naming columns that no single
+    part has raises rather than selecting nothing. Give `source` as a dict and keep
+    part columns in the string:
+
+    ```python
+    MergeTable & 'source = "SourceA" AND part_field = 1'  # raises
+    MergeTable & {"source": "SourceA"} & "part_field = 1"  # use this
+    ```
 
 !!! note "Composite and negated restrictions"
 
@@ -316,6 +325,10 @@ Restricting
     known key raises.
 - `NOT IN`, `BETWEEN`, backtick-quoted names and function calls in a string
     restriction resolve through the parts.
+- A string leaf selects no rows from a part lacking the columns it names, so
+    lists of strings and `dj.Not` over a string match the dict forms. One string
+    naming columns that no single part has raises, because each part receives
+    the string whole.
 - `&` resolves part-table fields when it is evaluated, so a stored query is a
     snapshot.
 
