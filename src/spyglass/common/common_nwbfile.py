@@ -520,9 +520,47 @@ class AnalysisRegistry(BaseMixin, dj.Manual):
 
         return self._get_tbl_from_name(key["full_table_name"])
 
+    def all_classes_strict(self) -> List[SpyglassAnalysis]:
+        """Return every registered analysis table, or raise if one is unresolved.
+
+        For callers that delete files. An unresolved entry contributes no
+        tracked paths, so its files read as untracked and become deletion
+        candidates, which no ratio guard catches at a few thousand files
+        against millions.
+
+        Returns
+        -------
+        class_objs : list of dj.FreeTable
+            Every registered analysis table class object, initialized.
+
+        Raises
+        ------
+        RuntimeError
+            If any registered entry cannot be resolved to a table.
+        """
+        unresolved = {}
+        for name in sorted(set(self.fetch("full_table_name"))):
+            if not self._is_valid_entry(name, raise_err=False):
+                unresolved[name] = "name is not {prefix}_nwbfile"
+            elif self._get_tbl_from_name(name) is None:
+                unresolved[name] = "schema declares no analysis_nwbfile"
+
+        if unresolved:
+            listed = "\n".join(f"  - {k}: {v}" for k, v in unresolved.items())
+            raise RuntimeError(
+                "Refusing to run because these registered analysis tables "
+                f"cannot be resolved:\n{listed}\nDeclare the table, or remove "
+                "its row from AnalysisRegistry."
+            )
+
+        return self.all_classes
+
     @property
     def all_classes(self) -> List[SpyglassAnalysis]:
         """Return all registered analysis table class objects, initialized.
+
+        For monitoring, which should report on what it can reach. A caller
+        that deletes files wants `all_classes_strict` instead.
 
         Returns
         -------
@@ -951,6 +989,12 @@ class AnalysisNwbfile(SpyglassAnalysis, dj.Manual):
         self._info_msg(heading + suffix)
 
         registry = AnalysisRegistry()
+
+        # Before any trigger, so a refusal here installs nothing. An entry
+        # this registry cannot resolve contributes no tracked paths, which
+        # would offer its files up for deletion.
+        custom_tables = registry.all_classes_strict()
+
         # Stays OUTSIDE the try. Moving it inside would let a partial
         # acquisition fall into `finally: unblock_new_inserts()`, which
         # drops EVERY trigger including ones owned by a concurrent run.
@@ -967,7 +1011,6 @@ class AnalysisNwbfile(SpyglassAnalysis, dj.Manual):
             # Inside the try: a throw from get_orphans() previously landed
             # between block and try, leaving insert triggers installed
             # database-wide with no unblock.
-            custom_tables = list(registry.all_classes)
             num_tables = len(custom_tables) + 1  # +1 for common table
             common_orphans = self.get_orphans().proj()
 

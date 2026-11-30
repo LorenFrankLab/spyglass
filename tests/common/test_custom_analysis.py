@@ -410,6 +410,39 @@ class TestCleanupAndRegistry:
             ).delete_quick()
             AnalysisRegistry.clear_cache()
 
+    def test_strict_classes_refuse_an_unresolved_entry(
+        self, analysis_registry, custom_analysis_table
+    ):
+        """Strict resolution raises where the lenient property skips.
+
+        An unresolved entry tracks no files, so cleanup would read its files
+        as untracked. The failed lookup also stays out of the class cache,
+        which would otherwise outlive the condition that caused it.
+        """
+        from spyglass.common.common_nwbfile import AnalysisRegistry
+
+        unresolved = "`unresolvedpre_nwbfile`.`analysis_nwbfile`"
+        analysis_registry.insert1(unresolved)
+        AnalysisRegistry.clear_cache()
+
+        try:
+            with pytest.raises(RuntimeError, match="cannot be resolved"):
+                analysis_registry.all_classes_strict()
+
+            lenient = [t.full_table_name for t in analysis_registry.all_classes]
+            assert unresolved not in lenient
+
+            assert analysis_registry._get_tbl_from_name(unresolved) is None
+            assert unresolved not in AnalysisRegistry._class_cache
+        finally:
+            (analysis_registry & {"full_table_name": unresolved}).delete_quick()
+            AnalysisRegistry.clear_cache()
+
+        resolved = [
+            t.full_table_name for t in analysis_registry.all_classes_strict()
+        ]
+        assert custom_analysis_table.full_table_name in resolved
+
     def test_hyphenated_prefix_is_supported(
         self, analysis_registry, dj_conn, common, teardown
     ):
