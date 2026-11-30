@@ -183,6 +183,8 @@ class SpikeSorting(SpyglassMixin, dj.Computed):
 
     _parallel_make = True
 
+    # Sorts up to mid-2022 wrote `cached.json`, later ones `si_folder.json`.
+    # Testing only the newer name reads 1562 intact folders as partial.
     def make_fetch(self, key: dict):
         """Runs spike sorting on the data and parameters specified by the
         SpikeSortingSelection table and inserts a new entry to SpikeSorting table.

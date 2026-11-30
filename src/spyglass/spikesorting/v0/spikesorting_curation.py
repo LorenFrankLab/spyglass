@@ -636,6 +636,7 @@ class QualityMetrics(SpyglassMixin, dj.Computed):
     object_id: varchar(40) # Object ID for the metrics in NWB file
     """
 
+    # A `_qm.json` file, not a directory
     def make_fetch(self, key):
         """Populate QualityMetrics table with quality metric results.
 

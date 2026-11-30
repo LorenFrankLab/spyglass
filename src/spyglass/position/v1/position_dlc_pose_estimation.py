@@ -42,6 +42,8 @@ class DLCPoseEstimationSelection(SpyglassMixin, dj.Manual):
     """
     log_path = None
 
+    # Every stored `pose_estimation_output_dir` is absolute, despite the
+    # comment above it
     @classmethod
     def get_video_crop(cls, video_path, crop_input=None):
         """

@@ -355,6 +355,140 @@ class TestCleanupAndRegistry:
         custom_name = custom_analysis_table.full_table_name
         assert custom_name in registered_tables, "Custom table not in registry"
 
+    def test_registry_skips_unreachable_table(self, analysis_registry):
+        """A registry entry whose table cannot be resolved is skipped.
+
+        The registry outlives the table it names: a schema can be created
+        without its analysis table, and a schema can be invisible to the
+        account doing the lookup. Neither may break callers that iterate
+        every registered table, such as check_all_files.
+        """
+        from spyglass.common.common_nwbfile import AnalysisRegistry
+
+        unreachable = "`unreachableprefix_nwbfile`.`analysis_nwbfile`"
+        analysis_registry.insert1(unreachable)
+        AnalysisRegistry.clear_cache()
+
+        try:
+            assert analysis_registry.get_class(unreachable) is None
+
+            resolved = [
+                t.full_table_name for t in analysis_registry.all_classes
+            ]
+            assert unreachable not in resolved
+        finally:
+            (
+                analysis_registry & {"full_table_name": unreachable}
+            ).delete_quick()
+            AnalysisRegistry.clear_cache()
+
+    def test_block_inserts_skips_unreachable_table(
+        self, analysis_registry, custom_analysis_table
+    ):
+        """An unreachable registry entry does not stop insert blocking.
+
+        CREATE TRIGGER on an undeclared table errors, which would take the
+        whole cleanup with it.
+        """
+        from spyglass.common.common_nwbfile import AnalysisRegistry
+
+        unreachable = "`unreachableprefix_nwbfile`.`analysis_nwbfile`"
+        analysis_registry.insert1(unreachable)
+        AnalysisRegistry.clear_cache()
+
+        try:
+            analysis_registry.block_new_inserts()
+            blocked = analysis_registry._block_exists(
+                custom_analysis_table.full_table_name
+            )
+            assert blocked, "reachable table was not blocked"
+            assert not analysis_registry._block_exists(unreachable)
+        finally:
+            analysis_registry.unblock_new_inserts()
+            (
+                analysis_registry & {"full_table_name": unreachable}
+            ).delete_quick()
+            AnalysisRegistry.clear_cache()
+
+    def test_strict_classes_refuse_an_unresolved_entry(
+        self, analysis_registry, custom_analysis_table
+    ):
+        """Strict resolution raises where the lenient property skips.
+
+        An unresolved entry tracks no files, so cleanup reads its files as
+        untracked. The failed lookup stays out of the class cache.
+        """
+        from spyglass.common.common_nwbfile import AnalysisRegistry
+
+        unresolved = "`unresolvedpre_nwbfile`.`analysis_nwbfile`"
+        analysis_registry.insert1(unresolved)
+        AnalysisRegistry.clear_cache()
+
+        try:
+            with pytest.raises(RuntimeError, match="cannot be resolved"):
+                analysis_registry.all_classes_strict()
+
+            lenient = [t.full_table_name for t in analysis_registry.all_classes]
+            assert unresolved not in lenient
+
+            assert analysis_registry._get_tbl_from_name(unresolved) is None
+            assert unresolved not in AnalysisRegistry._class_cache
+        finally:
+            (analysis_registry & {"full_table_name": unresolved}).delete_quick()
+            AnalysisRegistry.clear_cache()
+
+        resolved = [
+            t.full_table_name for t in analysis_registry.all_classes_strict()
+        ]
+        assert custom_analysis_table.full_table_name in resolved
+
+    def test_hyphenated_prefix_is_supported(
+        self, analysis_registry, dj_conn, common, teardown
+    ):
+        """A prefix carrying a hyphen resolves, and blocks and unblocks.
+
+        MySQL reads an unquoted `a-b.c` as arithmetic, so the trigger DDL is
+        where such a prefix fails rather than at lookup.
+        """
+        from spyglass.utils.dj_mixin import SpyglassAnalysis
+
+        Nwbfile = common.common_nwbfile.Nwbfile  # noqa: F841
+        full_name = "`hyph-test_nwbfile`.`analysis_nwbfile`"
+        # Another test may not have set it, so this does not assume a value
+        original = dj.config["custom"].get("database.prefix")
+        dj.config["custom"]["database.prefix"] = "hyph-test"
+        schema = dj.schema("hyph-test_nwbfile")
+
+        try:
+
+            @schema
+            class AnalysisNwbfile(SpyglassAnalysis, dj.Manual):
+                definition = (
+                    """This definition is managed by SpyglassAnalysis"""
+                )
+
+            assert AnalysisNwbfile.full_table_name == full_name
+
+            # DataJoint skips declaration, and with it registration, when
+            # the table exists; insert1 returns the existing row unchanged
+            analysis_registry.insert1(full_name)
+            assert analysis_registry.get_class(full_name) is not None
+
+            analysis_registry.block_new_inserts()
+            assert analysis_registry._block_exists(full_name)
+            analysis_registry.unblock_new_inserts()
+            assert not analysis_registry._block_exists(full_name)
+        finally:
+            if original is None:
+                dj.config["custom"].pop("database.prefix", None)
+            else:
+                dj.config["custom"]["database.prefix"] = original
+            if teardown:  # the row and the table retire together
+                (
+                    analysis_registry & {"full_table_name": full_name}
+                ).delete_quick()
+                schema.drop(force=True)
+
     @pytest.mark.slow
     def test_orphan_detection_across_tables(
         self,

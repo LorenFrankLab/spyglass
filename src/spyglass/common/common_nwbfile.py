@@ -21,6 +21,7 @@ from spyglass.common._nwbfile_cleanup import (
 from spyglass.settings import analysis_dir, raw_dir
 from spyglass.utils import SpyglassAnalysis, SpyglassMixin, logger
 from spyglass.utils.dj_helper_fn import get_child_tables
+from spyglass.utils.mixins.base import BaseMixin
 from spyglass.utils.nwb_hash import NwbfileHasher
 from spyglass.utils.nwb_helper_fn import (
     _acquire_nwb_file,
@@ -37,7 +38,7 @@ WHERE TRIGGER_SCHEMA = '{database}'
 """
 
 SQL_BLOCK_TEMPLATE = """
-CREATE TRIGGER {database}.{trigger}
+CREATE TRIGGER `{database}`.`{trigger}`
 BEFORE INSERT ON {table}
 FOR EACH ROW
 BEGIN
@@ -217,7 +218,7 @@ class Nwbfile(SpyglassMixin, dj.Manual):
 
 
 @schema
-class AnalysisRegistry(dj.Manual):
+class AnalysisRegistry(BaseMixin, dj.Manual):
     """Central registry tracking all custom AnalysisNwbfile tables.
 
     This table maintains a record of all team-specific AnalysisNwbfile tables
@@ -350,14 +351,39 @@ class AnalysisRegistry(dj.Manual):
         if suffix != "nwbfile":
             err = f"Database suffix must be 'nwbfile': {suffix}"
 
-        # Validate prefix (alphanumeric and underscore only)
-        if not re.match(r"^[a-z0-9_]+$", prefix, re.IGNORECASE):
+        # A prefix may carry a hyphen, so every identifier built from one
+        # is backticked: MySQL reads an unquoted `a-b.c` as arithmetic
+        if not re.match(r"^[a-z0-9_-]+$", prefix, re.IGNORECASE):
             err = f"Invalid prefix format: {prefix}"
 
         if raise_err and err is not None:
             raise ValueError(err)
 
         return err is None
+
+    def _is_reachable(self, full_table_name: str) -> bool:
+        """Check whether a registered table is declared and visible.
+
+        Parameters
+        ----------
+        full_table_name : str
+            The full table name.
+
+        Returns
+        -------
+        reachable : bool
+            True if the schema exists and declares the table. True for a
+            malformed name, which `_is_valid_entry` reports instead.
+        """
+        try:
+            database, table_name, _, _ = self._parse_table_name(full_table_name)
+        except ValueError:
+            return True
+
+        return (
+            database in dj.list_schemas()
+            and table_name in dj.Schema(database).list_tables()
+        )
 
     @classmethod
     def _create_class(cls, full_name: str) -> type:
@@ -379,18 +405,11 @@ class AnalysisRegistry(dj.Manual):
         type
             Enhanced table class with helper methods
         """
-        database, table_name, prefix, _ = cls._parse_table_name(full_name)
+        _, table_name, prefix, _ = cls._parse_table_name(full_name)
         camel_name = dj.utils.to_camel_case(table_name)
 
-        if (
-            database not in dj.list_schemas()
-            or table_name not in dj.Schema(database).list_tables()
-        ):
-            raise dj.errors.MissingTableError(
-                f"Cannot create class for missing table: {full_name}. "
-                "Ensure the schema is created and you have permissions to it."
-                f"with dj.list_schemas(); dj.Schema({database}).list_tables()"
-            )
+        if not cls()._is_reachable(full_name):
+            return None
 
         class AnalysisMeta(type):
             """Metaclass for custom AnalysisNwbfile classes."""
@@ -458,8 +477,10 @@ class AnalysisRegistry(dj.Manual):
         # Create enhanced class
         cls = self._create_class(full_name)
 
-        # Cache it
-        self._class_cache[full_name] = cls
+        # Cache only a resolved class, so an entry resolves once its
+        # table is declared
+        if cls is not None:
+            self._class_cache[full_name] = cls
 
         return cls
 
@@ -497,20 +518,59 @@ class AnalysisRegistry(dj.Manual):
 
         return self._get_tbl_from_name(key["full_table_name"])
 
-    @property
-    def all_classes(self) -> List[SpyglassAnalysis]:
-        """Return all registered analysis table class objects, initialized.
+    def all_classes_strict(self) -> List[SpyglassAnalysis]:
+        """Return every registered analysis table, or raise if one is unresolved.
+
+        For callers that delete files, where an unresolved entry's files
+        read as untracked.
 
         Returns
         -------
         class_objs : list of dj.FreeTable
-            A list of all registered analysis table class objects.
+            Every registered analysis table class object, initialized.
+
+        Raises
+        ------
+        RuntimeError
+            If any registered entry cannot be resolved to a table.
         """
-        return [
-            self._get_tbl_from_name(key["full_table_name"])()
+        unresolved = {}
+        for name in sorted(set(self.fetch("full_table_name"))):
+            if not self._is_valid_entry(name, raise_err=False):
+                unresolved[name] = "name is not {prefix}_nwbfile"
+            elif self._get_tbl_from_name(name) is None:
+                unresolved[name] = "schema declares no analysis_nwbfile"
+
+        if unresolved:
+            listed = "\n".join(f"  - {k}: {v}" for k, v in unresolved.items())
+            raise RuntimeError(
+                "Refusing to run because these registered analysis tables "
+                f"cannot be resolved:\n{listed}\nDeclare the table, or remove "
+                "its row from AnalysisRegistry."
+            )
+
+        return self.all_classes
+
+    @property
+    def all_classes(self) -> List[SpyglassAnalysis]:
+        """Return all registered analysis table class objects, initialized.
+
+        For monitoring. A caller that deletes files wants
+        `all_classes_strict`.
+
+        Returns
+        -------
+        class_objs : list of dj.FreeTable
+            A list of all registered analysis table class objects. Entries
+            whose table is not declared are skipped.
+        """
+        # `_get_tbl_from_name` returns None for an unreachable table
+        classes = [
+            self._get_tbl_from_name(key["full_table_name"])
             for key in self.fetch(as_dict=True)
             if self._is_valid_entry(key["full_table_name"], raise_err=False)
         ]
+        return [tbl_cls() for tbl_cls in classes if tbl_cls is not None]
 
     @classmethod
     def clear_cache(cls):
@@ -669,6 +729,14 @@ class AnalysisRegistry(dj.Manual):
         # trigger rather than each creating a different prefix of the set.
         tables = sorted(set(self.fetch("full_table_name")))
 
+        # An unreachable table has no insert path to block
+        reachable = [t for t in tables if self._is_reachable(t)]
+        if skipped := [t for t in tables if t not in reachable]:
+            self._warn_msg(
+                "Skipping unreachable registered tables: " + ", ".join(skipped)
+            )
+        tables = reachable
+
         # Inspect every table before any DDL. A pre-existing trigger is either
         # owned by an active cleanup or stale after a failed one; adopting it
         # would let this call later remove a trigger it did not create.
@@ -719,7 +787,7 @@ class AnalysisRegistry(dj.Manual):
                 database, trigger = self._get_block_info(table)
                 if not self._block_exists(table):
                     continue
-                dj.conn().query(f"DROP TRIGGER {database}.{trigger};")
+                dj.conn().query(f"DROP TRIGGER `{database}`.`{trigger}`;")
             except Exception as e:
                 errors.append(f"Failed to unblock {table}: {e}")
 
@@ -917,6 +985,11 @@ class AnalysisNwbfile(SpyglassAnalysis, dj.Manual):
         self._info_msg(heading + suffix)
 
         registry = AnalysisRegistry()
+
+        # Resolve before any trigger, so a refusal installs nothing: an
+        # unresolved entry's files read as untracked
+        custom_tables = registry.all_classes_strict()
+
         # Stays OUTSIDE the try. Moving it inside would let a partial
         # acquisition fall into `finally: unblock_new_inserts()`, which
         # drops EVERY trigger including ones owned by a concurrent run.
@@ -933,7 +1006,6 @@ class AnalysisNwbfile(SpyglassAnalysis, dj.Manual):
             # Inside the try: a throw from get_orphans() previously landed
             # between block and try, leaving insert triggers installed
             # database-wide with no unblock.
-            custom_tables = list(registry.all_classes)
             num_tables = len(custom_tables) + 1  # +1 for common table
             common_orphans = self.get_orphans().proj()
 

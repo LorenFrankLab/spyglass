@@ -26,10 +26,19 @@ if [[ -z "${SPYGLASS_BASE_PATH}"
 fi
 
 source "$SPYGLASS_CONDA_PATH"
+
+# script_utils.sh expands these into its own EMAIL_TEMPLATE when sourced, so
+# set them first. This script's .env names them with the SPYGLASS_ prefix.
+SPACE_EMAIL_SRC="$SPYGLASS_EMAIL_SRC"
+SPACE_EMAIL_PASS="$SPYGLASS_EMAIL_PASS"
+
 source "$SCRIPT_DIR/script_utils.sh"
 SLACK_LOG="$SPYGLASS_LOG"
 
-EMAIL_TEMPLATE=$(cat <<-EOF
+# Named apart from script_utils.sh's three-argument EMAIL_TEMPLATE, which
+# send_email_message uses. One template per caller, since the argument counts
+# differ.
+CRON_FAIL_TEMPLATE=$(cat <<-EOF
 From: "Spyglass" <$SPYGLASS_EMAIL_SRC>
 To: $SPYGLASS_EMAIL_DEST
 Subject: cron fail - $(date "+%Y-%m-%d")
@@ -45,7 +54,7 @@ on_fail() { # $1: error message. Echo message and send as email
     fi
     local error_msg="$1"
     local content
-    content=$(printf "$EMAIL_TEMPLATE" "$error_msg")
+    content=$(printf "$CRON_FAIL_TEMPLATE" "$error_msg")
 
     curl -sS -o /dev/null --ssl-reqd \
       --url "smtps://smtp.gmail.com:465" \
@@ -99,6 +108,22 @@ if $SPYGLASS_CHMOD_FILES; then
   find $SPYGLASS_BASE_PATH -type f -mtime -2 -exec chmod 644 {} \; || \
     { on_fail "Could not chmod new files in $SPYGLASS_BASE_PATH"; exit 1; }
 fi
+
+# Record database-tracked paths missing from disk. Runs before cleanup.py,
+# which exits this script on failure, and does not exit on its own failure.
+CHECK_MISSING_OUT=$(mktemp)
+CHECK_MISSING_OUT="$CHECK_MISSING_OUT" conda_run python \
+  maintenance_scripts/check_missing.py \
+  || on_fail "check_missing.py failed with exit code $?"
+
+if [[ -s "$CHECK_MISSING_OUT" ]]; then # written only when newly recorded
+  send_email_message "$SPYGLASS_EMAIL_DEST" \
+    "spyglass newly missing files $(date '+%Y-%m-%d')" \
+    "$(cat "$CHECK_MISSING_OUT")"
+  send_slack_message "Spyglass newly missing files:
+$(cat "$CHECK_MISSING_OUT")"
+fi
+rm -f "$CHECK_MISSING_OUT"
 
 # Run cleanup script; capture any file issues to a temp file for Slack reporting
 FILE_ISSUES_OUT=$(mktemp)

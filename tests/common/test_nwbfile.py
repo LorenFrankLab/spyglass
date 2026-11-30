@@ -636,6 +636,9 @@ def test_cleanup_coordinates_block_files_database_and_unblock(
     class _Registry:
         all_classes = []
 
+        def all_classes_strict(self):
+            return self.all_classes
+
         def block_new_inserts(self, dry_run):
             events.append("block")
 
@@ -696,6 +699,9 @@ def test_cleanup_refuses_destructive_invalid_plan(common_nwbfile, monkeypatch):
     class _Registry:
         all_classes = []
 
+        def all_classes_strict(self):
+            return self.all_classes
+
         def block_new_inserts(self, dry_run):
             events.append("block")
 
@@ -724,6 +730,9 @@ def test_cleanup_dry_run_warns_and_continues_invalid_plan(
 
     class _Registry:
         all_classes = []
+
+        def all_classes_strict(self):
+            return self.all_classes
 
         def block_new_inserts(self, dry_run):
             events.append("block")
@@ -759,6 +768,9 @@ def test_cleanup_block_failure_does_not_unblock(common_nwbfile, monkeypatch):
     class _Registry:
         all_classes = []
 
+        def all_classes_strict(self):
+            return self.all_classes
+
         def block_new_inserts(self, dry_run):
             raise RuntimeError("block failed")
 
@@ -782,6 +794,9 @@ def test_cleanup_unblock_failure_propagates_after_success(
     class _Registry:
         all_classes = []
 
+        def all_classes_strict(self):
+            return self.all_classes
+
         def block_new_inserts(self, dry_run):
             events.append("block")
 
@@ -800,6 +815,9 @@ def test_cleanup_body_failure_still_unblocks(common_nwbfile, monkeypatch):
 
     class _Registry:
         all_classes = []
+
+        def all_classes_strict(self):
+            return self.all_classes
 
         def block_new_inserts(self, dry_run):
             events.append("block")
@@ -932,8 +950,8 @@ def test_unblock_new_inserts_skips_absent_and_aggregates_drop_errors(
     assert "Failed to unblock broken_two: second drop failed" in error
     assert checked == tables
     assert drops == [
-        "DROP TRIGGER db.present_trigger;",
-        "DROP TRIGGER db.broken_one_trigger;",
-        "DROP TRIGGER db.broken_two_trigger;",
-        "DROP TRIGGER db.after_trigger;",
+        "DROP TRIGGER `db`.`present_trigger`;",
+        "DROP TRIGGER `db`.`broken_one_trigger`;",
+        "DROP TRIGGER `db`.`broken_two_trigger`;",
+        "DROP TRIGGER `db`.`after_trigger`;",
     ]
