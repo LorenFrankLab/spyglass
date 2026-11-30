@@ -1095,6 +1095,89 @@ def test_fetch_key_plus_attr_unpacks(merge_repro):
     assert all("merge_id" in k for k in keys), "KEY entries are key dicts."
 
 
+# ------------------- source restrictions beyond a plain dict (item 16) ------
+
+
+def _not_source_a(merge_repro):
+    """MergeRepro restricted to every part but SourceA."""
+    return merge_repro["MergeRepro"]() & dj.Not({"source": "SourceA"})
+
+
+def test_not_source_restrict_fetch_part_field(merge_repro):
+    """Not(source) must still reach the part it leaves in range."""
+    not_a = _not_source_a(merge_repro)
+    assert len(not_a) == 1, "Test setup: one SourceB row."
+    assert list(not_a.fetch("b_id")) == [1], (
+        "Fetching a SourceB-only column under Not(source) returned nothing; "
+        "the compiled `source` condition reached the parts, which have no "
+        "source column, so every part was dropped."
+    )
+
+
+def test_not_source_restrict_fetch_as_dict(merge_repro):
+    """A no-field fetch under Not(source) returns the rows len() counts."""
+    not_a = _not_source_a(merge_repro)
+    rows = not_a.fetch(as_dict=True)
+    assert len(rows) == len(not_a), (
+        f"fetch(as_dict=True) returned {len(rows)} rows where len() counts "
+        f"{len(not_a)}; the two must agree."
+    )
+
+
+def test_not_source_restrict_get_part_table(merge_repro):
+    """get_part_table() under Not(source) returns the remaining part."""
+    parts = _not_source_a(merge_repro).get_part_table()
+    names = [p.full_table_name for p in parts]
+    assert len(names) == 1 and "source_b" in names[0], (
+        f"get_part_table() returned {names}; Not(source=SourceA) must leave "
+        "the SourceB part, not an empty list."
+    )
+
+
+def test_not_source_restrict_get_parent_table(merge_repro):
+    """get_parent_table() must not return the excluded source's parent."""
+    parent = _not_source_a(merge_repro).get_parent_table()
+    assert "source_b" in parent.full_table_name, (
+        f"get_parent_table() returned {parent.full_table_name} under "
+        "Not(source=SourceA); it must resolve to SourceB's parent, not to "
+        "the table the restriction excludes."
+    )
+
+
+def test_not_source_restrict_delete_upstream_dry_run(merge_repro):
+    """delete_upstream() under Not(source) finds the remaining parent."""
+    tables = _not_source_a(merge_repro).delete_upstream(dry_run=True)
+    names = [t.full_table_name for t in tables]
+    assert len(names) == 1 and "source_b" in names[0], (
+        f"delete_upstream(dry_run=True) returned {names}; it must name "
+        "SourceB's parent, not nothing."
+    )
+
+
+def test_or_source_restrict_reads_both_parts(merge_repro):
+    """An OR of source dicts reads every named part, not just the first."""
+    M = merge_repro["MergeRepro"]()
+    both = M & [{"source": "SourceA"}, {"source": "SourceB"}]
+    assert len(both) == len(M), "Test setup: the OR covers every row."
+    rows = both.fetch(as_dict=True)
+    assert len(rows) == len(M), (
+        f"fetch returned {len(rows)} of {len(M)} rows; the source pre-filter "
+        'read the first `source`="X" in the compiled SQL and kept that '
+        "part alone."
+    )
+
+
+def test_merge_fetch_source_dict_restriction(merge_repro):
+    """merge_fetch resolves a source restriction against the master."""
+    M = merge_repro["MergeRepro"]()
+    got = (M & {"source": "SourceA"}).merge_fetch("a_id")
+    assert sorted(got) == [1, 2], (
+        f"merge_fetch returned {list(got)}; self.restriction holds compiled "
+        "SQL, so a source condition reached parts that have no source "
+        "column and every part was dropped."
+    )
+
+
 # ------------------- NOT IN / NOT LIKE string restrictions (item 5) ---------
 
 

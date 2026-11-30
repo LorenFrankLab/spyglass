@@ -702,12 +702,14 @@ class Merge(ExportMixin, dj.Manual):
         parts_all = cls.parts(as_objects=True)
         # A restriction that assigns a source selects that part alone. Match
         # the whole `source`="X" pattern, which a mere mention of `source`
-        # does not satisfy
+        # does not satisfy. Skip a subquery: its SQL can hold the pattern
+        # inside NOT, OR or a nested query, and it already selects merge_ids.
         source_pattern = f'`{RESERVED_SECONDARY_KEY}`="'
         if (
             not return_empties
             and isinstance(restr_str, str)
             and source_pattern in restr_str
+            and not isinstance(restriction, dj.expression.QueryExpression)
         ):
             source_name = restr_str.split(source_pattern)[1].split('"')[0]
             parts_all = [  # Only look at source part table
@@ -1519,7 +1521,7 @@ class Merge(ExportMixin, dj.Manual):
         self._deprecate("merge_fetch", "(T & restriction).fetch(*attrs)")
         return self._merge_fetch_impl(
             *attrs,
-            restriction=dj.AndList([self.restriction or True, restriction]),
+            restriction=(self & restriction)._resolve_top_restriction(),
             log_export=log_export,
             **kwargs,
         )
@@ -1629,7 +1631,7 @@ class Merge(ExportMixin, dj.Manual):
         ``(T & restriction).get_parent_table()``.
         """
         return self.__class__._merge_restrict_parents_to_tables(
-            restriction=self.restriction or True,
+            restriction=self._resolve_top_restriction(),
             join_master=join_master,
             multi_source=multi_source,
             return_empties=return_empties,
