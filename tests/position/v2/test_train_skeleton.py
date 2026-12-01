@@ -339,13 +339,13 @@ class TestExplicitIdIsIdempotent:
     then disagreed with the stored blob.
     """
 
-    def test_differing_shape_is_refused(self, pv2_train):
+    def test_differing_contents_are_refused(self, pv2_train):
         """The reviewer's reproduction: three parts into two-part 2LED."""
         skeleton = pv2_train.Skeleton()
         before = len(skeleton)
         stored_parts = skeleton.get_bodyparts("2LED")
 
-        with pytest.raises(dj.DataJointError, match="different shape"):
+        with pytest.raises(dj.DataJointError, match="different body parts"):
             skeleton.insert1(
                 {
                     "skeleton_id": "2LED",
@@ -396,3 +396,100 @@ class TestExplicitIdIsIdempotent:
             )
         finally:
             (skeleton & key).super_delete(warn=False, safemode=False)
+
+
+class TestExplicitIdComparesContents:
+    """An explicit ID returns that row only when it is the same skeleton.
+
+    The shape hash carries node count, edge count and degree sequence, so it
+    matches skeletons with unlike names and collides between unlike graphs.
+    """
+
+    def test_same_shape_different_parts_raises(self, skeleton, bodypart):
+        """The reviewer's case: `2LED` is greenLED and redLED_C."""
+        import datajoint as dj
+
+        assert skeleton & {"skeleton_id": "2LED"}
+
+        with pytest.raises(dj.DataJointError, match="different body parts"):
+            skeleton.insert1(
+                {
+                    "skeleton_id": "2LED",
+                    "bodyparts": ["nose", "tailBase"],
+                    "edges": [("nose", "tailBase")],
+                },
+                skip_duplicates=True,
+            )
+
+    def test_hash_collision_does_not_pass_as_identity(self, skeleton, bodypart):
+        """Two triangles and a hexagon share a hash: 6 nodes, 6 edges,
+        every node degree 2.
+        """
+        import datajoint as dj
+
+        parts = ["nose", "head", "tailBase", "tailMid", "earL", "earR"]
+        triangles = [
+            ("nose", "head"),
+            ("head", "tailBase"),
+            ("tailBase", "nose"),
+            ("tailMid", "earL"),
+            ("earL", "earR"),
+            ("earR", "tailMid"),
+        ]
+        hexagon = [
+            ("nose", "head"),
+            ("head", "tailBase"),
+            ("tailBase", "tailMid"),
+            ("tailMid", "earL"),
+            ("earL", "earR"),
+            ("earR", "nose"),
+        ]
+        sid = "pv2_i26_triangles"
+        skeleton.insert1(
+            {"skeleton_id": sid, "bodyparts": parts, "edges": triangles},
+            skip_duplicates=True,
+            check_duplicates=False,
+        )
+        try:
+            with pytest.raises(dj.DataJointError, match="different body"):
+                skeleton.insert1(
+                    {
+                        "skeleton_id": sid,
+                        "bodyparts": parts,
+                        "edges": hexagon,
+                    },
+                    skip_duplicates=True,
+                    check_duplicates=False,
+                )
+        finally:
+            (skeleton & {"skeleton_id": sid}).super_delete(
+                warn=False, safemode=False
+            )
+
+    def test_identical_skeleton_returns_its_key(self, skeleton, bodypart):
+        """Re-inserting a row's own contents is still idempotent."""
+        key = skeleton.insert1(
+            {
+                "skeleton_id": "2LED",
+                "bodyparts": ["greenLED", "redLED_C"],
+                "edges": [("greenLED", "redLED_C")],
+            },
+            skip_duplicates=True,
+        )
+
+        assert key == {"skeleton_id": "2LED"}
+
+    def test_variant_spelling_is_still_the_same_skeleton(
+        self, skeleton, bodypart
+    ):
+        """Comparison is on normalized names, so a separator variant matches."""
+        key = skeleton.insert1(
+            {
+                "skeleton_id": "2LED",
+                "bodyparts": ["green_led", "red_led_c"],
+                "edges": [("green_led", "red_led_c")],
+            },
+            skip_duplicates=True,
+        )
+
+        assert key == {"skeleton_id": "2LED"}

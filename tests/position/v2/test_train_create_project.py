@@ -1213,10 +1213,10 @@ class TestCreateProjectIntegration:
     ):
         """The written config agrees with the Skeleton row just inserted.
 
-        `create_project` inserts `edges: []`, while DeepLabCut's own default
-        names placeholder parts. Leaving the placeholder made the file
-        disagree with the row, and `Model.load` reads the file, so a fresh
-        project could not be imported.
+        `create_project` inserts `edges: []`. DeepLabCut's own default
+        skeleton names placeholder parts, which this project does not
+        declare, so pruning removes all of them and the file matches the row.
+        `Model.load` reads the file.
         """
         import yaml
 
@@ -1302,17 +1302,27 @@ class TestTrainingGroupResolution:
     def _model(position_v2):
         return position_v2.train.Model()
 
-    def test_recorded_group_is_used(self, position_v2, make_vid_group):
-        """The recorded id wins, and no path matching is attempted."""
+    @staticmethod
+    def _strategy():
+        from spyglass.position.utils.tool_strategies import ToolStrategyFactory
+
+        return ToolStrategyFactory.create_strategy("DLC")
+
+    def test_recorded_group_is_used(
+        self, position_v2, make_vid_group, tmp_path
+    ):
+        """The sidecar's id wins, and no path matching is attempted."""
         group_id = make_vid_group("pv2_i15_recorded", [])
+        strategy = self._strategy()
+        strategy.write_sidecar(tmp_path, vid_group_id=group_id)
         model = self._model(position_v2)
 
         with patch.object(
             position_v2.video.VidFileGroup, "create_from_dlc_config"
         ) as mock_match:
             key = model._resolve_training_group(
-                {"spyglass_vid_group_id": group_id},
-                "/no/such/project",
+                strategy,
+                tmp_path,
                 external_videos=False,
                 vid_file_matches=None,
             )
@@ -1320,8 +1330,8 @@ class TestTrainingGroupResolution:
         assert key == {"vid_group_id": group_id}
         mock_match.assert_not_called()
 
-    def test_absent_key_falls_back_to_matching(self, position_v2):
-        """A project from elsewhere records nothing, so matching still runs."""
+    def test_absent_sidecar_falls_back_to_matching(self, position_v2, tmp_path):
+        """A project from elsewhere has no sidecar, so matching still runs."""
         model = self._model(position_v2)
 
         with patch.object(
@@ -1330,8 +1340,8 @@ class TestTrainingGroupResolution:
             return_value={"vid_group_id": "matched"},
         ) as mock_match:
             key = model._resolve_training_group(
-                {"Task": "SomeProject"},
-                "/some/project",
+                self._strategy(),
+                tmp_path,
                 external_videos=False,
                 vid_file_matches=None,
             )
@@ -1339,8 +1349,10 @@ class TestTrainingGroupResolution:
         assert key == {"vid_group_id": "matched"}
         mock_match.assert_called_once()
 
-    def test_stale_recorded_group_falls_back(self, position_v2):
+    def test_stale_recorded_group_falls_back(self, position_v2, tmp_path):
         """A recorded group that was deleted must not break the import."""
+        strategy = self._strategy()
+        strategy.write_sidecar(tmp_path, vid_group_id="pv2_i15_never_existed")
         model = self._model(position_v2)
 
         with patch.object(
@@ -1349,8 +1361,29 @@ class TestTrainingGroupResolution:
             return_value={"vid_group_id": "matched"},
         ) as mock_match:
             key = model._resolve_training_group(
-                {"spyglass_vid_group_id": "pv2_i15_never_existed"},
-                "/some/project",
+                strategy,
+                tmp_path,
+                external_videos=False,
+                vid_file_matches=None,
+            )
+
+        assert key == {"vid_group_id": "matched"}
+        mock_match.assert_called_once()
+
+    def test_unreadable_sidecar_falls_back(self, position_v2, tmp_path):
+        """A corrupt sidecar is not a reason to fail an import."""
+        strategy = self._strategy()
+        (tmp_path / strategy.SIDECAR_NAME).write_text("{ not: valid: yaml")
+        model = self._model(position_v2)
+
+        with patch.object(
+            position_v2.video.VidFileGroup,
+            "create_from_dlc_config",
+            return_value={"vid_group_id": "matched"},
+        ) as mock_match:
+            key = model._resolve_training_group(
+                strategy,
+                tmp_path,
                 external_videos=False,
                 vid_file_matches=None,
             )
@@ -1398,7 +1431,11 @@ class TestTrainingGroupResolution:
                 vid_group_id="grp_abc123",
             )
 
-        assert saved["spyglass_vid_group_id"] == "grp_abc123"
+        # Beside config.yaml, never inside it: DLC rejects keys it does
+        # not define.
+        assert "spyglass_vid_group_id" not in saved
+        strategy = ToolStrategyFactory.create_strategy("DLC")
+        assert strategy.read_sidecar(proj) == {"vid_group_id": "grp_abc123"}
 
     def test_ensure_project_records_nothing_without_a_group(
         self, monkeypatch, tmp_path
@@ -1437,4 +1474,107 @@ class TestTrainingGroupResolution:
                 experimenter="nog",
             )
 
-        assert "spyglass_vid_group_id" not in saved
+        strategy = ToolStrategyFactory.create_strategy("DLC")
+        assert strategy.read_sidecar(proj) == {}
+
+
+class TestEnsureProjectRealDLC:
+    """`ensure_project` against DeepLabCut itself, with nothing mocked.
+
+    The other `ensure_project` tests stand DLC in with a `MagicMock`, so this
+    is the only one that reads the config back through DeepLabCut.
+    """
+
+    def test_written_config_is_readable_by_dlc(self, tmp_path, skip_if_no_dlc):
+        """DLC's own reader accepts the config `ensure_project` writes."""
+        import shutil
+
+        from deeplabcut.utils.auxiliaryfunctions import read_config
+
+        from spyglass.position.utils import sanitize_filename
+        from spyglass.position.utils.tool_strategies import ToolStrategyFactory
+
+        # DLC probes the video while creating the project, so it must be
+        # readable.
+        source = next(Path("tests/_data/deeplabcut/video").glob("*.mp4"))
+        video = tmp_path / "clip.mp4"
+        shutil.copy(source, video)
+
+        strategy = ToolStrategyFactory.create_strategy("DLC")
+        config_path = strategy.ensure_project(
+            project_name="realdlc",
+            project_directory=str(tmp_path / "proj"),
+            videos=[str(video)],
+            bodyparts=["greenLED", "redLED_C"],
+            numframes2pick=3,
+            sanitize=sanitize_filename,
+            experimenter="realdlc",
+            vid_group_id="grp_real_123",
+        )
+
+        parsed = read_config(str(config_path))
+        assert parsed["bodyparts"] == ["greenLED", "redLED_C"]
+        assert "spyglass_vid_group_id" not in parsed
+
+        # The group is recoverable from beside the config.
+        assert strategy.read_sidecar(config_path) == {
+            "vid_group_id": "grp_real_123"
+        }
+
+
+class TestPruneSkeleton:
+    """`prune_skeleton` keeps the edges a project's body parts support."""
+
+    @staticmethod
+    def _cfg(bodyparts, skeleton):
+        from spyglass.position.utils.dlc_config import DlcConfig
+
+        return DlcConfig(
+            "/unused",
+            {"bodyparts": list(bodyparts), "skeleton": skeleton},
+        )
+
+    def test_placeholder_edges_all_go(self):
+        """DLC's defaults name parts a new project does not declare."""
+        cfg = self._cfg(
+            ["greenLED", "redLED_C"],
+            [["bodypart1", "bodypart2"], ["bodypart2", "bodypart3"]],
+        )
+
+        assert cfg.prune_skeleton().config["skeleton"] == []
+
+    def test_valid_edges_survive(self):
+        """The reviewer's case: a hand-edited skeleton is not cleared."""
+        cfg = self._cfg(
+            ["whiteLED", "tailBase", "tailMid"],
+            [["whiteLED", "tailBase"], ["tailBase", "tailMid"]],
+        )
+
+        assert cfg.prune_skeleton().config["skeleton"] == [
+            ["whiteLED", "tailBase"],
+            ["tailBase", "tailMid"],
+        ]
+
+    def test_mixed_keeps_only_the_supported_edge(self):
+        cfg = self._cfg(
+            ["whiteLED", "tailBase"],
+            [["whiteLED", "tailBase"], ["tailBase", "bodypart3"]],
+        )
+
+        assert cfg.prune_skeleton().config["skeleton"] == [
+            ["whiteLED", "tailBase"]
+        ]
+
+    def test_malformed_edges_are_dropped(self):
+        """V1 writes a nested skeleton; DLC rejects it, so it cannot stay."""
+        cfg = self._cfg(
+            ["a", "b"],
+            [["a", "b"], [["a", "a"], ["b", "b"]], ["a"], None],
+        )
+
+        assert cfg.prune_skeleton().config["skeleton"] == [["a", "b"]]
+
+    def test_absent_skeleton_becomes_empty(self):
+        cfg = self._cfg(["a"], None)
+
+        assert cfg.prune_skeleton().config["skeleton"] == []
