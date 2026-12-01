@@ -7,8 +7,6 @@ from pathlib import Path
 
 import pandas as pd
 
-from spyglass.utils import logger
-
 _CSV_PATTERNS = [
     "**/learning_stats.csv",
     "**/log.csv",
@@ -20,8 +18,8 @@ def discover_training_csvs(model_dir: Path) -> "list[Path]":
     """Return unique CSV files that may contain training loss data.
 
     Searches *model_dir* only, using the standard DLC CSV filename
-    patterns. A project holds one CSV per model, so searching upward
-    returns a sibling model's history as this model's.
+    patterns. A project holds one CSV per model, and the caller resolves
+    which model's folder this is.
 
     Parameters
     ----------
@@ -44,20 +42,7 @@ def discover_training_csvs(model_dir: Path) -> "list[Path]":
                 seen.add(path)
                 found.append(path)
 
-    if len(found) < 2:
-        return found
-
-    # A project holds one CSV per shuffle and iteration. Concatenating them
-    # describes no single model, so only the newest model folder is kept.
-    # Selecting by shuffle needs an identity the Model row does not carry.
-    newest = max(found, key=lambda path: path.stat().st_mtime)
-    kept = [path for path in found if path.parent == newest.parent]
-    if len(kept) < len(found):
-        logger.warning(
-            f"{len(found)} training CSVs under {root}; reporting only "
-            f"{newest.parent}, the most recently written."
-        )
-    return kept
+    return found
 
 
 def parse_training_csv(path: Path) -> "pd.DataFrame | None":

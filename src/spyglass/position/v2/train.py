@@ -1871,10 +1871,31 @@ class Model(SpyglassMixin, dj.Computed):
         ):
             return None
 
-        csv_files = tio.discover_training_csvs(model_path)
+        params = (
+            ModelParams()
+            & {
+                "model_params_id": model_entry["model_params_id"],
+                "tool": model_entry["tool"],
+            }
+        ).fetch1("params")
+        strategy = ToolStrategyFactory.create_strategy(model_entry["tool"])
+        search_dir = strategy.model_train_folder(
+            model_path,
+            strategy.project_config(params) or load_yaml(model_path) or {},
+            int(params.get("shuffle", 1) or 1),
+            params,
+        )
+        if search_dir is None:
+            self._warn_msg(
+                f"No training folder for model {model_entry['model_id']}. "
+                "Its shuffle may not have been trained in this project."
+            )
+            return None
+
+        csv_files = tio.discover_training_csvs(search_dir)
         if not csv_files:
             self._warn_msg(
-                f"No training stats found near: {model_path}. "
+                f"No training stats found in {search_dir}. "
                 "Training may have been too short (displayiters > 0 required)"
             )
             return None

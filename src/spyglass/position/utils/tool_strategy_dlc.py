@@ -1642,6 +1642,55 @@ class DLCStrategy(PoseToolStrategy):
         return result
 
     @staticmethod
+    def model_train_folder(config_path, config, shuffle, params):
+        """The ``train`` directory of one shuffle, or None.
+
+        Uses DeepLabCut's own ``get_model_folder`` and ``Engine`` enum, as
+        :meth:`_shuffle_net_type` does, so one identity resolves to one
+        folder. ``shuffle``, ``trainingsetindex`` and ``model_prefix``
+        together name a model within a project.
+
+        Parameters
+        ----------
+        config_path : Path
+            Path to the project ``config.yaml``.
+        config : dict
+            The parsed project configuration.
+        shuffle : int
+            Shuffle index.
+        params : dict
+            Training parameters, read for ``trainingsetindex`` and
+            ``model_prefix``.
+
+        Returns
+        -------
+        Path or None
+            The first engine's ``train`` directory that exists, or None.
+        """
+        from deeplabcut.core.engine import Engine
+        from deeplabcut.utils.auxiliaryfunctions import get_model_folder
+
+        project = Path(config.get("project_path") or Path(config_path).parent)
+        fractions = config.get("TrainingFraction") or []
+        index = int(params.get("trainingsetindex", 0) or 0)
+        if index >= len(fractions):
+            return None
+        fraction = fractions[index]
+        prefix = params.get("model_prefix") or ""
+
+        for engine in Engine:
+            folder = (
+                project
+                / get_model_folder(
+                    fraction, shuffle, config, prefix, engine=engine
+                )
+                / "train"
+            )
+            if folder.is_dir():
+                return folder
+        return None
+
+    @staticmethod
     def _shuffle_net_type(config_path, config, shuffle, params):
         """Network recorded for an existing shuffle, or None.
 
