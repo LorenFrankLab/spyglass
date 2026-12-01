@@ -529,10 +529,7 @@ class Skeleton(SpyglassMixin, dj.Lookup):
             ):
                 continue
             if row.get("bodyparts") is None:
-                # Not super(): that changes method resolution, not the
-                # restriction, and update1 refuses any restricted table.
-                # `self` is whatever the caller held.
-                type(self)().update1(
+                Skeleton().update1(
                     dict(
                         skeleton_id=row["skeleton_id"],
                         bodyparts=bodyparts,
@@ -1816,10 +1813,7 @@ class Model(SpyglassMixin, dj.Computed):
         )
 
         if results:
-            # DataJoint refuses update1 on a restricted table, so this runs
-            # on a plain instance. update1 still requires the primary key to
-            # match exactly one row.
-            type(self)().update1(
+            Model().update1(
                 {"model_id": model_key["model_id"], "evaluation": results}
             )
 
