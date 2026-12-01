@@ -131,6 +131,10 @@ class Merge(ExportMixin, dj.Manual):
     )
     _DJ_SPECIAL_ATTRS = frozenset(["KEY"])
 
+    # (all heading fields, part-only fields), set per class on first use by
+    # _heading_field_sets. Headings do not change at run time.
+    _heading_fields = None
+
     def _has_non_master_fields(self, restriction) -> bool:
         """True if restriction dict contains keys absent from master heading."""
         if not isinstance(restriction, dict):
@@ -320,27 +324,46 @@ class Merge(ExportMixin, dj.Manual):
             for mid in part.fetch(RESERVED_PRIMARY_KEY, as_dict=False).tolist()
         ]
 
-    def _get_part_only_fields(self) -> frozenset:
-        """Field names that exist in parts but not in the master heading."""
+    def _heading_field_sets(self) -> tuple:
+        """Heading field names for this merge table, read once per class.
+
+        Every ``&`` consults these, and ``parts(as_objects=True)`` builds a
+        fresh FreeTable per part, each costing three SHOW statements. Table
+        headings do not change at run time, so the sets are cached on the
+        class that owns them.
+
+        Returns
+        -------
+        tuple of frozenset
+            Names known to the master or any part, and names absent from the
+            master heading.
+        """
+        cls = self.__class__
+        # Read from this class's own __dict__, not by attribute lookup: a
+        # merge table subclassing another must not inherit its fields.
+        if (cached := cls.__dict__.get("_heading_fields")) is not None:
+            return cached
+
         self._ensure_dependencies_loaded()
         master_names = frozenset(self.heading.names)
-        return (
-            frozenset(
-                name
-                for part in self.parts(as_objects=True)
-                for name in part.heading.names
-            )
-            - master_names
-        )
-
-    def _get_all_heading_fields(self) -> frozenset:
-        """Field names known to the master heading or any part heading."""
-        self._ensure_dependencies_loaded()
-        return frozenset(self.heading.names) | frozenset(
+        part_names = frozenset(
             name
             for part in self.parts(as_objects=True)
             for name in part.heading.names
         )
+        cls._heading_fields = (
+            master_names | part_names,
+            part_names - master_names,
+        )
+        return cls._heading_fields
+
+    def _get_part_only_fields(self) -> frozenset:
+        """Field names that exist in parts but not in the master heading."""
+        return self._heading_field_sets()[1]
+
+    def _get_all_heading_fields(self) -> frozenset:
+        """Field names known to the master heading or any part heading."""
+        return self._heading_field_sets()[0]
 
     def _string_has_part_field(self, restriction: str) -> bool:
         """True if a SQL string restriction references a part-table-only field.

@@ -1246,6 +1246,42 @@ def test_string_restrict_between_part_field(merge_repro):
     )
 
 
+# ------------- part heading caching (item 19) -------------------------------
+
+
+def _count_sql(table, fn):
+    """Run fn, returning the SQL statements it sent on table's connection."""
+    conn = table.connection
+    original = conn.query
+    sent = []
+
+    def counting(sql, *args, **kwargs):
+        sent.append(sql)
+        return original(sql, *args, **kwargs)
+
+    conn.query = counting
+    try:
+        fn()
+    finally:
+        del conn.query  # drop the instance attribute, restoring the method
+    return sent
+
+
+def test_heading_fields_cached(merge_repro):
+    """Repeated `&` must not reload every part's heading."""
+    M = merge_repro["MergeRepro"]()
+    mid = M.super_fetch(as_dict=True)[0]["merge_id"]
+    M & {"merge_id": mid}  # warm the cache
+
+    sent = _count_sql(M, lambda: M & {"merge_id": mid})
+    shows = [s for s in sent if s.lstrip().upper().startswith("SHOW")]
+    assert not shows, (
+        f"A restriction on merge_id alone sent {len(shows)} SHOW statements; "
+        "each part's heading is rebuilt from a fresh FreeTable every call. "
+        "Headings do not change at run time, so they are cached."
+    )
+
+
 # ------------- named-column fetch and the union's fillers (item 14) ---------
 
 
