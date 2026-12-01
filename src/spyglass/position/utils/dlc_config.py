@@ -64,6 +64,27 @@ class DlcConfig:
         self.config["bodyparts"] = list(bodyparts)
         return self
 
+    def prune_skeleton(self) -> "DlcConfig":
+        """Drop ``skeleton`` edges naming a body part absent from ``bodyparts``.
+
+        A new DLC project ships placeholder edges over DLC's own example
+        parts, all of which are absent, so they all go. A project whose
+        skeleton was edited by hand keeps the edges that still describe its
+        body parts.
+        """
+        declared = set(self.config.get("bodyparts") or [])
+        kept = []
+        for edge in self.config.get("skeleton") or []:
+            if (
+                isinstance(edge, (list, tuple))
+                and len(edge) == 2
+                and all(isinstance(end, str) for end in edge)
+                and set(edge) <= declared
+            ):
+                kept.append(list(edge))
+        self.config["skeleton"] = kept
+        return self
+
     def keep_videos(self, names: Iterable[str]) -> "DlcConfig":
         """Keep only ``video_sets`` whose basename is in *names*.
 

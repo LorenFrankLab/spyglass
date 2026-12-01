@@ -771,11 +771,9 @@ class DLCStrategy(PoseToolStrategy):
             cfg = DlcConfig.read(project_dir)
 
         # Re-point video_sets at exactly the converted videos and set params.
-        # The skeleton is written empty to match the `Skeleton` row
-        # `create_project` inserts, which carries `edges: []`. DLC's own
-        # default names placeholder parts, so leaving it would make the file
-        # disagree with the row, and `Model.load` reads the file.
-        cfg.keep_videos(want).set_bodyparts(bodyparts).set("skeleton", []).set(
+        # Pruning the skeleton drops DLC's placeholder edges, which name parts
+        # this project does not declare, while leaving edges a user added.
+        cfg.keep_videos(want).set_bodyparts(bodyparts).prune_skeleton().set(
             "numframes2pick", numframes2pick
         )
         config_path = Path(cfg.write())
