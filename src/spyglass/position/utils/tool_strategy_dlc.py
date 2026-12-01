@@ -599,6 +599,59 @@ class DLCStrategy(PoseToolStrategy):
             ),
         )
 
+    SIDECAR_NAME = "dj_dlc_spyglass.yaml"
+
+    def write_sidecar(self, project_dir, **keys) -> Path:
+        """Write Spyglass keys beside a DLC project's ``config.yaml``.
+
+        Separate file because DLC validates ``config.yaml`` and rejects any
+        key it does not define. The ``dj_`` prefix follows V1's convention,
+        and the name differs from ``dj_dlc_config.yaml`` because
+        ``dlc_io.read_yaml`` prefers that one and hands it to DLC's parser.
+
+        Parameters
+        ----------
+        project_dir : str or Path
+            The project directory holding ``config.yaml``.
+        **keys : Any
+            Written as a flat mapping.
+
+        Returns
+        -------
+        Path
+            The file written.
+        """
+        path = Path(project_dir) / self.SIDECAR_NAME
+        path.write_text(yaml.safe_dump(dict(keys)))
+        return path
+
+    def read_sidecar(self, project_dir) -> dict:
+        """Spyglass keys beside a project's ``config.yaml``, or ``{}``.
+
+        A project Spyglass did not create has no sidecar, so an absent or
+        unreadable file is empty rather than an error.
+
+        Parameters
+        ----------
+        project_dir : str or Path
+            The project directory, or the path to its ``config.yaml``.
+
+        Returns
+        -------
+        dict
+            The stored mapping, empty when there is nothing to read.
+        """
+        root = Path(project_dir)
+        root = root if root.is_dir() else root.parent
+        path = root / self.SIDECAR_NAME
+        if not path.is_file():
+            return {}
+        try:
+            return yaml.safe_load(path.read_text()) or {}
+        except yaml.YAMLError:
+            logger.warning(f"Ignoring unreadable {path}")
+            return {}
+
     def ensure_project(
         self,
         *,
@@ -725,12 +778,12 @@ class DLCStrategy(PoseToolStrategy):
         cfg.keep_videos(want).set_bodyparts(bodyparts).set("skeleton", []).set(
             "numframes2pick", numframes2pick
         )
+        config_path = Path(cfg.write())
         if vid_group_id:
-            # Records which VidFileGroup these videos came from, so `load`
-            # reads the group instead of matching the copied file names,
-            # which carry a `__<hash>` suffix no session path holds.
-            cfg.set("spyglass_vid_group_id", str(vid_group_id))
-        return Path(cfg.write())
+            self.write_sidecar(
+                config_path.parent, vid_group_id=str(vid_group_id)
+            )
+        return config_path
 
     def evaluate_model(
         self,

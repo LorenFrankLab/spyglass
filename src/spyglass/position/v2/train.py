@@ -2779,15 +2779,15 @@ class Model(SpyglassMixin, dj.Computed):
         )
 
     def _resolve_training_group(
-        self, config, model_path, *, external_videos, vid_file_matches
+        self, strategy, model_path, *, external_videos, vid_file_matches
     ):
         """Group holding the project's training videos.
 
-        A project that :meth:`create_project` built records its group in
-        ``config.yaml`` as ``spyglass_vid_group_id``. Reading it avoids
-        matching video paths, which cannot work for those projects: their
-        videos are copies named ``<stem>__<hash>.mp4``, and no session path
-        carries that suffix.
+        A project that :meth:`create_project` built records its group in a
+        sidecar beside ``config.yaml``. Reading it avoids matching video
+        paths, which cannot work for those projects: their videos are copies
+        named ``<stem>__<hash>.mp4``, and no session path carries that
+        suffix.
 
         A project from anywhere else carries no such key, so its videos are
         matched against sessions as before. A recorded id whose group has
@@ -2795,8 +2795,9 @@ class Model(SpyglassMixin, dj.Computed):
 
         Parameters
         ----------
-        config : dict
-            The project's parsed ``config.yaml``.
+        strategy : PoseToolStrategy
+            The tool strategy, which owns the project layout and so the
+            sidecar's name and location.
         model_path : str or Path
             Path to the project, for the matching fallback.
         external_videos : bool
@@ -2809,7 +2810,7 @@ class Model(SpyglassMixin, dj.Computed):
         dict
             ``{"vid_group_id": ...}``.
         """
-        recorded = config.get("spyglass_vid_group_id")
+        recorded = strategy.read_sidecar(model_path).get("vid_group_id")
         if recorded and (VidFileGroup & {"vid_group_id": str(recorded)}):
             self._info_msg(
                 f"Using the VidFileGroup the project records: {recorded}"
@@ -2896,7 +2897,7 @@ class Model(SpyglassMixin, dj.Computed):
         # provenance instead. Register sessions with insert_sessions() first
         # when the training videos *are* Spyglass sessions.
         vid_group_key = self._resolve_training_group(
-            config,
+            dlc,
             model_path,
             external_videos=external_videos,
             vid_file_matches=vid_file_matches,
