@@ -501,7 +501,14 @@ class Merge(ExportMixin, dj.Manual):
         -------
         np.ndarray, list, or pd.DataFrame
             Merged part-table contents, with type determined by ``kwargs``.
-            Columns a given part lacks are NULL, or 0 when numeric.
+            A request naming no attributes returns every part's columns, with
+            NULL or 0 where a part lacks one. A request naming attributes
+            returns only the rows of parts that have all of them.
+
+        Raises
+        ------
+        DataJointError
+            If no part table has every named attribute.
         """
         # Inside a master-only read, DataJoint re-enters here: given attrs,
         # its Fetch.__call__ projects the receiver and fetches that with no
@@ -1559,6 +1566,14 @@ class Merge(ExportMixin, dj.Manual):
         ``order_by`` apply to the merged whole and may name a part column,
         ``KEY`` keeps DataJoint's shape, and parts with differing headings
         need no dtype reconciliation.
+
+        Named attributes narrow the union to the parts that have them, so a
+        filler value never reaches the caller.
+
+        Raises
+        ------
+        DataJointError
+            If no part table has every named attribute.
         """
         query = self._merge_repr(restriction=restriction)
 
@@ -1569,6 +1584,28 @@ class Merge(ExportMixin, dj.Manual):
                 + "`M.fetch({'source':'X'})`"
             )
             return []
+
+        # A part without a requested column has no value for it. Keep only
+        # the rows of parts that have every requested column, rather than
+        # return the NULL or 0 that _merge_repr fills in.
+        wanted = set(attrs) - self._DJ_SPECIAL_ATTRS - set(self.heading.names)
+        # An attribute no part has at all is left to DataJoint, whose
+        # "Attribute `x` not found" names it better than a filter could.
+        if wanted and wanted <= self._get_all_heading_fields():
+            sources = [
+                part
+                for part in self.parts(as_objects=True)
+                if wanted <= set(part.heading.names)
+            ]
+            if not sources:  # an empty restriction list would compile to False
+                raise DataJointError(
+                    f"No part table has every column in {sorted(wanted)}. "
+                    "Fetch them in separate calls, or restrict to one source."
+                )
+            query = query & [
+                {RESERVED_SECONDARY_KEY: self._part_name(part)}
+                for part in sources
+            ]
 
         if log_export and self.export_id:
             self._log_fetch(  # Transforming restriction to merge_id

@@ -1246,6 +1246,64 @@ def test_string_restrict_between_part_field(merge_repro):
     )
 
 
+# ------------- named-column fetch and the union's fillers (item 14) ---------
+
+
+def test_fetch_part_field_excludes_filler_rows(merge_repro):
+    """A named part column returns its parts' rows, not the union's fillers."""
+    M = merge_repro["MergeRepro"]()
+    assert sorted(M.fetch("a_id")) == [1, 2], (
+        "fetch of a SourceA-only column returned a value for the SourceB "
+        "row; the union fills a column a part lacks with 0, which is "
+        "indistinguishable from a real id."
+    )
+
+
+def test_fetch_part_field_order_by_ascending(merge_repro):
+    """The part filter composes with the union's global ordering."""
+    M = merge_repro["MergeRepro"]()
+    assert list(M.fetch("a_id", order_by="a_id", limit=1)) == [1], (
+        "The smallest a_id is 1, but the SourceB row's 0 filler sorted "
+        "ahead of it."
+    )
+
+
+def test_fetch_no_attrs_still_fills(merge_repro):
+    """A fetch naming no column still returns every row, fillers included."""
+    M = merge_repro["MergeRepro"]()
+    rows = M.fetch(as_dict=True)
+    assert len(rows) == len(M), "A no-field fetch covers every part's rows."
+    assert {"a_id", "b_id"} <= set(rows[0]), (
+        "A no-field fetch returns the union's full column set; only a "
+        "request naming columns is narrowed."
+    )
+
+
+def test_fetch_spanning_parts_raises(merge_repro):
+    """Columns that no single part has raise, rather than selecting nothing."""
+    M = merge_repro["MergeRepro"]()
+    with pytest.raises(
+        dj.errors.DataJointError, match="No part table has every column"
+    ):
+        M.fetch("a_id", "b_id")
+
+
+def test_fetch_unknown_attr_keeps_datajoint_error(merge_repro):
+    """An attr no part has is left to DataJoint, which names it."""
+    M = merge_repro["MergeRepro"]()
+    with pytest.raises(dj.errors.DataJointError, match="not found"):
+        M.fetch("__nonexistent_attr__")
+
+
+def test_merge_fetch_part_field_excludes_filler_rows(merge_repro):
+    """The deprecated merge_fetch skips a part lacking the column, as before."""
+    M = merge_repro["MergeRepro"]()
+    assert sorted(M.merge_fetch("a_id")) == [1, 2], (
+        "merge_fetch on master returned only the rows of parts having the "
+        "column; reading the filled union changed that."
+    )
+
+
 # ------------- string restrictions spanning parts (item 15) -----------------
 
 

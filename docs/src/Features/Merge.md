@@ -223,6 +223,15 @@ MergeTable().super_fetch()
 Naming no fields returns every column of every part, plus `source`. A column a
 part does not have reads as `NULL`, or `0` when numeric.
 
+Naming fields returns only the rows of the parts that have them, so a filler
+value is never mistaken for data. A part lacking `sort_group_id` contributes no
+row to `fetch("sort_group_id")`, and fields that no single part has together
+raise rather than returning nothing:
+
+```python
+MergeTable().fetch("part_a_field", "part_b_field")  # raises
+```
+
 For other output shapes, pass `as_dict` or `format` to `fetch()`. `fetch1()`
 rejects them.
 
@@ -338,6 +347,9 @@ Fetching:
     name master and part fields together.
 - Naming no fields returns every column of every part, plus `source`. A column a
     part does not have reads as `NULL`, or `0` when numeric.
+- Naming fields returns only the rows of the parts that have them, so a filler
+    value is never returned as data. Fields that no single part has together
+    raise.
 - `limit`, `offset` and `order_by` apply to the whole result, and `order_by` may
     name a part field.
 - `fetch(format="array")` returns the same columns as `fetch()`.
