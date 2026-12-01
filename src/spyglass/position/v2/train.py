@@ -480,13 +480,23 @@ class Skeleton(SpyglassMixin, dj.Lookup):
         if explicit_id and kwargs.get("skip_duplicates"):
             existing = self & insert_pk
             if existing:
-                stored = existing.fetch1("hash")
-                if stored != shape_hash:
+                # The hash buckets candidates for the search below; it is
+                # not an identity.
+                stored_parts = sorted(
+                    skel.normalize_label(b)
+                    for b in (self.get_bodyparts(skeleton_id) or [])
+                )
+                given_parts = sorted(skel.normalize_label(b) for b in bodyparts)
+                stored_edges = skel.norm_edges(existing.fetch1("edges") or [])
+                given_edges = skel.norm_edges(edges or [])
+                if (stored_parts, stored_edges) != (given_parts, given_edges):
                     raise dj.DataJointError(
-                        f"Skeleton {skeleton_id!r} already exists with a "
-                        f"different shape: stored hash {stored}, given "
-                        f"{shape_hash}. Insert under a new skeleton_id, or "
-                        "delete the existing row first."
+                        f"Skeleton {skeleton_id!r} already exists and "
+                        f"describes different body parts or edges. Stored: "
+                        f"{stored_parts} with edges {stored_edges}. Given: "
+                        f"{given_parts} with edges {given_edges}. Insert "
+                        "under a new skeleton_id, or delete the existing row "
+                        "first."
                     )
                 return insert_pk
 
