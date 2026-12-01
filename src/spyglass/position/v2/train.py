@@ -1887,8 +1887,9 @@ class Model(SpyglassMixin, dj.Computed):
         )
         if search_dir is None:
             self._warn_msg(
-                f"No training folder for model {model_entry['model_id']}. "
-                "Its shuffle may not have been trained in this project."
+                f"No training folder for model "
+                f"{model_entry['model_id']}, shuffle "
+                f"{params.get('shuffle', 1)}, in {model_path.parent}."
             )
             return None
 
