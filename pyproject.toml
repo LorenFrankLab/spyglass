@@ -79,7 +79,7 @@ dependencies = [
 ]
 
 optional-dependencies.dlc = [
-  "deeplabcut>=3", # 3.0+ drops TF and uses PyTorch backend
+  "deeplabcut>=3.0.1",  # Drop TF, use PyTorch, reject config unknowns
   "ndx-pose>=0.2,<0.4",
   "ffmpeg",
 ]
