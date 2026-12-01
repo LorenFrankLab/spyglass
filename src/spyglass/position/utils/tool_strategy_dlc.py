@@ -554,7 +554,7 @@ class DLCStrategy(PoseToolStrategy):
 
         # Execute training pipeline
         self._prepare_training_dataset(
-            config_path, params, config, model_instance
+            config_path, params, config, model_instance, parent_id=parent_id
         )
         self._execute_training(
             config_path, params, model_instance, config=config
@@ -1641,6 +1641,34 @@ class DLCStrategy(PoseToolStrategy):
 
         return result
 
+    @classmethod
+    def _occupied_shuffles(cls, config_path, config, params, upto=20):
+        """Shuffle indices whose train folder already holds snapshots.
+
+        Parameters
+        ----------
+        config_path : Path
+            Path to the project ``config.yaml``.
+        config : dict
+            Parsed project configuration.
+        params : dict
+            Training parameters, read for ``trainingsetindex`` and
+            ``model_prefix``.
+        upto : int, optional
+            Highest shuffle index to probe, by default 20.
+
+        Returns
+        -------
+        set[int]
+            Indices holding at least one ``snapshot*`` file.
+        """
+        occupied = set()
+        for index in range(1, upto + 1):
+            folder = cls.model_train_folder(config_path, config, index, params)
+            if folder and any(folder.glob("snapshot*")):
+                occupied.add(index)
+        return occupied
+
     @staticmethod
     def model_train_folder(config_path, config, shuffle, params):
         """The ``train`` directory of one shuffle, or None.
@@ -1761,7 +1789,12 @@ class DLCStrategy(PoseToolStrategy):
         return ""
 
     def _prepare_training_dataset(
-        self, config_path: Path, params: dict, config: dict, model_instance
+        self,
+        config_path: Path,
+        params: dict,
+        config: dict,
+        model_instance,
+        parent_id: str = None,
     ) -> None:
         """Prepare the DLC training dataset for the requested shuffle.
 
@@ -1774,6 +1807,9 @@ class DLCStrategy(PoseToolStrategy):
         accepts an index that already exists and makes a fresh train/test
         split for it, which would move a continuation onto frames that were
         held out.
+
+        A shuffle holding snapshots is refused unless *parent_id* names the
+        model being continued.
 
         Parameters
         ----------
@@ -1789,7 +1825,8 @@ class DLCStrategy(PoseToolStrategy):
         Raises
         ------
         ValueError
-            If the shuffle's dataset exists under a different ``net_type``
+            If the shuffle already holds trained weights and no parent was
+            given, or if its dataset exists under a different ``net_type``
             than the one requested.
         """
         from spyglass.position.utils import get_param_names, test_mode_suppress
@@ -1834,6 +1871,19 @@ class DLCStrategy(PoseToolStrategy):
         training_dataset_kwargs["Shuffles"] = [shuffle]
         if params.get("model_prefix") is not None:
             training_dataset_kwargs["modelprefix"] = params["model_prefix"]
+
+        folder = self.model_train_folder(config_path, config, shuffle, params)
+        if folder and any(folder.glob("snapshot*")) and not parent_id:
+            occupied = self._occupied_shuffles(config_path, config, params)
+            free = next(
+                (i for i in range(1, 21) if i not in occupied),
+                max(occupied) + 1,
+            )
+            raise ValueError(
+                f"Shuffle {shuffle} already holds trained weights in "
+                f"{folder}. Use shuffle={free}, or pass a parent to continue "
+                "training this one."
+            )
 
         existing = self._shuffle_net_type(config_path, config, shuffle, params)
         if existing is not None:
