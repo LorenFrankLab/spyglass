@@ -22,6 +22,13 @@ info.connection.query(
     + 'COMMENT "For shared-store identity" AFTER `datajoint_user_name`, '
     + "ADD UNIQUE INDEX (`github_user_name`)"
 )
+
+# Add the dirty-install columns to UserEnvironment, and make env nullable.
+# Until this runs, recompute can reuse an environment already on record but
+# cannot log a new one, and no install is flagged as dirty or stale.
+from spyglass.common.common_user import UserEnvironment
+
+UserEnvironment().alter()
 ```
 
 ### Breaking Changes
@@ -160,6 +167,10 @@ master_rows = MergeTable().super_fetch()
 - Optimize `RestrGraph` generation during export #1673
 - Export logs an unrestricted fetch of a shared table as keys. #1673
 - Export a key whose value holds `%`. #1673
+- Warn users on dirty installs #1601
+- `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
+    logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
+    each row carries its own recompute selections. #1601
 
 ### Pipelines
 
