@@ -1568,6 +1568,23 @@ def test_populate_end_to_end(merge_repro):
     )
 
 
+def test_populate_string_source_restriction_inserts_nothing(merge_repro):
+    """`source` in a string restriction reaches no source table."""
+    M = merge_repro["MergeRepro"]()
+    M.super_delete(warn=False, safemode=False)
+    assert len(M) == 0, "Test setup: merge table starts empty."
+
+    inserted = M.populate('source = "SourceA"')
+
+    assert inserted == {}, (
+        f"populate inserted {inserted} for a string `source` restriction. "
+        "A restriction is rewritten per source table, and no source table "
+        "has a source column, so every source is skipped. Give source as a "
+        "dict; the docstring says so."
+    )
+    assert len(M) == 0, "Nothing was inserted."
+
+
 def test_source_class_dict_resolves(merge_repro):
     """source_class_dict finds both fixture sources."""
     M = merge_repro["MergeRepro"]()

@@ -1870,9 +1870,12 @@ class Merge(ExportMixin, dj.Manual):
         ----------
         *restrictions
             DataJoint restrictions, applied as a conjunction. A ``source``
-            value selects one part. A source whose ``key_source`` lacks a
-            restricted column is skipped, as is one with no ``key_source``,
-            which DataJoint cannot populate.
+            value selects one part, and must be given as a dict: a
+            restriction is rewritten for each source table, and no source
+            table has a ``source`` column, so ``'source = "X"'`` selects
+            nothing. A source whose ``key_source`` lacks a restricted column
+            is skipped, as is one with no ``key_source``, which DataJoint
+            cannot populate.
         **kwargs
             Forwarded to each source's ``populate``.
 
