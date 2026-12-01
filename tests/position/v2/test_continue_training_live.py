@@ -114,7 +114,10 @@ class TestContinueTrainingLive:
 
         params = {
             "project_path": str(project_dir),
-            "shuffle": 1,
+            # Shuffle 1 carries the fixture's placeholder snapshot, and
+            # training a shuffle that holds weights is refused without a
+            # parent. The parent this test trains gets a free shuffle.
+            "shuffle": 2,
             "trainingsetindex": 0,
             "batch_size": 1,
             "test_mode": True,  # caps DLC to ~1 epoch

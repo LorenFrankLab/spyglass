@@ -644,10 +644,11 @@ class TestTrainingCsvDiscovery:
         assert tio.discover_training_csvs(config) == []
 
     def test_one_shuffle_is_reported_not_all(self, tmp_path):
-        """Concatenating every shuffle describes no single model."""
-        import os
-        import time
+        """Given one shuffle's folder, a sibling shuffle is not reported.
 
+        The caller resolves which model's folder to search, so discovery
+        reports what is in that folder and nothing beside it.
+        """
         from spyglass.position.v2.utils import training_io as tio
 
         project = tmp_path / "project"
@@ -657,13 +658,42 @@ class TestTrainingCsvDiscovery:
             project / "dlc-models" / "shuffle1" / "learning_stats.csv",
             "step,loss",
         )
-        time.sleep(0.01)
         second = self._csv(
             project / "dlc-models" / "shuffle2" / "learning_stats.csv",
             "step,loss",
         )
-        os.utime(second, (time.time() + 5, time.time() + 5))
 
-        found = tio.discover_training_csvs(project / "config.yaml")
-        assert found == [second], f"expected only the newest, got {found}"
-        assert first not in found
+        assert tio.discover_training_csvs(first.parent) == [first]
+        assert tio.discover_training_csvs(second.parent) == [second]
+
+    def test_model_train_folder_separates_shuffles(self, tmp_path):
+        """One identity resolves to one folder, per shuffle."""
+        from spyglass.position.utils.tool_strategies import ToolStrategyFactory
+
+        strategy = ToolStrategyFactory.create_strategy("DLC")
+        config = {
+            "Task": "proj",
+            "date": "2026-01-01",
+            "project_path": str(tmp_path),
+            "TrainingFraction": [0.95],
+            "iteration": 0,
+        }
+        folders = {}
+        for shuffle in (1, 2):
+            folder = strategy.model_train_folder(
+                tmp_path / "config.yaml", config, shuffle, {}
+            )
+            assert folder is None, "no folder on disk yet"
+            # Create what DLC would, then resolve again.
+            from deeplabcut.utils.auxiliaryfunctions import get_model_folder
+
+            made = (
+                tmp_path / get_model_folder(0.95, shuffle, config, "") / "train"
+            )
+            made.mkdir(parents=True)
+            folders[shuffle] = strategy.model_train_folder(
+                tmp_path / "config.yaml", config, shuffle, {}
+            )
+
+        assert folders[1] is not None and folders[2] is not None
+        assert folders[1] != folders[2]

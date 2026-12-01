@@ -336,3 +336,101 @@ def test_localize_trained_model_missing_directory(tmp_path, skip_if_no_dlc):
                 FileNotFoundError, match="Training directory not found"
             ):
                 strategy._localize_trained_model(config, model_instance)
+
+
+class TestOccupiedShuffleGuard:
+    """A shuffle holding snapshots is refused unless a parent is named.
+
+    A second selection on an occupied shuffle retrains it from zero and
+    writes over the snapshots the first model's row points at.
+    """
+
+    @staticmethod
+    def _strategy():
+        from spyglass.position.utils.tool_strategies import DLCStrategy
+
+        return DLCStrategy()
+
+    @staticmethod
+    def _occupy(strategy, tmp_path, config, shuffle, snapshots=True):
+        """Create the train folder DLC would, optionally with a snapshot."""
+        from deeplabcut.utils.auxiliaryfunctions import get_model_folder
+
+        folder = (
+            tmp_path
+            / get_model_folder(
+                config["TrainingFraction"][0], shuffle, config, ""
+            )
+            / "train"
+        )
+        folder.mkdir(parents=True, exist_ok=True)
+        if snapshots:
+            (folder / "snapshot-001.pt").touch()
+        return folder
+
+    @staticmethod
+    def _config(tmp_path):
+        return {
+            "Task": "guard",
+            "date": "2026-01-01",
+            "project_path": str(tmp_path),
+            "TrainingFraction": [0.95],
+            "iteration": 0,
+        }
+
+    def _run(self, strategy, tmp_path, config, params, parent_id=None):
+        from unittest.mock import Mock, patch
+
+        with (
+            patch("deeplabcut.create_training_dataset"),
+            patch("spyglass.position.utils.get_param_names", return_value=[]),
+            patch("spyglass.position.utils.test_mode_suppress"),
+            patch.object(strategy, "_shuffle_net_type", return_value=None),
+        ):
+            strategy._prepare_training_dataset(
+                tmp_path / "config.yaml",
+                params,
+                config,
+                Mock(),
+                parent_id=parent_id,
+            )
+
+    def test_occupied_shuffle_without_a_parent_raises(
+        self, tmp_path, skip_if_no_dlc
+    ):
+        strategy = self._strategy()
+        config = self._config(tmp_path)
+        self._occupy(strategy, tmp_path, config, 1)
+
+        with pytest.raises(ValueError, match="already holds trained weights"):
+            self._run(strategy, tmp_path, config, {"shuffle": 1})
+
+    def test_the_message_names_a_free_shuffle(self, tmp_path, skip_if_no_dlc):
+        """Shuffles 1 and 2 taken, so the suggestion is 3."""
+        strategy = self._strategy()
+        config = self._config(tmp_path)
+        self._occupy(strategy, tmp_path, config, 1)
+        self._occupy(strategy, tmp_path, config, 2)
+
+        with pytest.raises(ValueError, match="shuffle=3"):
+            self._run(strategy, tmp_path, config, {"shuffle": 1})
+
+    def test_a_continuation_may_write_into_its_own_shuffle(
+        self, tmp_path, skip_if_no_dlc
+    ):
+        """Resuming is the one case that writes into an occupied folder."""
+        strategy = self._strategy()
+        config = self._config(tmp_path)
+        self._occupy(strategy, tmp_path, config, 1)
+
+        self._run(
+            strategy, tmp_path, config, {"shuffle": 1}, parent_id="mdl-parent"
+        )
+
+    def test_an_empty_shuffle_proceeds(self, tmp_path, skip_if_no_dlc):
+        """A folder with no snapshots is not occupied."""
+        strategy = self._strategy()
+        config = self._config(tmp_path)
+        self._occupy(strategy, tmp_path, config, 1, snapshots=False)
+
+        self._run(strategy, tmp_path, config, {"shuffle": 1})
