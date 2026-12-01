@@ -309,8 +309,8 @@ class Merge(ExportMixin, dj.Manual):
     def _resolve_restriction_to_merge_ids(self, restriction) -> list:
         """Return merge_ids matching a part-table-field restriction.
 
-        ``(M & r).delete()`` would fail bc MySQL refuses a DELETE whose WHERE
-        subquery names the table being deleted from (error 1093).
+        A list of ids, not a subquery: MySQL error 1093 forbids a DELETE
+        whose WHERE subquery names the table being deleted from.
         """
         parts = self._merge_restrict_parts(
             restriction=restriction,
