@@ -1646,6 +1646,25 @@ class Merge(ExportMixin, dj.Manual):
             # the union in a plain subquery puts the clauses outside it.
             query = query.make_subquery()
 
+        if "KEY" in attrs:
+            # dj.U in _merge_repr makes every union column primary, so the
+            # union's own KEY would carry the whole row and its fill values.
+            # Read merge_id in its place and rebuild, as fetch1 does.
+            fetched = query.fetch(
+                *(RESERVED_PRIMARY_KEY if a == "KEY" else a for a in attrs),
+                **kwargs,
+            )
+            if len(attrs) == 1:  # one sequence, not one per attribute
+                return [{RESERVED_PRIMARY_KEY: mid} for mid in fetched]
+            return [
+                (
+                    [{RESERVED_PRIMARY_KEY: mid} for mid in column]
+                    if attr == "KEY"
+                    else column
+                )
+                for attr, column in zip(attrs, fetched)
+            ]
+
         return query.fetch(*attrs, **kwargs)
 
     def merge_populate(self, source: str, keys=None, **kwargs):

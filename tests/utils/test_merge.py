@@ -1246,6 +1246,31 @@ def test_string_restrict_between_part_field(merge_repro):
     )
 
 
+# ------------- KEY shape in a mixed fetch (item 18) -------------------------
+
+
+def test_fetch_key_plus_attr_key_is_merge_id(merge_repro):
+    """KEY beside another attr is the merge key, not the whole union row."""
+    M = merge_repro["MergeRepro"]()
+    keys, _ = M.fetch("KEY", "part_attr")
+    assert all(set(k) == {"merge_id"} for k in keys), (
+        f"KEY entries carry {sorted(set().union(*keys))}; _merge_repr makes "
+        "every union column primary, so DataJoint's KEY holds the whole row "
+        "and its fill values. It must hold merge_id alone, as fetch1 does."
+    )
+
+
+def test_merge_fetch_key_only_returns_merge_keys(merge_repro):
+    """merge_fetch('KEY') returns merge keys, the one-attr path."""
+    M = merge_repro["MergeRepro"]()
+    keys = M.merge_fetch("KEY")
+    assert len(keys) == len(M), "One key per row."
+    assert all(set(k) == {"merge_id"} for k in keys), (
+        "merge_fetch('KEY') reaches the union directly, bypassing fetch's "
+        "master-only shortcut, so it needs the same KEY rebuild."
+    )
+
+
 # ------------- part heading caching (item 19) -------------------------------
 
 
