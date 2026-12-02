@@ -395,6 +395,56 @@ class TestOccupiedShuffleGuard:
                 parent_id=parent_id,
             )
 
+    def test_no_folder_means_no_guard(self, tmp_path, skip_if_no_dlc):
+        """An unresolved folder leaves the guard silent.
+
+        `model_train_folder` answers None for a folder it cannot resolve,
+        which is also its answer where DeepLabCut is absent.
+        """
+        from unittest.mock import MagicMock, patch
+
+        strategy = self._strategy()
+        with (
+            patch.object(
+                type(strategy),
+                "model_train_folder",
+                staticmethod(lambda *a, **k: None),
+            ),
+            patch.object(strategy, "_shuffle_net_type", return_value=None),
+            patch("deeplabcut.create_training_dataset"),
+            patch("spyglass.position.utils.get_param_names", return_value=[]),
+            patch("spyglass.position.utils.test_mode_suppress"),
+        ):
+            strategy._prepare_training_dataset(
+                tmp_path / "config.yaml",
+                {"shuffle": 1},
+                self._config(tmp_path),
+                MagicMock(),
+            )
+
+    def test_unimportable_dlc_resolves_no_folder(self, tmp_path):
+        """The resolver answers None rather than raising."""
+        import sys
+
+        from unittest.mock import patch
+
+        strategy = self._strategy()
+        blocked = {
+            name: None
+            for name in list(sys.modules)
+            if name.startswith("deeplabcut")
+        }
+        with patch.dict("sys.modules", blocked):
+            assert (
+                strategy.model_train_folder(
+                    tmp_path / "config.yaml",
+                    self._config(tmp_path),
+                    1,
+                    {},
+                )
+                is None
+            )
+
     def test_occupied_shuffle_without_a_parent_raises(
         self, tmp_path, skip_if_no_dlc
     ):

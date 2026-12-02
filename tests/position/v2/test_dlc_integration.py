@@ -666,7 +666,9 @@ class TestTrainingCsvDiscovery:
         assert tio.discover_training_csvs(first.parent) == [first]
         assert tio.discover_training_csvs(second.parent) == [second]
 
-    def test_model_train_folder_separates_shuffles(self, tmp_path):
+    def test_model_train_folder_separates_shuffles(
+        self, tmp_path, skip_if_no_dlc
+    ):
         """One identity resolves to one folder, per shuffle."""
         from spyglass.position.utils.tool_strategies import ToolStrategyFactory
 
