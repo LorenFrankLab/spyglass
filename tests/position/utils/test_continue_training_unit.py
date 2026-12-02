@@ -524,10 +524,16 @@ class TestShuffleReachesDLC:
     dropped `shuffle` makes DLC build one dataset while `train_network`
     trains another.
 
-    These drive the decision, with `_shuffle_net_type` patched as the seam
-    that answers "does this shuffle exist, and with what network". Its own
-    path resolution is covered by `TestShuffleNetTypePaths`, which needs a
-    real DeepLabCut.
+    These drive the decision, with `_shuffle_net_type` and
+    `model_train_folder` patched as the seams that answer "does this shuffle
+    exist, with what network, and where". Their own path resolution is
+    covered by `TestShuffleNetTypePaths`, which needs a real DeepLabCut.
+
+    The `deeplabcut` mock covers its submodules too. `patch.dict` on
+    `sys.modules` replaces the top-level entry only, so a cached
+    `deeplabcut.core.engine` from an earlier test satisfies
+    `from deeplabcut.core.engine import ...` and the mock is bypassed. These
+    tests then behave one way with DeepLabCut installed and another without.
     """
 
     CFG = {
@@ -544,10 +550,16 @@ class TestShuffleReachesDLC:
         """Call the method with the shuffle probe pinned to *existing*."""
         from unittest.mock import MagicMock, patch
 
+        import sys
+
         captured = {}
         dlc = MagicMock(
             create_training_dataset=lambda path, **kw: captured.update(kw)
         )
+        modules = {"deeplabcut": dlc}
+        for name in list(sys.modules):
+            if name.startswith("deeplabcut."):
+                modules[name] = getattr(dlc, name.split(".")[-1])
         strategy = ts.DLCStrategy()
         with (
             patch.object(
@@ -555,7 +567,12 @@ class TestShuffleReachesDLC:
                 "_shuffle_net_type",
                 staticmethod(lambda *a, **k: existing),
             ),
-            patch.dict("sys.modules", {"deeplabcut": dlc}),
+            patch.object(
+                type(strategy),
+                "model_train_folder",
+                staticmethod(lambda *a, **k: None),
+            ),
+            patch.dict("sys.modules", modules),
         ):
             strategy._prepare_training_dataset(
                 Path("/tmp/project/config.yaml"),

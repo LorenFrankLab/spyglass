@@ -1693,10 +1693,15 @@ class DLCStrategy(PoseToolStrategy):
         Returns
         -------
         Path or None
-            The first engine's ``train`` directory that exists, or None.
+            The first engine's ``train`` directory that exists. None when no
+            directory exists, the training-set index is out of range, or
+            DeepLabCut is not importable.
         """
-        from deeplabcut.core.engine import Engine
-        from deeplabcut.utils.auxiliaryfunctions import get_model_folder
+        try:
+            from deeplabcut.core.engine import Engine
+            from deeplabcut.utils.auxiliaryfunctions import get_model_folder
+        except Exception:  # no DeepLabCut, so no folder to resolve
+            return None
 
         project = Path(config.get("project_path") or Path(config_path).parent)
         fractions = config.get("TrainingFraction") or []
