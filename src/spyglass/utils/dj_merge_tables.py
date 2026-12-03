@@ -1634,8 +1634,8 @@ class Merge(ExportMixin, dj.Manual):
                     "Fetch them in separate calls, or restrict to one source."
                 )
             if query is None or not wanted <= set(query.heading.names):
-                # No selected row is from a part with these columns. Return
-                # the empty result a plain table gives, not [] or an error.
+                # No selected row is from a part with these columns.
+                # Return the empty result a plain table gives.
                 logger.info(
                     f"No selected row comes from a part with {sorted(wanted)}."
                 )

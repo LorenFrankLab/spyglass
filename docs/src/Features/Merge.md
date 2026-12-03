@@ -233,9 +233,9 @@ MergeTable().fetch("part_a_field", "part_b_field")  # raises
 ```
 
 When no selected row comes from a part that has the named field, the result is
-empty rather than an error, as it would be on a plain table, and a log message
-names the fields. A restriction that selects nothing behaves the same way, so a
-fetch result can always be unpacked:
+empty, as it is on a plain table, and a log message names the fields. A
+restriction that selects nothing behaves the same way, so a fetch result can
+always be unpacked:
 
 ```python
 # Both give one empty sequence per field, whatever the restriction matched
