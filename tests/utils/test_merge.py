@@ -1455,6 +1455,32 @@ def test_heading_fields_cached(merge_repro):
     )
 
 
+def _show_count(M, fn):
+    """SHOW statements sent while running fn."""
+    sent = _count_sql(M, fn)
+    return len([s for s in sent if s.lstrip().upper().startswith("SHOW")])
+
+
+def test_fetch_part_field_adds_no_heading_queries(merge_repro):
+    """Naming a part column costs no heading reads beyond a bare fetch.
+
+    A bare fetch skips the filter that picks the parts holding the named
+    columns, so the difference between the two is what that filter costs.
+    Other callers build part tables to restrict and join them, which this
+    does not measure.
+    """
+    M = merge_repro["MergeRepro"]()
+    M.fetch("a_id")  # warm the cache
+
+    bare = _show_count(M, lambda: M.fetch())
+    named = _show_count(M, lambda: M.fetch("a_id"))
+    assert named == bare, (
+        f"A bare fetch sent {bare} SHOW statements and fetch('a_id') sent "
+        f"{named}. The extra {named - bare} come from the filter rebuilding "
+        "every part's heading to decide which parts hold the column."
+    )
+
+
 # ------------- named-column fetch and the union's fillers (item 14) ---------
 
 

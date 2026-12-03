@@ -131,9 +131,11 @@ class Merge(ExportMixin, dj.Manual):
     )
     _DJ_SPECIAL_ATTRS = frozenset(["KEY"])
 
-    # (all heading fields, part-only fields), set per class on first use by
-    # _heading_field_sets. Headings do not change at run time.
+    # Set per class on first use by _heading_field_sets, which fills both:
+    # (all heading fields, part-only fields), and a CamelCase part name to
+    # its column names. Headings do not change at run time.
     _heading_fields = None
+    _part_heading_names = None
 
     def _has_non_master_fields(self, restriction) -> bool:
         """True if restriction dict contains keys absent from master heading."""
@@ -346,16 +348,30 @@ class Merge(ExportMixin, dj.Manual):
 
         self._ensure_dependencies_loaded()
         master_names = frozenset(self.heading.names)
-        part_names = frozenset(
-            name
+        by_part = {
+            self._part_name(part): frozenset(part.heading.names)
             for part in self.parts(as_objects=True)
-            for name in part.heading.names
+        }
+        part_names = (
+            frozenset().union(*by_part.values()) if by_part else frozenset()
         )
+        cls._part_heading_names = by_part
         cls._heading_fields = (
             master_names | part_names,
             part_names - master_names,
         )
         return cls._heading_fields
+
+    def _part_field_names(self) -> dict:
+        """CamelCase part name to its column names, read once per class.
+
+        Returns
+        -------
+        dict of str to frozenset
+            Column names each part table has.
+        """
+        self._heading_field_sets()  # fills this cache in the same pass
+        return self.__class__.__dict__["_part_heading_names"]
 
     def _get_part_only_fields(self) -> frozenset:
         """Field names that exist in parts but not in the master heading."""
@@ -1607,10 +1623,10 @@ class Merge(ExportMixin, dj.Manual):
         # An attribute no part has at all gets DataJoint's own error,
         # "Attribute `x` not found", here or below when no row matches.
         if wanted and wanted <= self._get_all_heading_fields():
-            sources = [
-                part
-                for part in self.parts(as_objects=True)
-                if wanted <= set(part.heading.names)
+            sources = [  # from the cache: no part table is built to decide
+                name
+                for name, names in self._part_field_names().items()
+                if wanted <= names
             ]
             if not sources:  # an empty restriction list would compile to False
                 raise DataJointError(
@@ -1623,12 +1639,10 @@ class Merge(ExportMixin, dj.Manual):
                 logger.info(
                     f"No selected row comes from a part with {sorted(wanted)}."
                 )
-                master = dj.FreeTable(self.connection, self.full_table_name)
-                return (master * sources[0] & False).fetch(*attrs, **kwargs)
-            query = query & [
-                {RESERVED_SECONDARY_KEY: self._part_name(part)}
-                for part in sources
-            ]
+                part = getattr(self, sources[0])()
+                empty = self.join(part, log_export=False) & False
+                return empty.fetch(*attrs, **kwargs)
+            query = query & [{RESERVED_SECONDARY_KEY: name} for name in sources]
 
         if query is None:  # no part matched the restriction
             if unknown := wanted - self._get_all_heading_fields():
