@@ -1600,20 +1600,12 @@ class Merge(ExportMixin, dj.Manual):
         """
         query = self._merge_repr(restriction=restriction)
 
-        if query is None:  # no part matched the restriction
-            logger.info(
-                "No merge fetch results.\n\t"
-                + "If restricting by source, use a dict: "
-                + "`M.fetch({'source':'X'})`"
-            )
-            return []
-
         # A part without a requested column has no value for it. Keep only
         # the rows of parts that have every requested column, rather than
         # return the NULL or 0 that _merge_repr fills in.
         wanted = set(attrs) - self._DJ_SPECIAL_ATTRS - set(self.heading.names)
-        # An attribute no part has at all is left to DataJoint, whose
-        # "Attribute `x` not found" names it better than a filter could.
+        # An attribute no part has at all gets DataJoint's own error,
+        # "Attribute `x` not found", here or below when no row matches.
         if wanted and wanted <= self._get_all_heading_fields():
             sources = [
                 part
@@ -1625,10 +1617,30 @@ class Merge(ExportMixin, dj.Manual):
                     f"No part table has every column in {sorted(wanted)}. "
                     "Fetch them in separate calls, or restrict to one source."
                 )
+            if query is None or not wanted <= set(query.heading.names):
+                # No selected row is from a part with these columns. Return
+                # the empty result a plain table gives, not [] or an error.
+                logger.info(
+                    f"No selected row comes from a part with {sorted(wanted)}."
+                )
+                master = dj.FreeTable(self.connection, self.full_table_name)
+                return (master * sources[0] & False).fetch(*attrs, **kwargs)
             query = query & [
                 {RESERVED_SECONDARY_KEY: self._part_name(part)}
                 for part in sources
             ]
+
+        if query is None:  # no part matched the restriction
+            if unknown := wanted - self._get_all_heading_fields():
+                raise DataJointError(
+                    f"Attribute `{sorted(unknown)[0]}` not found."
+                )
+            logger.info(
+                "No merge fetch results.\n\t"
+                + "If restricting by source, use a dict: "
+                + "`M.fetch({'source':'X'})`"
+            )
+            return []
 
         if log_export and self.export_id:
             self._log_fetch(  # Transforming restriction to merge_id

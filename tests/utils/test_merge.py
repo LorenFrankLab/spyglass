@@ -1271,6 +1271,94 @@ def test_merge_fetch_key_only_returns_merge_keys(merge_repro):
     )
 
 
+# ------------- plain-table parity on empty fetches (items 22, 23) ----------
+
+
+def _merge_id_of(M, source):
+    """One merge_id belonging to the named part."""
+    return next(
+        r["merge_id"]
+        for r in M.super_fetch(as_dict=True)
+        if r["source"] == source
+    )
+
+
+def _empty(value):
+    """True for an empty numpy array, the shape a plain table returns."""
+    return isinstance(value, np.ndarray) and len(value) == 0
+
+
+def test_fetch_no_match_returns_empty_array(merge_repro):
+    """No matching row gives an empty array, not a bare list."""
+    M = merge_repro["MergeRepro"]()
+    result = (M & {"b_id": 99}).fetch("b_id")
+    assert _empty(result), (
+        f"Got {result!r}. A plain table returns an empty array, so a bare "
+        "[] makes the Merge table the only one a caller must special-case."
+    )
+
+
+def test_fetch_no_match_two_attrs_unpacks(merge_repro):
+    """Two attributes give one empty sequence each, so unpacking works."""
+    M = merge_repro["MergeRepro"]()
+    ids, attrs = (M & {"b_id": 99}).fetch("b_id", "part_attr")
+    assert _empty(ids) and _empty(attrs), f"Got {ids!r}, {attrs!r}."
+
+
+def test_fetch_no_match_key_plus_attr_unpacks(merge_repro):
+    """KEY beside an attribute unpacks when nothing matches."""
+    M = merge_repro["MergeRepro"]()
+    keys, values = (M & {"b_id": 99}).fetch("KEY", "b_id")
+    assert len(keys) == 0 and _empty(values), f"Got {keys!r}, {values!r}."
+
+
+def test_fetch_no_match_spanning_parts_still_raises(merge_repro):
+    """Columns no single part has raise whether or not a row matches."""
+    M = merge_repro["MergeRepro"]()
+    with pytest.raises(
+        dj.errors.DataJointError, match="No part table has every column"
+    ):
+        (M & {"b_id": 99}).fetch("a_id", "b_id")
+
+
+def test_fetch_no_match_unknown_attr_still_raises(merge_repro):
+    """An attribute no part has raises whether or not a row matches."""
+    M = merge_repro["MergeRepro"]()
+    with pytest.raises(dj.errors.DataJointError, match="not found"):
+        (M & {"b_id": 99}).fetch("__nope__")
+
+
+def test_fetch_wrong_part_rows_returns_empty(merge_repro):
+    """A column no selected row has gives an empty result, not an error."""
+    M = merge_repro["MergeRepro"]()
+    mid = _merge_id_of(M, "SourceA")
+    result = (M & {"merge_id": mid}).fetch("b_id")
+    assert _empty(result), (
+        f"Got {result!r}. The rows decided whether the fetch raised, so the "
+        "same call succeeded or failed depending on which part matched."
+    )
+
+
+def test_fetch_wrong_part_key_plus_attr_unpacks(merge_repro):
+    """KEY beside a column no selected row has still unpacks."""
+    M = merge_repro["MergeRepro"]()
+    keys, values = (M & {"source": "SourceA"}).fetch("KEY", "b_id")
+    assert len(keys) == 0 and _empty(values), f"Got {keys!r}, {values!r}."
+
+
+def test_fetch_wrong_part_as_dict_returns_empty_list(merge_repro):
+    """as_dict on a column no selected row has gives []."""
+    M = merge_repro["MergeRepro"]()
+    assert (M & {"source": "SourceB"}).fetch("a_id", as_dict=True) == []
+
+
+def test_fetch_right_part_rows_still_return_values(merge_repro):
+    """Control: a column the selected row does have still returns it."""
+    M = merge_repro["MergeRepro"]()
+    mid = _merge_id_of(M, "SourceB")
+    assert list((M & {"merge_id": mid}).fetch("b_id")) == [1]
+
+
 # ------------- KEY with as_dict (item 21) -----------------------------------
 
 

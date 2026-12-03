@@ -232,6 +232,16 @@ raise rather than returning nothing:
 MergeTable().fetch("part_a_field", "part_b_field")  # raises
 ```
 
+When no selected row comes from a part that has the named field, the result is
+empty rather than an error, as it would be on a plain table, and a log message
+names the fields. A restriction that selects nothing behaves the same way, so a
+fetch result can always be unpacked:
+
+```python
+# Both give one empty sequence per field, whatever the restriction matched
+ids, names = (MergeTable & restriction).fetch("KEY", "part_field")
+```
+
 For other output shapes, pass `as_dict` or `format` to `fetch()`. `fetch1()`
 rejects them.
 
@@ -350,6 +360,9 @@ Fetching:
 - Naming fields returns only the rows of the parts that have them, so a filler
     value is never returned as data. Fields that no single part has together
     raise.
+- An empty result gives one empty sequence per named field, as a plain table
+    does, so unpacking a fetch never depends on what the restriction matched. A
+    field that no selected row has gives an empty result rather than an error.
 - `limit`, `offset` and `order_by` apply to the whole result, and `order_by` may
     name a part field.
 - `fetch(format="array")` returns the same columns as `fetch()`.
