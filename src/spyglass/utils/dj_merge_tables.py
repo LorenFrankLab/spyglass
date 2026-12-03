@@ -1650,10 +1650,10 @@ class Merge(ExportMixin, dj.Manual):
             # dj.U in _merge_repr makes every union column primary, so the
             # union's own KEY would carry the whole row and its fill values.
             # Read merge_id in its place and rebuild, as fetch1 does.
-            fetched = query.fetch(
-                *(RESERVED_PRIMARY_KEY if a == "KEY" else a for a in attrs),
-                **kwargs,
-            )
+            names = [RESERVED_PRIMARY_KEY if a == "KEY" else a for a in attrs]
+            if kwargs.get("as_dict"):  # each row already holds merge_id
+                return query.fetch(*dict.fromkeys(names), **kwargs)
+            fetched = query.fetch(*names, **kwargs)
             if len(attrs) == 1:  # one sequence, not one per attribute
                 return [{RESERVED_PRIMARY_KEY: mid} for mid in fetched]
             return [

@@ -1271,6 +1271,66 @@ def test_merge_fetch_key_only_returns_merge_keys(merge_repro):
     )
 
 
+# ------------- KEY with as_dict (item 21) -----------------------------------
+
+
+def test_fetch_key_and_attr_as_dict_returns_rows(merge_repro):
+    """as_dict=True returns one dict per row, not one per attribute."""
+    M = merge_repro["MergeRepro"]()
+    rows = M.fetch("KEY", "part_attr", as_dict=True)
+    assert len(rows) == len(M), (
+        f"Got {len(rows)} dicts for {len(M)} rows. With as_dict=True a fetch "
+        "returns one dict per row, so pairing attribute names with rows "
+        "drops rows."
+    )
+    assert all(
+        set(r) == {"merge_id", "part_attr"} for r in rows
+    ), f"Rows are {rows!r}; each must carry merge_id and part_attr."
+    assert not any(r["merge_id"] in ("merge_id", "part_attr") for r in rows), (
+        "A merge_id holds a column name, so attribute names were read as "
+        "values."
+    )
+
+
+def test_fetch_key_duplicate_merge_id_as_dict(merge_repro):
+    """KEY beside an explicit merge_id does not request the column twice."""
+    M = merge_repro["MergeRepro"]()
+    both = M.fetch("KEY", "merge_id", "part_attr", as_dict=True)
+    assert both == M.fetch("KEY", "part_attr", as_dict=True), (
+        "KEY resolves to merge_id, so naming both must not duplicate the "
+        "attribute or change the result."
+    )
+
+
+def test_merge_fetch_key_as_dict_not_nested(merge_repro):
+    """merge_fetch('KEY', as_dict=True) returns keys, not keys in dicts."""
+    M = merge_repro["MergeRepro"]()
+    keys = M.merge_fetch("KEY", as_dict=True)
+    assert len(keys) == len(M), f"Got {len(keys)} keys for {len(M)} rows."
+    assert not any(isinstance(k["merge_id"], dict) for k in keys), (
+        f"Keys are {keys!r}; each merge_id holds a dict, so the row was "
+        "wrapped a second time."
+    )
+
+
+def test_fetch_key_as_dict_order_by_limit_offset(merge_repro):
+    """as_dict with order_by, limit and offset returns that one row."""
+    M = merge_repro["MergeRepro"]()
+    rows = M.fetch(
+        "KEY",
+        "part_attr",
+        as_dict=True,
+        order_by="part_attr",
+        limit=1,
+        offset=1,
+    )
+    assert len(rows) == 1, f"Expected one row, got {rows!r}."
+    assert set(rows[0]) == {"merge_id", "part_attr"}, f"Got {rows[0]!r}."
+    assert not isinstance(
+        rows[0]["merge_id"], str
+    ), "merge_id holds a column name rather than a value."
+
+
 # ------------- part heading caching (item 19) -------------------------------
 
 
