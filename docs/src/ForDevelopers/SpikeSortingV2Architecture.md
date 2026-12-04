@@ -116,6 +116,15 @@ Package root, `spyglass.spikesorting.v2`:
     restriction. Import it from `curation_api`, which re-exports it from
     `_recording.unit_metadata`.
 
+Where a curation method goes: one that reads what a stored curation holds
+(`get_sorting`, `get_recording`, `get_merged_sorting`,
+`get_unit_brain_regions`, `get_sort_group_info`) is a `CurationV2` method that
+takes a key. One that walks the curation tree (`parent`, `children`,
+`lineage`), starts a workflow or writes rows (`evaluate`, `start_review`,
+`commit_merges`, `delete_subtree`) goes on `CurationRef`, which checks its
+generation on every use so a stale handle fails instead of acting on a
+replaced row.
+
 `spyglass.spikesorting.v2.review_api` (`FigPackReview` also in `pipeline`; needs
 the `spikesorting-v2-curation` extra):
 
@@ -340,6 +349,24 @@ break that.
     `*_content_hash` for produced data (traces, analyzer extensions),
     `*_params_hash` for configuration, `*_set_hash` for a frozen member set,
     and `*_input_hash` for the inputs a `make_fetch` checks again.
+
+## Unknown, absent and unobserved values
+
+Each marker has one meaning across v2. Never stand in a zero or an empty set
+for "unknown".
+
+| Marker | Means | Examples |
+| --- | --- | --- |
+| `0` in a count column | A measured zero | `n_peaks_*`, `UnitMatch.RecordingSpikeCount` |
+| `NULL` nullable foreign key | Not this choice; exactly one of the group is set | `SortingSelection`'s source columns |
+| `NULL` secondary value | Not applicable | A recompute row's `err_msg` and `xfail_reason` |
+| `None` on a Python result | Unknown | `ObservationAvailability.intervals` (unknown coverage, sources in `unknown_sources`), `duration_s` |
+| `NaN` in an array or metric | Not observed, or not computable there | The MUA rate outside observed runs, metrics in `expected_missing_units` |
+
+A consumer that cannot use an unknown value raises or warns where it reads it
+([Warn or raise at the consumer boundary](#warn-or-raise-at-the-consumer-boundary)),
+and a result that drops unknown sources names them, as the sorted-spikes
+decoder's `spyglass_observation_unknown_sources` attribute does.
 
 ## Internal domains
 
