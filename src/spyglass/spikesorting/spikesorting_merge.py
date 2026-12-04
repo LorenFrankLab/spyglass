@@ -16,6 +16,9 @@ from spyglass.spikesorting.v1 import (
     SpikeSortingRecordingSelection,
     SpikeSortingSelection,
 )
+from spyglass.spikesorting.v2._storage import (
+    observation_io as _observation_io,
+)
 from spyglass.spikesorting.v2.concat_member_curation import (
     ConcatMemberCurationV2,
 )
@@ -761,11 +764,6 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         for name, (merge_id, ids) in members.items():
             provenance = {}
             if sources.get(name) in OBSERVED_INTERVAL_SOURCES:
-                # Local import: v2 may be absent.
-                from spyglass.spikesorting.v2._storage import (
-                    observation_io as _observation_io,
-                )
-
                 try:
                     observation = _observation_io.selection_observations(
                         merge_id, ids
