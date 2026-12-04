@@ -1251,8 +1251,8 @@ each patch once a fixed SpikeInterface is adopted.
 These patches, `expected_missing_units`, `estimate_motion_in_spans` and the
 span whitening matrix reproduce SpikeInterface 0.104 internals. Each has an
 entry in `_core.si_runtime.SI_REPRODUCTIONS`: what it reproduces, the
-SpikeInterface versions it is validated on, and its run-time probe or why it
-has none. Each calls `require_validated_spikeinterface` with its entry's key,
+SpikeInterface versions it is validated on, its run-time probe or why it has
+none, the upstream issue or why there is none, and what retires it. Each calls `require_validated_spikeinterface` with its entry's key,
 which raises `RuntimeError` on a SpikeInterface version outside that entry, so
 a new release can be validated for one reproduction and not another. The span
 whitening matrix is also compared with SpikeInterface's on a small synthetic

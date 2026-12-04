@@ -940,6 +940,18 @@ def test_every_spikeinterface_reproduction_is_exercised():
     assert set(_REPRODUCTIONS) == set(SI_REPRODUCTIONS)
 
 
+def test_every_spikeinterface_reproduction_names_its_upstream_and_exit():
+    """Each entry links an SI issue or says why there is none, and says
+    what retires it."""
+    from spyglass.spikesorting.v2._core.si_runtime import SI_REPRODUCTIONS
+
+    for name, entry in SI_REPRODUCTIONS.items():
+        assert entry.upstream.startswith(
+            ("https://github.com/SpikeInterface/spikeinterface/", "none")
+        ), name
+        assert entry.expires.strip(), name
+
+
 @pytest.mark.parametrize("name", sorted(_REPRODUCTIONS))
 def test_spikeinterface_reproductions_refuse_an_unvalidated_version(
     monkeypatch, name

@@ -33,11 +33,17 @@ class SIReproduction(NamedTuple):
         SpikeInterface ``major.minor`` releases it is validated on.
     probe : str
         How it checks SpikeInterface at run time, or why it does not.
+    upstream : str
+        The SpikeInterface issue it works around, or ``"none: <reason>"``.
+    expires : str
+        What has to be true for the entry to go, or why it cannot.
     """
 
     reproduces: str
     validated_si: tuple[str, ...]
     probe: str
+    upstream: str
+    expires: str
 
 
 #: Each v2 copy or patch of SpikeInterface internals, validated on its own so
@@ -56,6 +62,12 @@ SI_REPRODUCTIONS: dict[str, SIReproduction] = {
             "templates (about 2 s), and the span draw has no upstream "
             "counterpart"
         ),
+        upstream="none filed",
+        expires=(
+            "the sparsity fix goes once a validated SI restricts the median "
+            "template to the unit's channels; the span draw stays while v2 "
+            "masks sorts"
+        ),
     ),
     "isolation_kdtree": SIReproduction(
         reproduces=(
@@ -64,6 +76,11 @@ SI_REPRODUCTIONS: dict[str, SIReproduction] = {
         ),
         validated_si=("0.104",),
         probe="none: a speed change, not a defect; the version is the gate",
+        upstream="none: SI's result is unchanged, only its speed",
+        expires=(
+            "optional: drop it whenever SI's own search is fast enough on "
+            "v2's spike counts"
+        ),
     ),
     "sd_ratio_statistics_spans": SIReproduction(
         reproduces=(
@@ -75,6 +92,8 @@ SI_REPRODUCTIONS: dict[str, SIReproduction] = {
             "none: SI has no statistics spans, so no upstream defect to "
             "detect; checking the copied correction needs an analyzer"
         ),
+        upstream="none: SI has no statistics spans",
+        expires="when SI computes sd_ratio over caller-given spans",
     ),
     "span_whitening": SIReproduction(
         reproduces=(
@@ -86,6 +105,8 @@ SI_REPRODUCTIONS: dict[str, SIReproduction] = {
             "the first use in a process compares the copy with SI's matrix on "
             "a small synthetic recording (_sorting.dispatch)"
         ),
+        upstream="none: SI has no statistics spans",
+        expires="when SI whitens from caller-given spans",
     ),
     "expected_nan_metric_eligibility": SIReproduction(
         reproduces=(
@@ -94,6 +115,11 @@ SI_REPRODUCTIONS: dict[str, SIReproduction] = {
         ),
         validated_si=("0.104",),
         probe="none: checking a condition computes SI metrics on an analyzer",
+        upstream="none: it mirrors SI's conditions, not a defect",
+        expires=(
+            "never: each SI bump must re-check it, which the "
+            "test_classifier_agrees_with_si_nan_pattern_* tests do"
+        ),
     ),
     "span_motion_estimation": SIReproduction(
         reproduces=(
@@ -102,6 +128,8 @@ SI_REPRODUCTIONS: dict[str, SIReproduction] = {
         ),
         validated_si=("0.104",),
         probe="none: a check runs peak detection and DREDge (seconds)",
+        upstream="none: SI has no statistics spans",
+        expires="when SI estimates motion over caller-given spans",
     ),
 }
 

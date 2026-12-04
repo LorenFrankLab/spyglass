@@ -33,9 +33,10 @@ Moving the pin costs these reviews and runs:
 
 - `SI_REPRODUCTIONS` (`spikesorting/v2/_core/si_runtime.py`): each entry is a v2
     copy or patch of SpikeInterface internals and lists the versions it is
-    validated on; any other version raises. Review each against the new
-    release's source, run its test, then add the version to the entry, or
-    remove the patch if SpikeInterface fixed the defect.
+    validated on; any other version raises. Its `upstream` field links the
+    SpikeInterface issue, if any, and `expires` says what retires it. Review
+    each against the new release's source, run its test, then add the version
+    to the entry, or remove the patch if SpikeInterface fixed the defect.
 
     | Entry | Test |
     | --- | --- |
