@@ -6,6 +6,7 @@ output whose content hash matches the stored row.
 
 from __future__ import annotations
 
+import copy
 import os
 import time
 from pathlib import Path
@@ -29,9 +30,9 @@ from spyglass.spikesorting.v2._recording.fingerprint import (
 from spyglass.spikesorting.v2.exceptions import RecordingContentDriftError
 from spyglass.utils import logger
 
-#: ``{analysis_file_name: (abs_path, file_identity)}`` for files checksummed
+#: ``{analysis_file_name: ((file_identity,), abs_path)}`` for files checksummed
 #: outside a transaction. See :func:`ensure_artifact_file`.
-_VERIFIED_ARTIFACT_PATHS: dict[str, tuple[str, tuple[int, int, int]]] = {}
+_VERIFIED_ARTIFACT_PATHS: dict[str, tuple[tuple, str]] = {}
 
 
 def _restore_object_id(path: str, rebuilt_id: str, stored_id: str) -> None:
@@ -174,6 +175,53 @@ def _file_identity(abs_path: str) -> tuple[int, int, int] | None:
     return stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
+def reuse_in_refetch(cache: dict, key, paths, compute, *, in_transaction):
+    """Compute a file-derived value once across a populate's two fetches.
+
+    DataJoint runs ``make_fetch`` outside the populate transaction and again
+    inside it. A value computed outside one is cached under ``key`` with the
+    ``(inode, size, mtime_ns)`` of its files; inside one it is reused while
+    every file keeps that identity. Values are deep-copied in and out.
+
+    Parameters
+    ----------
+    cache : dict
+        Process-lifetime ``{key: (file_identities, value)}``.
+    key : hashable
+        Cache key.
+    paths : sequence of str, or callable
+        The files the value is derived from. A sequence is identified before
+        ``compute`` runs, so a file changed during it is not trusted; a
+        callable ``paths(value)`` names files ``compute`` may create, and is
+        identified after it.
+    compute : callable
+        ``compute()`` returns the value.
+    in_transaction : bool
+        Whether the caller is inside a DataJoint transaction.
+
+    Returns
+    -------
+    object
+        The cached or freshly computed value.
+    """
+
+    def identities(files):
+        return tuple(_file_identity(path) for path in files)
+
+    cached = cache.get(key)
+    if in_transaction and cached is not None:
+        identity, value = cached
+        if identities(paths(value) if callable(paths) else paths) == identity:
+            return copy.deepcopy(value)
+    known = None if callable(paths) else identities(paths)
+    value = compute()
+    if not in_transaction:
+        identity = identities(paths(value)) if known is None else known
+        if None not in identity:
+            cache[key] = (identity, copy.deepcopy(value))
+    return value
+
+
 def ensure_artifact_file(table, key: dict, analysis_file_name: str) -> str:
     """Absolute path of a cached trace artifact, rebuilt first if missing.
 
@@ -200,19 +248,19 @@ def ensure_artifact_file(table, key: dict, analysis_file_name: str) -> str:
     """
     from spyglass.common.common_nwbfile import AnalysisNwbfile
 
-    in_transaction = AnalysisNwbfile().connection.in_transaction
-    if in_transaction and analysis_file_name in _VERIFIED_ARTIFACT_PATHS:
-        abs_path, identity = _VERIFIED_ARTIFACT_PATHS[analysis_file_name]
-        if _file_identity(abs_path) == identity:
-            return abs_path
+    def verified_path():
+        abs_path = AnalysisNwbfile.get_abs_path(analysis_file_name)
+        if not Path(abs_path).exists():
+            table()._rebuild_nwb_artifact(key)
+        return abs_path
 
-    abs_path = AnalysisNwbfile.get_abs_path(analysis_file_name)
-    if not Path(abs_path).exists():
-        table()._rebuild_nwb_artifact(key)
-    identity = _file_identity(abs_path)
-    if not in_transaction and identity is not None:
-        _VERIFIED_ARTIFACT_PATHS[analysis_file_name] = (abs_path, identity)
-    return abs_path
+    return reuse_in_refetch(
+        _VERIFIED_ARTIFACT_PATHS,
+        analysis_file_name,
+        lambda abs_path: (abs_path,),
+        verified_path,
+        in_transaction=AnalysisNwbfile().connection.in_transaction,
+    )
 
 
 def stored_traces(table, key: dict, row: dict) -> StoredTraces:

@@ -102,6 +102,56 @@ def test_nwb_reader_is_lazy_and_preserves_metadata(
         )
 
 
+def test_artifact_check_is_reused_only_inside_a_transaction(
+    tmp_path, monkeypatch
+):
+    """A file checked or rebuilt outside a transaction is reused inside one
+    while unchanged; a rebuild that leaves no file is never reused."""
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    from spyglass.spikesorting.v2._storage import rebuilds
+
+    monkeypatch.setattr(rebuilds, "_VERIFIED_ARTIFACT_PATHS", {})
+    artifact = tmp_path / "artifact.nwb"
+    connection = SimpleNamespace(in_transaction=False)
+    checked, rebuilt = [], []
+
+    class AnalysisNwbfile:
+        def __init__(self):
+            self.connection = connection
+
+        @staticmethod
+        def get_abs_path(name):
+            checked.append(name)
+            return str(artifact)
+
+    module = ModuleType("spyglass.common.common_nwbfile")
+    module.AnalysisNwbfile = AnalysisNwbfile
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+
+    class Table:
+        def _rebuild_nwb_artifact(self, key):
+            rebuilt.append(key)
+            if key["create"]:
+                artifact.write_bytes(b"rebuilt")
+
+    def resolve(in_transaction, create=True):
+        connection.in_transaction = in_transaction
+        path = rebuilds.ensure_artifact_file(Table, {"create": create}, "a.nwb")
+        assert path == str(artifact)
+        return len(checked), len(rebuilt)
+
+    assert resolve(False, create=False) == (1, 1)
+    assert resolve(True, create=False) == (2, 2)
+    assert resolve(False) == (3, 3)
+    assert resolve(True) == (3, 3)
+    assert resolve(False) == (4, 3)
+    artifact.write_bytes(b"changed: a new size")
+    assert resolve(True) == (5, 3)
+    assert resolve(True) == (6, 3)
+
+
 @pytest.mark.parametrize("failure", [None, "replace", "refresh", "verify"])
 def test_rebuilt_recording_install_leaves_retryable_state(
     tmp_path, monkeypatch, failure

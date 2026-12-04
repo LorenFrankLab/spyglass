@@ -8,7 +8,6 @@ The timestamp-only scan uses bounded buffers and does not read signal traces.
 
 from __future__ import annotations
 
-import copy
 from pathlib import Path
 
 import numpy as np
@@ -284,16 +283,15 @@ def _memoized_coverage(memo_key, *, in_transaction: bool, scan) -> dict:
     recording and raw files (``memo_key[0]`` / ``memo_key[2]``) keep their
     inode, size and modification time; anything else scans again.
     """
-    from spyglass.spikesorting.v2._storage.rebuilds import _file_identity
+    from spyglass.spikesorting.v2._storage.rebuilds import reuse_in_refetch
 
-    identity = (_file_identity(memo_key[0]), _file_identity(memo_key[2]))
-    cached = _SCANNED_COVERAGE.get(memo_key)
-    if in_transaction and cached is not None and cached[0] == identity:
-        return copy.deepcopy(cached[1])
-    coverage = scan()
-    if not in_transaction:
-        _SCANNED_COVERAGE[memo_key] = (identity, copy.deepcopy(coverage))
-    return coverage
+    return reuse_in_refetch(
+        _SCANNED_COVERAGE,
+        memo_key,
+        (memo_key[0], memo_key[2]),
+        scan,
+        in_transaction=in_transaction,
+    )
 
 
 def _scan_source_coverage(
