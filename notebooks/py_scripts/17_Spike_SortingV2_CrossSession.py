@@ -786,9 +786,7 @@ if run_epoch_match:
 #   match *every* other input in the group (greedy maximal cliques, largest
 #   first, ties by median edge probability). If A↔B and B↔C match but A↔C does
 #   not, A and C land in different tracked units. An unmatched unit is a
-#   singleton (`n_matching_inputs == 1`, NULL `median_match_probability`). More
-#   than `max_strict_nodes` (default 2000) units raise
-#   `TrackedUnitBudgetExceededError`.
+#   singleton (`n_matching_inputs == 1`, NULL `median_match_probability`).
 # - `n_matching_inputs` counts inputs. `n_sessions_detected` counts sessions
 #   (`nwb_file_name`) where the unit has spikes; two intervals of one session
 #   count once.

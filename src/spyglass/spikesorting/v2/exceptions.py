@@ -405,15 +405,6 @@ class UnitMatchPairIntegrityError(SpikeSortingV2Error, RuntimeError):
     """
 
 
-class TrackedUnitBudgetExceededError(SpikeSortingV2Error, RuntimeError):
-    """Raise when the strict tracked-unit graph exceeds its node budget.
-
-    Strict-mode clique search is refused above
-    ``MatcherParameters.matcher_params["max_strict_nodes"]``. Message names
-    the node count and cap; shrink the session group or raise the cap.
-    """
-
-
 class ConcatMemberDriftError(SpikeSortingV2Error, RuntimeError):
     """Raise when a frozen concat member's recording content no longer matches.
 

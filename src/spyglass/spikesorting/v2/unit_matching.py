@@ -103,7 +103,7 @@ class MatcherParameters(SpyglassMixin, ImmutableParamsLookup, dj.Lookup):
     ---
     matcher: varchar(32)         # registered matcher backend (e.g. 'unitmatch')
     matcher_params: blob         # validated against the per-matcher Pydantic model
-    params_schema_version=1: int
+    params_schema_version=2: int
     job_kwargs=null: blob
     """
 
@@ -1231,15 +1231,14 @@ class TrackedUnit(SpyglassMixin, dj.Computed):
     highest probability down, and two groups merge only if every unit pair
     across them is an above-threshold pair and they share no input. Each
     tracked unit is therefore a clique of above-threshold pairs with at most
-    one unit per input. Exceeding ``max_strict_nodes`` raises
-    ``TrackedUnitBudgetExceededError``.
+    one unit per input.
 
     ``n_sessions_detected`` counts distinct ``nwb_file_name`` values where a
     member unit has spikes. ``n_matching_inputs`` counts distinct inputs.
 
     Steps
     -----
-    1. Resolve the tracking threshold and node budget.
+    1. Resolve the tracking threshold.
     2. Read the graph: matchable units as nodes, pairs as edges.
     3. Find each unit's input and the sessions it has spikes in.
     4. Keep edges above the threshold; merge groups by complete-linkage.
@@ -1309,7 +1308,7 @@ class TrackedUnit(SpyglassMixin, dj.Computed):
         detected sessions from ``UnitMatch.RecordingSpikeCount``. Raises if a
         ``Pair`` endpoint is missing from the universe.
         """
-        # 1. Resolve the tracking threshold and node budget.
+        # 1. Resolve the tracking threshold.
         tracking = _unit_match_readers.tracking_params(key)
         # 2. Read the graph: matchable units as nodes, pairs as edges.
         node_universe, matchable_rows = _unit_match_readers.matchable_nodes(key)
@@ -1323,7 +1322,6 @@ class TrackedUnit(SpyglassMixin, dj.Computed):
             node_universe,
             edges,
             threshold=tracking.tracked_unit_threshold,
-            max_strict_nodes=tracking.max_strict_nodes,
             policy=STRICT_POLICY,
             input_by_node=input_by_node,
             detected_sessions_by_node=detected_sessions_by_node,

@@ -16,7 +16,6 @@ class TrackingParamsSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tracked_unit_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
-    max_strict_nodes: int = Field(default=2000, ge=1)
 
 
 def resolve_tracking_params(matcher_params: dict) -> TrackingParamsSchema:

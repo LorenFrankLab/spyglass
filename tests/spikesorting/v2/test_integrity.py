@@ -23,8 +23,8 @@ pytestmark = pytest.mark.usefixtures("dj_conn")
 #: v2 ``AutoPopulate`` tables that keep a monolithic ``make``, each with why.
 #: Anything not listed here must be tri-part.
 _MONOLITHIC_MAKE_EXCLUSIONS = {
-    # DB reads plus a bounded pure-Python clique partition (``max_strict_nodes``
-    # budget enforced); no SpikeInterface, NWB, or file I/O.
+    # DB reads plus a pure-Python greedy partition; no SpikeInterface, NWB,
+    # or file I/O.
     "spyglass.spikesorting.v2.unit_matching.TrackedUnit",
 }
 

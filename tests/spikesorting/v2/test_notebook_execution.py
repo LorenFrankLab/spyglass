@@ -326,7 +326,6 @@ class _NotebookMatcherParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     tracked_unit_threshold: float = 0.5
-    max_strict_nodes: int = 2000
     probability: float = 0.99
     schema_version: int = 1
 

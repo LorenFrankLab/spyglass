@@ -189,7 +189,7 @@ def get_input_provenance(
 
 
 def tracking_params(key):
-    """The tracked-unit threshold and budget of one ``UnitMatch`` run.
+    """The tracked-unit threshold of one ``UnitMatch`` run.
 
     Parameters
     ----------

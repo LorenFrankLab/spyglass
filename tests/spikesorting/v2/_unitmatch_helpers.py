@@ -121,7 +121,6 @@ def install_fixture_pairer(
 
         model_config = ConfigDict(extra="forbid")
         tracked_unit_threshold: float = 0.5
-        max_strict_nodes: int = 2000
         probability: float = 0.99
         pairs: list = Field(default_factory=list)
         schema_version: int = 1

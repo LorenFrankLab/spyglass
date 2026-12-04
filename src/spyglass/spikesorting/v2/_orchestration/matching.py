@@ -79,7 +79,7 @@ def run_v2_unit_match(
     matcher_params_name : str
         ``MatcherParameters`` row to use. Default ``"unitmatch_default"`` (the
         ``UnitMatchPy`` backend; ``MatcherParameters.insert_default()`` seeds it).
-        The same row supplies ``TrackedUnit``'s threshold / budget.
+        The same row supplies ``TrackedUnit``'s threshold.
     curation_choices : dict
         ``{member_index: {"sorting_id": ..., "curation_id": ...}}``, one
         committed curation per member. Required in the explicit form.
@@ -299,7 +299,7 @@ def run_v2_unit_match(
     run_summary["n_pairs"] = int((UnitMatch & selection).fetch1("n_pairs"))
     run_summary["inputs"] = _unit_match_input_summaries(selection)
 
-    # Separate stage so a tracked-unit failure (e.g. node budget) is distinct.
+    # Separate stage so a tracked-unit failure is distinct from a match failure.
     (
         _,
         run_summary["tracked_unit_status"],

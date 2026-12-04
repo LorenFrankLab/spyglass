@@ -1440,7 +1440,7 @@ A preset names one parameter row per stage: preprocessing, artifact detection
     probability down, and two groups merge only if every pair across them is
     above `tracked_unit_threshold` and they share no input. Ties break on input
     order, then unit id. This is stricter than UnitMatchPy's own "conservative"
-    assignment. `max_strict_nodes` is a plain upper bound on the node count.
+    assignment.
 - `UnitMatchSelection.insert_inputs` and `run_v2_unit_match` refuse inputs from
     different electrode spaces unless `allow_divergent_electrodes=True`.
 - `TrackedUnit.get_unit_brain_regions` and `get_member_spike_times` read live
@@ -1523,9 +1523,8 @@ Contracts:
     during inference. A backend without the hook triggers no geometry reads.
 - Frozen-input identity, source-overlap checks, and pair validation apply to
     every backend.
-- Custom parameter schemas may define `tracked_unit_threshold` and
-    `max_strict_nodes`; others use the defaults. Grouping always uses the
-    `strict` policy, whatever the backend.
+- Custom parameter schemas may define `tracked_unit_threshold`; others use the
+    default. Grouping always uses the `strict` policy, whatever the backend.
 
 ## Browser review delivery
 

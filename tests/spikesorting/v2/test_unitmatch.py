@@ -159,9 +159,7 @@ def test_derive_tracked_units_full_triangle_is_one_component():
 
     a, b, c = _nodes(("A", 1), ("B", 1), ("C", 1))
     edges = [(a, b, 0.9), (b, c, 0.9), (a, c, 0.9)]
-    tracked = derive_tracked_units(
-        [a, b, c], edges, threshold=0.5, max_strict_nodes=100
-    )
+    tracked = derive_tracked_units([a, b, c], edges, threshold=0.5)
     assert len(tracked) == 1
     tu = tracked[0]
     assert set(tu["members"]) == {a, b, c}
@@ -177,9 +175,7 @@ def test_derive_tracked_units_open_path_splits():
 
     a, b, c = _nodes(("A", 1), ("B", 1), ("C", 1))
     edges = [(a, b, 0.9), (b, c, 0.9), (a, c, 0.2)]
-    tracked = derive_tracked_units(
-        [a, b, c], edges, threshold=0.5, max_strict_nodes=100
-    )
+    tracked = derive_tracked_units([a, b, c], edges, threshold=0.5)
     assert len(tracked) >= 2
     for tu in tracked:
         members = set(tu["members"])
@@ -197,9 +193,7 @@ def test_derive_tracked_units_partition_no_unit_in_two_groups():
     a1, a2 = ("A", 0, 1), ("A", 0, 2)
     b1, b2 = ("B", 0, 1), ("B", 0, 2)
     edges = [(a1, b1, 0.9), (a1, b2, 0.8), (a2, b1, 0.7)]
-    tracked = derive_tracked_units(
-        [a1, a2, b1, b2], edges, threshold=0.5, max_strict_nodes=100
-    )
+    tracked = derive_tracked_units([a1, a2, b1, b2], edges, threshold=0.5)
     all_members = [node for tu in tracked for node in tu["members"]]
     assert len(all_members) == len(
         set(all_members)
@@ -221,9 +215,7 @@ def test_derive_tracked_units_partition_prefers_stronger_clique():
     a1 = ("A", 0, 1)
     b1, b2 = ("B", 0, 1), ("B", 0, 2)
     edges = [(a1, b1, 0.80), (a1, b2, 0.95)]
-    tracked = derive_tracked_units(
-        [a1, b1, b2], edges, threshold=0.5, max_strict_nodes=100
-    )
+    tracked = derive_tracked_units([a1, b1, b2], edges, threshold=0.5)
     assert any(set(tu["members"]) == {a1, b2} for tu in tracked)
     assert any(tu["members"] == [b1] for tu in tracked)
     all_members = [node for tu in tracked for node in tu["members"]]
@@ -236,9 +228,7 @@ def test_derive_tracked_units_unmatched_singleton():
 
     a, b = _nodes(("A", 1), ("B", 1))
     edges = [(a, b, 0.2)]  # below threshold
-    tracked = derive_tracked_units(
-        [a, b], edges, threshold=0.5, max_strict_nodes=100
-    )
+    tracked = derive_tracked_units([a, b], edges, threshold=0.5)
     assert len(tracked) == 2
     for tu in tracked:
         assert tu["n_sessions_detected"] == 1
@@ -247,24 +237,12 @@ def test_derive_tracked_units_unmatched_singleton():
         assert tu["policy_used"] == "strict"
 
 
-def test_derive_tracked_units_budget_cap_raises():
-    """A node universe above ``max_strict_nodes`` refuses the clique search."""
-    from spyglass.spikesorting.v2._matching.graph import derive_tracked_units
-    from spyglass.spikesorting.v2.exceptions import (
-        TrackedUnitBudgetExceededError,
-    )
-
-    nodes = [("S", 0, u) for u in range(10)]
-    with pytest.raises(TrackedUnitBudgetExceededError, match="10"):
-        derive_tracked_units(nodes, [], threshold=0.5, max_strict_nodes=5)
-
-
-def test_derive_tracked_units_under_cap_succeeds_strict():
-    """Under the cap the search runs and every row is policy 'strict'."""
+def test_derive_tracked_units_without_edges_gives_strict_singletons():
+    """With no edges every node is its own tracked unit, policy 'strict'."""
     from spyglass.spikesorting.v2._matching.graph import derive_tracked_units
 
     nodes = [("S", 0, u) for u in range(5)]
-    tracked = derive_tracked_units(nodes, [], threshold=0.5, max_strict_nodes=5)
+    tracked = derive_tracked_units(nodes, [], threshold=0.5)
     assert len(tracked) == 5
     assert all(tu["policy_used"] == "strict" for tu in tracked)
 
@@ -277,9 +255,7 @@ def test_derive_tracked_units_rejects_edge_outside_universe():
     a, b = _nodes(("A", 1), ("B", 1))
     stray = ("C", 0, 1)  # not in node_universe
     with pytest.raises(ValueError, match="absent from node_universe"):
-        derive_tracked_units(
-            [a, b], [(a, stray, 0.9)], threshold=0.5, max_strict_nodes=100
-        )
+        derive_tracked_units([a, b], [(a, stray, 0.9)], threshold=0.5)
 
 
 def test_derive_tracked_units_equal_strength_tie_break_is_lowest_unit():
@@ -293,9 +269,7 @@ def test_derive_tracked_units_equal_strength_tie_break_is_lowest_unit():
     a1 = ("A", 0, 1)
     b1, b2 = ("B", 0, 1), ("B", 0, 2)
     edges = [(a1, b1, 0.90), (a1, b2, 0.90)]  # no b1-b2 edge -> two 2-cliques
-    tracked = derive_tracked_units(
-        [a1, b1, b2], edges, threshold=0.5, max_strict_nodes=100
-    )
+    tracked = derive_tracked_units([a1, b1, b2], edges, threshold=0.5)
     assert any(set(tu["members"]) == {a1, b1} for tu in tracked)
     assert any(tu["members"] == [b2] for tu in tracked)
     # Every node covered exactly once.
@@ -318,7 +292,6 @@ def test_derive_tracked_units_mixed_case_keeps_the_strongest_pair_whole():
         [a, b, c, d],
         edges,
         threshold=0.5,
-        max_strict_nodes=100,
         input_by_node={a: 0, b: 1, d: 1, c: 2},
     )
     assert sorted(sorted(tu["members"]) for tu in tracked) == sorted(
@@ -343,7 +316,6 @@ def test_derive_tracked_units_merge_needs_every_cross_pair_to_be_an_edge():
         [a1, a2, b1, b2],
         edges,
         threshold=0.5,
-        max_strict_nodes=100,
         input_by_node={a1: 0, a2: 1, b1: 2, b2: 3},
     )
     assert sorted(sorted(tu["members"]) for tu in tracked) == sorted(
@@ -363,7 +335,6 @@ def test_derive_tracked_units_ties_never_order_on_sorting_id():
             order,
             edges,
             threshold=0.5,
-            max_strict_nodes=100,
             input_by_node={u: 0, x: 1, y: 2},
         )
         assert sorted(sorted(tu["members"]) for tu in tracked) == sorted(
@@ -392,7 +363,7 @@ def test_derive_tracked_units_random_graphs_give_cliques_one_unit_per_input(
         for a, b in combinations(nodes, 2)
         if input_by_node[a] != input_by_node[b] and rng.random() < 0.5
     ]
-    kwargs = dict(threshold=0.5, max_strict_nodes=100)
+    kwargs = dict(threshold=0.5)
     tracked = derive_tracked_units(
         nodes, edges, input_by_node=input_by_node, **kwargs
     )
@@ -428,7 +399,6 @@ def test_derive_tracked_units_counts_sessions_by_nwb_not_curation():
         [a, b, c],
         edges,
         threshold=0.5,
-        max_strict_nodes=100,
         input_by_node={a: 0, b: 1, c: 2},
         detected_sessions_by_node={
             a: {"day1.nwb"},
@@ -3400,7 +3370,6 @@ def test_run_v2_unit_match_full_chain(two_session_curated_group, monkeypatch):
     class _FixtureMatcherParams(BaseModel):
         model_config = ConfigDict(extra="forbid")
         tracked_unit_threshold: float = 0.5
-        max_strict_nodes: int = 2000
         probability: float = 0.99
         pairs: list = Field(default_factory=list)
         schema_version: int = 1

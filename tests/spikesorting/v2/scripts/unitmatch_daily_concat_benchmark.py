@@ -109,8 +109,7 @@ only and checked on a disjoint set of held-out seeds):
 - Bundle: ``ms_before = ms_after = 1.5``, ``max_spikes_per_unit = 100``,
   ``seed = 0`` (the ``UnitMatchParamsSchema`` defaults), statistics spans
   from each day. Matching: ``match_threshold = 0.5``,
-  ``tracked_unit_threshold = 0.5``, ``max_strict_nodes = 2000`` (the schema
-  defaults).
+  ``tracked_unit_threshold = 0.5`` (the schema defaults).
 - Margin rule (:func:`derive_gate`): ``margin = max(3 * se_diff, 0.05)``,
   ``se_diff = se_dev * sqrt(1 + n_dev / n_held_out)``, ``se_dev`` the
   seed-bootstrap standard error of the development pooled rate. A ``>=``
@@ -218,7 +217,6 @@ MAX_SPIKES_PER_UNIT = 100
 BUNDLE_SEED = 0
 MATCH_THRESHOLD = 0.5
 TRACKED_UNIT_THRESHOLD = 0.5
-MAX_STRICT_NODES = 2000
 JOB_KWARGS = {"n_jobs": 1, "progress_bar": False}
 
 SCENARIOS = ("two_day", "three_day")
@@ -882,7 +880,6 @@ def track_units(dataset: Dataset, oriented_pairs) -> tuple[list, dict]:
         nodes,
         edges,
         threshold=TRACKED_UNIT_THRESHOLD,
-        max_strict_nodes=MAX_STRICT_NODES,
         input_by_node=input_by_node,
         detected_sessions_by_node=detected,
     )

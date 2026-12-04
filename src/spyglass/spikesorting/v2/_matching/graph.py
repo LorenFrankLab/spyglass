@@ -13,9 +13,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from spyglass.utils.identity import sha256_json
-from spyglass.spikesorting.v2.exceptions import (
-    TrackedUnitBudgetExceededError,
-)
 from spyglass.spikesorting.v2._matching.coverage import validate_source_coverage
 from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
 from spyglass.spikesorting.v2._recording.concat import (
@@ -504,7 +501,6 @@ def derive_tracked_units(
     edges: "list[tuple[CuratedUnit, CuratedUnit, float]]",
     *,
     threshold: float,
-    max_strict_nodes: int,
     policy: str = STRICT_POLICY,
     input_by_node: "dict | None" = None,
     detected_sessions_by_node: "dict | None" = None,
@@ -539,9 +535,6 @@ def derive_tracked_units(
         A repeated edge keeps its highest probability.
     threshold : float
         Pair-probability cutoff for seeding an edge.
-    max_strict_nodes : int
-        Upper bound on the universe size. A larger universe raises
-        :class:`TrackedUnitBudgetExceededError`.
     policy : str, optional
         Persisted on every row. Only ``"strict"`` is supported.
     input_by_node : dict, optional
@@ -567,8 +560,6 @@ def derive_tracked_units(
 
     Raises
     ------
-    TrackedUnitBudgetExceededError
-        If ``len(node_universe)`` exceeds ``max_strict_nodes``.
     ValueError
         If ``policy`` is not a shipped policy, or an edge endpoint is not in
         ``node_universe``.
@@ -580,13 +571,6 @@ def derive_tracked_units(
         )
 
     nodes = [tuple(node) for node in node_universe]
-    if len(nodes) > max_strict_nodes:
-        raise TrackedUnitBudgetExceededError(
-            f"TrackedUnit.make: the curated-unit graph has {len(nodes)} nodes, "
-            f"exceeding max_strict_nodes={max_strict_nodes}. Shrink the session "
-            "group or raise "
-            "MatcherParameters.matcher_params['max_strict_nodes'] intentionally."
-        )
 
     def _node_input(node):
         if input_by_node is None:

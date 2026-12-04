@@ -12,21 +12,16 @@ from spyglass.spikesorting.v2._params.tracking import (
 def test_backend_without_tracking_fields_uses_shared_defaults():
     tracking = resolve_tracking_params({"model_name": "future-test-backend"})
     assert tracking.tracked_unit_threshold == 0.5
-    assert tracking.max_strict_nodes == 2000
 
 
 def test_tracking_overrides_are_independent_of_backend_parameters():
     tracking = resolve_tracking_params(
         {
             "tracked_unit_threshold": 0.8,
-            "max_strict_nodes": 50,
             "model_seed": 17,
         }
     )
-    assert tracking.model_dump() == {
-        "tracked_unit_threshold": 0.8,
-        "max_strict_nodes": 50,
-    }
+    assert tracking.model_dump() == {"tracked_unit_threshold": 0.8}
 
 
 @pytest.mark.parametrize(
@@ -35,7 +30,6 @@ def test_tracking_overrides_are_independent_of_backend_parameters():
         {"tracked_unit_threshold": -0.1},
         {"tracked_unit_threshold": 1.1},
         {"tracked_unit_threshold": float("nan")},
-        {"max_strict_nodes": 0},
     ],
 )
 def test_invalid_stored_grouping_controls_fail_before_graph_search(params):
@@ -54,7 +48,7 @@ def test_custom_matcher_can_inherit_shared_grouping_schema():
         == 0.7
     )
     with pytest.raises(ValidationError):
-        FeatureMatcherParams(model_name="test", max_strict_nodes=0)
+        FeatureMatcherParams(model_name="test", tracked_unit_threshold=1.1)
 
 
 def test_unitmatch_recipe_content_and_schema_version_are_preserved():
@@ -67,6 +61,5 @@ def test_unitmatch_recipe_content_and_schema_version_are_preserved():
         "seed": 0,
         "match_threshold": 0.5,
         "tracked_unit_threshold": 0.5,
-        "max_strict_nodes": 2000,
-        "schema_version": 1,
+        "schema_version": 2,
     }

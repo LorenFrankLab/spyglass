@@ -581,7 +581,6 @@ def _tracked_counts(members_edges, input_by_node, detected):
             nodes,
             edges,
             threshold=0.5,
-            max_strict_nodes=100,
             input_by_node=input_by_node,
             detected_sessions_by_node=detected,
         )

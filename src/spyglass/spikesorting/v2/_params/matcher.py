@@ -53,10 +53,6 @@ class UnitMatchParamsSchema(WaveformBundleParamsSchema, TrackingParamsSchema):
     tracked_unit_threshold : float
         Pair-probability cutoff used to seed edges in the ``TrackedUnit`` graph.
         Default ``0.5``.
-    max_strict_nodes : int
-        Hard upper bound on the number of units in the tracked-unit
-        graph. Exceeding it raises
-        ``TrackedUnitBudgetExceededError``. Default ``2000``.
     ms_before, ms_after : float
         Symmetric waveform window (ms) for the per-session UnitMatch bundle.
         Identity-bearing. Default ``1.5`` each.
@@ -76,4 +72,4 @@ class UnitMatchParamsSchema(WaveformBundleParamsSchema, TrackingParamsSchema):
     model_config = ConfigDict(extra="forbid")
 
     match_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2

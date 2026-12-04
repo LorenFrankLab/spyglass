@@ -27,8 +27,7 @@ def test_unitmatch_schema_defaults_round_trip():
     dumped = UnitMatchParamsSchema().model_dump()
     assert dumped["match_threshold"] == 0.5
     assert dumped["tracked_unit_threshold"] == 0.5
-    assert dumped["max_strict_nodes"] == 2000
-    assert dumped["schema_version"] == 1
+    assert dumped["schema_version"] == 2
 
 
 def test_unitmatch_schema_forbids_unknown_field():
@@ -45,7 +44,6 @@ def test_unitmatch_schema_forbids_unknown_field():
     [
         ("match_threshold", 1.5),
         ("tracked_unit_threshold", -0.1),
-        ("max_strict_nodes", 0),
     ],
 )
 def test_unitmatch_schema_rejects_out_of_range(field, value):
@@ -116,7 +114,7 @@ def test_bundle_seed_override_rejected_at_insert(isolated_matcher_rows):
                 "matcher_params_name": "um_bad_seed",
                 "matcher": "unitmatch",
                 "matcher_params": params,
-                "params_schema_version": 1,
+                "params_schema_version": 2,
                 "job_kwargs": {"random_seed": 7, "n_jobs": 2},
             }
         )
@@ -126,7 +124,7 @@ def test_bundle_seed_override_rejected_at_insert(isolated_matcher_rows):
             "matcher_params_name": "um_ok_jobkwargs",
             "matcher": "unitmatch",
             "matcher_params": params,
-            "params_schema_version": 1,
+            "params_schema_version": 2,
             "job_kwargs": {"n_jobs": 2},
         },
         allow_duplicate_params=True,
@@ -148,7 +146,7 @@ def test_named_bundle_params_stored_distinctly(isolated_matcher_rows):
             "matcher_params_name": "unitmatch_wide",
             "matcher": "unitmatch",
             "matcher_params": wide,
-            "params_schema_version": 1,
+            "params_schema_version": 2,
             "job_kwargs": None,
         }
     )

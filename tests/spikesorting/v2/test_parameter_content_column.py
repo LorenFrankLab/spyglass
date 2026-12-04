@@ -154,8 +154,8 @@ def test_bare_params_key_is_refused_with_the_column_name(dj_conn, table_name):
     assert not (table & {name_key: "_pytest_bare_params"})
 
 
-# Computed at 914f984a2 through the same calls. The kilosort4 default row is
-# not installed without Kilosort4, so it is not pinned here.
+# Computed at 914f984a2 through the same calls; MatcherParameters at schema v2.
+# The kilosort4 default row needs Kilosort4 installed and is not pinned here.
 PINNED_FINGERPRINTS = {
     "AnalyzerWaveformParameters": {
         "franklab_cortex_actual_waveforms": "6276baa9475535cf3e5f25e2724d3d24a8fede382b3b9187b721d6dc63ac782f",
@@ -170,7 +170,7 @@ PINNED_FINGERPRINTS = {
         "none": "adce7dc59da281a91645d713468ba3b11c20a0b02bb2bb6a7da8f7de44f57639",
     },
     "MatcherParameters": {
-        "unitmatch_default": "403e1eea0e43701d0cebc08df93745af79a1bb726d509cfea7d5c3f959af3b8a",
+        "unitmatch_default": "1f967d2cae8fa4d6933740835d0abbe7e58f7fc8434eea08994c7abc2fc93bf2",
     },
     "MotionEstimationParameters": {
         "dredge_fast_v1": "015276a2390c25593e63ab88fcb592614016bd6ebd6c0c09cf410b30f4a47aab",
@@ -209,7 +209,7 @@ PINNED_DESCRIBE_FINGERPRINTS = {
         "franklab_hippocampus_actual_waveforms": "b8b8dc7176bb",
         "franklab_hippocampus_metric_waveforms": "39bf0c4b9297",
     },
-    "MatcherParameters": {"unitmatch_default": "b3e92f13b903"},
+    "MatcherParameters": {"unitmatch_default": "2f8fce85a465"},
     "MotionEstimationParameters": {
         "dredge_fast_v1": "65272361b401",
         "dredge_v1": "c892599f3c16",
