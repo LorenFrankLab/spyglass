@@ -1956,6 +1956,7 @@ def planted_zero_unit_sort(dj_conn, smoke_nwb):
 
     from tests.spikesorting.v2._ingest_helpers import (
         _clean_session_v2,
+        configure_v2_run_inputs,
         copy_and_insert_nwb,
     )
 
@@ -1967,8 +1968,6 @@ def planted_zero_unit_sort(dj_conn, smoke_nwb):
     if not fixture.exists():
         pytest.skip(f"Fixture {fixture.name} not found.")
 
-    from spyglass.common.common_lab import LabTeam
-    from spyglass.spikesorting.v2 import initialize_v2_defaults
     from spyglass.spikesorting.v2.artifact import (
         RecordingArtifactDetection,
         RecordingArtifactSelection,
@@ -1976,29 +1975,17 @@ def planted_zero_unit_sort(dj_conn, smoke_nwb):
     from spyglass.spikesorting.v2.recording import (
         Recording,
         RecordingSelection,
-        SortGroupV2,
     )
     from spyglass.spikesorting.v2.sorting import Sorting, SortingSelection
 
     nwb = copy_and_insert_nwb(fixture, dest_name="mearec_zero_unit.nwb")
     session = {"nwb_file_name": nwb}
     _clean_session_v2(session)
-    initialize_v2_defaults()
-    LabTeam.insert1(
-        {"team_name": "v2_test_team", "team_description": "v2 zero-unit"},
-        skip_duplicates=True,
+    inputs = configure_v2_run_inputs(
+        nwb, "v2_test_team", team_description="v2 zero-unit"
     )
-    if not (SortGroupV2 & session):
-        SortGroupV2.set_group_by_shank(nwb_file_name=nwb)
-    sg = int(sorted((SortGroupV2 & session).fetch("sort_group_id"))[0])
     rec_pk = RecordingSelection.insert_selection(
-        {
-            "nwb_file_name": nwb,
-            "sort_group_id": sg,
-            "interval_list_name": "raw data valid times",
-            "preprocessing_params_name": "default",
-            "team_name": "v2_test_team",
-        }
+        {**inputs, "preprocessing_params_name": "default"}
     )
     if not (Recording & rec_pk):
         Recording.populate(rec_pk, reserve_jobs=False)

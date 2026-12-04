@@ -24,25 +24,18 @@ def truncation_session(dj_conn, smoke_nwb):
     """Ingest the smoke fixture under a unique session name; clean around."""
     from tests.spikesorting.v2._ingest_helpers import (
         _clean_session_v2,
+        configure_v2_run_inputs,
     )
 
     if not _FIXTURE_PATH.exists():
         pytest.skip(f"Fixture {_FIXTURE_PATH.name} not found.")
 
-    from spyglass.common.common_lab import LabTeam
-    from spyglass.spikesorting.v2 import initialize_v2_defaults
-    from spyglass.spikesorting.v2.recording import SortGroupV2
-
     nwb = copy_and_insert_nwb(_FIXTURE_PATH, dest_name="mearec_truncation.nwb")
     session = {"nwb_file_name": nwb}
     _clean_session_v2(session)
-    initialize_v2_defaults()
-    LabTeam.insert1(
-        {"team_name": "v2_test_team", "team_description": "v2 truncation"},
-        skip_duplicates=True,
+    configure_v2_run_inputs(
+        nwb, "v2_test_team", team_description="v2 truncation"
     )
-    if not (SortGroupV2 & session):
-        SortGroupV2.set_group_by_shank(nwb_file_name=nwb)
     yield session
     _clean_session_v2(session)
 

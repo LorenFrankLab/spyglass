@@ -131,32 +131,22 @@ def _reset(session):
     _clean_session_v2(session)
 
 
-def _sort_group_id(session):
-    from spyglass.spikesorting.v2.recording import SortGroupV2
+def _run_inputs(session):
+    """Seed defaults, team and sort groups; return the run inputs."""
+    from tests.spikesorting.v2._ingest_helpers import configure_v2_run_inputs
 
-    if not (SortGroupV2 & session):
-        SortGroupV2.set_group_by_shank(nwb_file_name=session["nwb_file_name"])
-    return int(sorted((SortGroupV2 & session).fetch("sort_group_id"))[0])
+    return configure_v2_run_inputs(
+        session["nwb_file_name"], _TEAM, team_description="v2 waveform tests"
+    )
 
 
 def _run_ms5(session):
     """Clean + run the MountainSort5 pipeline preset; return its run summary."""
-    from spyglass.common.common_lab import LabTeam
-    from spyglass.spikesorting.v2 import initialize_v2_defaults
     from spyglass.spikesorting.v2.pipeline import run_v2_pipeline
 
     _reset(session)
-    initialize_v2_defaults()
-    LabTeam.insert1(
-        {"team_name": _TEAM, "team_description": "v2 waveform tests"},
-        skip_duplicates=True,
-    )
-    sort_group_id = _sort_group_id(session)
     return run_v2_pipeline(
-        nwb_file_name=session["nwb_file_name"],
-        sort_group_id=sort_group_id,
-        interval_list_name="raw data valid times",
-        team_name=_TEAM,
+        **_run_inputs(session),
         pipeline_preset="franklab_tetrode_hippocampus_30khz_ms5_2026_06",
         curation_description="v2 waveform ms5",
     )
@@ -169,8 +159,6 @@ def _run_clusterless(session, *, tuned):
     peaks (one unit); ``tuned=False`` uses the shipped 100 uV default that
     finds zero peaks (zero units). Rows already populated are reused.
     """
-    from spyglass.common.common_lab import LabTeam
-    from spyglass.spikesorting.v2 import initialize_v2_defaults
     from spyglass.spikesorting.v2.artifact import (
         RecordingArtifactDetection,
         RecordingArtifactSelection,
@@ -185,12 +173,7 @@ def _run_clusterless(session, *, tuned):
         SortingSelection,
     )
 
-    initialize_v2_defaults()
-    LabTeam.insert1(
-        {"team_name": _TEAM, "team_description": "v2 waveform tests"},
-        skip_duplicates=True,
-    )
-    sort_group_id = _sort_group_id(session)
+    inputs = _run_inputs(session)
 
     if tuned:
         from tests.spikesorting.v2._smoke_constants import (
@@ -213,13 +196,7 @@ def _run_clusterless(session, *, tuned):
         params_name = "default"  # shipped 100 uV clusterless default
 
     rec_pk = RecordingSelection.insert_selection(
-        {
-            "nwb_file_name": session["nwb_file_name"],
-            "sort_group_id": sort_group_id,
-            "interval_list_name": "raw data valid times",
-            "preprocessing_params_name": "default",
-            "team_name": _TEAM,
-        }
+        {**inputs, "preprocessing_params_name": "default"}
     )
     if not (Recording & rec_pk):
         Recording.populate(rec_pk, reserve_jobs=False)
