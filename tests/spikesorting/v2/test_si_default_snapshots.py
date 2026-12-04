@@ -197,61 +197,31 @@ def test_kilosort4_algorithm_defaults_unchanged():
     )
 
 
-def test_ms5_si_defaults_unchanged():
-    """SI's MountainSort5 defaults match the snapshot.
+@pytest.mark.parametrize(
+    "sorter, expected",
+    [
+        ("mountainsort5", EXPECTED_MS5_DEFAULTS),
+        ("spykingcircus2", EXPECTED_SC2_DEFAULTS),
+        ("tridesclous2", EXPECTED_TDC2_DEFAULTS),
+    ],
+    ids=["mountainsort5", "spykingcircus2", "tridesclous2"],
+)
+def test_si_sorter_defaults_unchanged(sorter, expected):
+    """SI's defaults for each sorter match the snapshot.
 
-    Excludes the global job-kwargs so config does not affect it.
+    Excludes the global job-kwargs so config does not affect it. Update only
+    with the SI pin and CHANGELOG.
     """
     import spikeinterface.sorters as sis
     from spikeinterface.core.job_tools import job_keys
 
     actual = {
         k: v
-        for k, v in sis.get_default_sorter_params("mountainsort5").items()
+        for k, v in sis.get_default_sorter_params(sorter).items()
         if k not in job_keys
     }
-    assert actual == EXPECTED_MS5_DEFAULTS, (
-        "SI's MountainSort5 defaults shifted. Diff against the pinned "
-        "EXPECTED_MS5_DEFAULTS, then update the snapshot, the SI pin in "
-        "pyproject.toml, and the CHANGELOG together."
-    )
-
-
-def test_spykingcircus2_si_defaults_unchanged():
-    """SI's SpykingCircus2 defaults match the snapshot.
-
-    Update only with the SI pin and CHANGELOG.
-    """
-    import spikeinterface.sorters as sis
-    from spikeinterface.core.job_tools import job_keys
-
-    actual = {
-        k: v
-        for k, v in sis.get_default_sorter_params("spykingcircus2").items()
-        if k not in job_keys
-    }
-    assert actual == EXPECTED_SC2_DEFAULTS, (
-        "SI's SpykingCircus2 defaults shifted. Diff against the pinned "
-        "EXPECTED_SC2_DEFAULTS, then update the snapshot, the SI pin in "
-        "pyproject.toml, and the CHANGELOG together."
-    )
-
-
-def test_tridesclous2_si_defaults_unchanged():
-    """SI's TridesClous2 defaults match the snapshot.
-
-    Update only with the SI pin and CHANGELOG.
-    """
-    import spikeinterface.sorters as sis
-    from spikeinterface.core.job_tools import job_keys
-
-    actual = {
-        k: v
-        for k, v in sis.get_default_sorter_params("tridesclous2").items()
-        if k not in job_keys
-    }
-    assert actual == EXPECTED_TDC2_DEFAULTS, (
-        "SI's TridesClous2 defaults shifted. Diff against the pinned "
-        "EXPECTED_TDC2_DEFAULTS, then update the snapshot, the SI pin in "
-        "pyproject.toml, and the CHANGELOG together."
+    assert actual == expected, (
+        f"SI's {sorter} defaults shifted. Diff against its pinned "
+        "EXPECTED_*_DEFAULTS snapshot, then update the snapshot, the SI pin "
+        "in pyproject.toml, and the CHANGELOG together."
     )
