@@ -12,10 +12,13 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Collection
 
+import numpy as np
+
 from spyglass.utils.identity import parse_uuid, sha256_json
 from spyglass.utils.identity import deterministic_id as _deterministic_id
 from spyglass.spikesorting.v2._core.signal_math import (
     normalize_manual_exclusions,
+    normalize_spans,
 )
 from spyglass.spikesorting.v2.exceptions import DuplicateSelectionError
 
@@ -442,3 +445,147 @@ def existing_selection_pk(
     if bypassed:
         raise DuplicateSelectionError(bypass_message(bypassed))
     return {pk_field: canonical_id} if len(master_ids) else None
+
+
+def motion_corrected_identity_payload(
+    *,
+    motion_estimate_id,
+    motion_interpolation_params_name: str,
+    resolved_params_hash: str,
+    spikeinterface_version: str,
+    motion_interpolation_algorithm_version: int,
+) -> dict:
+    """The logical identity a ``motion_corrected_recording_id`` is derived from.
+
+    Parameters
+    ----------
+    motion_estimate_id : uuid.UUID or str
+        The saved estimate (it carries the source, mask, estimation recipe,
+        SpikeInterface version and estimation algorithm version).
+    motion_interpolation_params_name : str
+    resolved_params_hash : str
+        :func:`resolved_params_hash` of the resolved interpolation.
+    spikeinterface_version : str
+        SpikeInterface whose ``interpolate_motion`` applies the estimate.
+    motion_interpolation_algorithm_version : int
+
+    Returns
+    -------
+    dict
+        Payload for ``_core.selection_identity.deterministic_id``.
+    """
+    return {
+        "motion_estimate_id": motion_estimate_id,
+        "motion_interpolation_params_name": motion_interpolation_params_name,
+        "resolved_params_hash": resolved_params_hash,
+        "spikeinterface_version": spikeinterface_version,
+        "motion_interpolation_algorithm_version": int(
+            motion_interpolation_algorithm_version
+        ),
+    }
+
+
+def motion_estimate_identity_payload(
+    *,
+    source_kind: str,
+    source_id,
+    source_content_hash: str,
+    artifact_detection_id,
+    motion_estimation_params_name: str,
+    resolved_params_hash: str,
+    spikeinterface_version: str,
+    motion_algorithm_version: int,
+) -> dict:
+    """The logical identity a ``motion_estimate_id`` is derived from.
+
+    ``artifact_detection_id`` is omitted (not encoded as ``null``) when there
+    is no artifact pass.
+
+    Parameters
+    ----------
+    source_kind : {"recording", "concatenated_recording"}
+    source_id : uuid.UUID or str
+        The ``recording_id`` or ``concat_recording_id``.
+    source_content_hash : str
+        The source artifact's persisted ``content_hash``.
+    artifact_detection_id : uuid.UUID, str or None
+    motion_estimation_params_name : str
+    resolved_params_hash : str
+        :func:`resolved_params_hash` of the resolved configuration.
+    spikeinterface_version : str
+    motion_algorithm_version : int
+
+    Returns
+    -------
+    dict
+        Payload for ``_core.selection_identity.deterministic_id``.
+    """
+    payload = {
+        "source_kind": source_kind,
+        "source_id": source_id,
+        "source_content_hash": source_content_hash,
+        "motion_estimation_params_name": motion_estimation_params_name,
+        "resolved_params_hash": resolved_params_hash,
+        "spikeinterface_version": spikeinterface_version,
+        "motion_algorithm_version": int(motion_algorithm_version),
+    }
+    if artifact_detection_id is not None:
+        payload["artifact_detection_id"] = artifact_detection_id
+    return payload
+
+
+def motion_input_hash(
+    *,
+    source_content_hash: str,
+    artifact_detection_id,
+    n_samples: int,
+    sampling_frequency: float,
+    continuity_spans,
+    continuity_start_s,
+    continuity_end_s,
+    statistics_spans,
+    channel_ids,
+    channel_locations,
+    resolved_params_hash: str,
+) -> str:
+    """SHA-256 of everything an estimate was computed from.
+
+    The source content, mask choice, frame spans and the continuity spans'
+    first and last timestamps, estimation channels and their positions, and
+    the resolved configuration (which holds the gap cap). Two estimates with
+    the same fingerprint read the same valid samples on the same estimation
+    clock and geometry with the same settings.
+
+    Returns
+    -------
+    str
+        64-character hex digest.
+    """
+    payload = {
+        "source_content_hash": str(source_content_hash),
+        "artifact_detection_id": (
+            None
+            if artifact_detection_id is None
+            else str(artifact_detection_id)
+        ),
+        "n_samples": int(n_samples),
+        "sampling_frequency": float(sampling_frequency),
+        "continuity_spans": [
+            list(span) for span in normalize_spans(continuity_spans)
+        ],
+        "continuity_start_s": np.asarray(
+            continuity_start_s, dtype=np.float64
+        ).tolist(),
+        "continuity_end_s": np.asarray(
+            continuity_end_s, dtype=np.float64
+        ).tolist(),
+        "statistics_spans": [
+            list(span) for span in normalize_spans(statistics_spans)
+        ],
+        "channel_ids": [str(c) for c in np.asarray(channel_ids).tolist()],
+        "channel_locations": np.asarray(
+            channel_locations, dtype=float
+        ).tolist(),
+        "resolved_params_hash": str(resolved_params_hash),
+    }
+    return sha256_json(payload)

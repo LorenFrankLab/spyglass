@@ -271,7 +271,7 @@ def test_parameter_fingerprints_and_preset_identity_are_pinned(
     from spyglass.spikesorting.v2._core.lookup_validation import (
         parameter_row_fingerprint,
     )
-    from spyglass.spikesorting.v2._motion.estimation import (
+    from spyglass.spikesorting.v2._motion.selection import (
         motion_corrected_selection_identity,
         motion_estimate_selection_identity,
     )

@@ -186,7 +186,7 @@ def _expected_motion_ids(
     """
     if motion_mode == "off" or motion_recipe is None:
         return {}
-    from spyglass.spikesorting.v2._motion.estimation import (
+    from spyglass.spikesorting.v2._motion.selection import (
         motion_corrected_selection_identity,
         motion_estimate_selection_identity,
     )

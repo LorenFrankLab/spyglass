@@ -228,7 +228,7 @@ def test_sort_and_motion_estimate_ids_match_pinned_values():
     from spyglass.spikesorting.v2._core.selection_plan import (
         build_sorting_selection_plan,
     )
-    from spyglass.spikesorting.v2._motion.estimation import (
+    from spyglass.spikesorting.v2._core.selection_identity import (
         motion_estimate_identity_payload,
     )
 

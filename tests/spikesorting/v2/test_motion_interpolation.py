@@ -392,7 +392,7 @@ def test_removing_every_channel_is_an_error(pitch_steps):
 def test_corrected_identity_changes_with_each_term():
     import uuid
 
-    from spyglass.spikesorting.v2._motion.estimation import (
+    from spyglass.spikesorting.v2._core.selection_identity import (
         motion_corrected_identity_payload,
     )
     from spyglass.spikesorting.v2._core.selection_identity import (

@@ -1673,7 +1673,7 @@ def test_non_finite_displacement_is_an_error():
 def test_identity_omits_an_absent_artifact_detection():
     import uuid
 
-    from spyglass.spikesorting.v2._motion.estimation import (
+    from spyglass.spikesorting.v2._core.selection_identity import (
         motion_estimate_identity_payload,
     )
     from spyglass.spikesorting.v2._core.selection_identity import (

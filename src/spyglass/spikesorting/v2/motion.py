@@ -73,12 +73,12 @@ from spyglass.spikesorting.v2._artifacts.readers import (
 from spyglass.spikesorting.v2._core.job_config import _resolved_job_kwargs
 from spyglass.spikesorting.v2._core.selection_identity import (
     existing_selection_pk,
+    motion_input_hash,
 )
 from spyglass.spikesorting.v2._motion import estimation as _motion
 from spyglass.spikesorting.v2._motion.estimation import (
     displacement_on_source_clock,
     estimation_clock_from_blob,
-    motion_estimate_source_mismatch,
     motion_from_storage_dict,
     spans_without_evidence,
     unfiltered_source_problem,
@@ -452,7 +452,7 @@ class MotionEstimateSelection(
             key=source_key,
             artifact_detection_id=artifact_detection_id,
         )
-        mismatch = motion_estimate_source_mismatch(
+        mismatch = _motion_selection_insert.motion_estimate_source_mismatch(
             master["motion_estimate_id"], lineage, master
         )
         if mismatch is not None:
@@ -809,7 +809,7 @@ class MotionEstimate(SpyglassMixin, dj.Computed):
             peaks_per_temporal_bin=diagnostics.peaks_per_temporal_bin,
             peaks_per_continuity_span=diagnostics.peaks_per_continuity_span,
             noise_levels=diagnostics.noise_levels,
-            motion_input_hash=_motion.motion_input_hash(
+            motion_input_hash=motion_input_hash(
                 source_content_hash=source_content_hash,
                 artifact_detection_id=artifact_detection_id,
                 n_samples=n_samples,

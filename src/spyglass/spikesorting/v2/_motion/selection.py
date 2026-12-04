@@ -7,6 +7,7 @@ functions.
 from __future__ import annotations
 
 import uuid
+from typing import NamedTuple
 
 import datajoint as dj
 
@@ -14,11 +15,17 @@ from spyglass.spikesorting.v2._core.lookup_validation import (
     _ensure_lookup_row_exists,
 )
 from spyglass.spikesorting.v2._core.selection_identity import (
+    deterministic_id,
+    motion_corrected_identity_payload,
+    motion_estimate_identity_payload,
     reject_unknown_fields,
 )
 from spyglass.spikesorting.v2._motion.estimation import (
-    motion_corrected_selection_identity,
-    motion_estimate_selection_identity,
+    MOTION_ALGORITHM_VERSION,
+    MOTION_INTERPOLATION_ALGORITHM_VERSION,
+    resolve_estimation_params,
+    resolve_interpolation_params,
+    resolved_params_hash,
 )
 from spyglass.spikesorting.v2.artifact import (
     assert_artifact_detection_covers_recording,
@@ -255,3 +262,164 @@ def insert_corrected_selection(table_cls, key: dict) -> dict:
             raise
         return existing
     return {"motion_corrected_recording_id": corrected_id}
+
+
+def motion_estimate_source_mismatch(
+    motion_estimate_id, lineage, master_row: dict
+) -> str | None:
+    """Describe why a selection's stored source does not give its id.
+
+    Recomputes the id from the stored columns, so only a row written or
+    edited outside ``insert_selection`` mismatches.
+
+    Parameters
+    ----------
+    motion_estimate_id : uuid.UUID or str
+        The stored primary key.
+    lineage : SourceLineage
+        The source and artifact detection read from the selection row.
+    master_row : dict
+        The selection master's stored columns.
+
+    Returns
+    -------
+    str or None
+        ``None`` when the stored source gives ``motion_estimate_id``; otherwise a
+        description of the id they give.
+    """
+
+    expected = deterministic_id(
+        "motion_estimate",
+        motion_estimate_identity_payload(
+            source_kind=lineage.kind,
+            source_id=next(iter(lineage.key.values())),
+            artifact_detection_id=lineage.artifact_detection_id,
+            **{
+                name: master_row[name]
+                for name in (
+                    "source_content_hash",
+                    "motion_estimation_params_name",
+                    "resolved_params_hash",
+                    "spikeinterface_version",
+                    "motion_algorithm_version",
+                )
+            },
+        ),
+    )
+    if expected == uuid.UUID(str(motion_estimate_id)):
+        return None
+    return (
+        f"source {lineage.kind} {lineage.key}, artifact_detection_id "
+        f"{lineage.artifact_detection_id} give motion_estimate_id {expected}"
+    )
+
+
+class MotionSelectionIdentity(NamedTuple):
+    """The derived id of a motion selection and the master row it names.
+
+    Attributes
+    ----------
+    selection_id : uuid.UUID
+        The deterministic ``motion_estimate_id`` or
+        ``motion_corrected_recording_id``.
+    master_row : dict
+        The selection master's secondary attributes the id was derived from.
+    """
+
+    selection_id: object
+    master_row: dict
+
+
+def motion_estimate_selection_identity(
+    *,
+    source_kind: str,
+    source_id,
+    source_content_hash: str,
+    artifact_detection_id,
+    motion_estimation_params_name: str,
+    estimation_params: dict,
+) -> MotionSelectionIdentity:
+    """Derive a ``MotionEstimateSelection`` id without touching the database.
+
+    Same derivation as ``MotionEstimateSelection.insert_selection``, so a
+    planner can preview the id.
+
+    Parameters
+    ----------
+    source_kind : {"recording", "concatenated_recording"}
+    source_id : uuid.UUID or str
+        The ``recording_id`` or ``concat_recording_id``.
+    source_content_hash : str
+        The source artifact's persisted ``content_hash``.
+    artifact_detection_id : uuid.UUID, str or None
+    motion_estimation_params_name : str
+    estimation_params : dict
+        The row's ``motion_estimation_params`` blob.
+
+    Returns
+    -------
+    MotionSelectionIdentity
+    """
+    import spikeinterface
+
+    master_row = {
+        "motion_estimation_params_name": motion_estimation_params_name,
+        "resolved_params_hash": resolved_params_hash(
+            resolve_estimation_params(estimation_params)
+        ),
+        "spikeinterface_version": spikeinterface.__version__,
+        "motion_algorithm_version": MOTION_ALGORITHM_VERSION,
+        "source_content_hash": str(source_content_hash),
+    }
+    selection_id = deterministic_id(
+        "motion_estimate",
+        motion_estimate_identity_payload(
+            source_kind=source_kind,
+            source_id=source_id,
+            artifact_detection_id=artifact_detection_id,
+            **master_row,
+        ),
+    )
+    return MotionSelectionIdentity(selection_id, master_row)
+
+
+def motion_corrected_selection_identity(
+    *,
+    motion_estimate_id,
+    motion_interpolation_params_name: str,
+    interpolation_params: dict,
+) -> MotionSelectionIdentity:
+    """Derive a ``MotionCorrectedRecordingSelection`` id without the database.
+
+    The same derivation ``MotionCorrectedRecordingSelection.insert_selection``
+    uses; the estimate need not be populated for the id to be known.
+
+    Parameters
+    ----------
+    motion_estimate_id : uuid.UUID or str
+    motion_interpolation_params_name : str
+    interpolation_params : dict
+        The row's ``motion_interpolation_params`` blob.
+
+    Returns
+    -------
+    MotionSelectionIdentity
+    """
+    import spikeinterface
+
+    master_row = {
+        "motion_estimate_id": uuid.UUID(str(motion_estimate_id)),
+        "motion_interpolation_params_name": motion_interpolation_params_name,
+        "resolved_params_hash": resolved_params_hash(
+            resolve_interpolation_params(interpolation_params)
+        ),
+        "spikeinterface_version": spikeinterface.__version__,
+        "motion_interpolation_algorithm_version": (
+            MOTION_INTERPOLATION_ALGORITHM_VERSION
+        ),
+    }
+    selection_id = deterministic_id(
+        "motion_corrected_recording",
+        motion_corrected_identity_payload(**master_row),
+    )
+    return MotionSelectionIdentity(selection_id, master_row)

@@ -133,10 +133,14 @@ def test_selection_is_content_addressed_and_idempotent(drift_recording):
 
     from spyglass.spikesorting.v2._motion.estimation import (
         MOTION_ALGORITHM_VERSION,
-        motion_estimate_identity_payload,
-        motion_estimate_selection_identity,
         resolve_estimation_params,
         resolved_params_hash,
+    )
+    from spyglass.spikesorting.v2._core.selection_identity import (
+        motion_estimate_identity_payload,
+    )
+    from spyglass.spikesorting.v2._motion.selection import (
+        motion_estimate_selection_identity,
     )
     from spyglass.spikesorting.v2._core.selection_identity import (
         deterministic_id,
@@ -284,6 +288,7 @@ def test_estimate_round_trip(drift_recording):
     from unittest import mock
 
     from spyglass.spikesorting.v2._motion import estimation as _motion
+    from spyglass.spikesorting.v2._core import selection_identity as _identity
     from spyglass.spikesorting.v2.motion import (
         MotionEstimate,
         MotionEstimateSelection,
@@ -377,7 +382,7 @@ def test_estimate_round_trip(drift_recording):
     assert row["n_temporal_bins"] == motion.displacement[0].shape[0]
     # A +/-25 um drift was planted; the estimate must see it.
     assert row["max_abs_displacement_um"] > 10.0
-    assert row["motion_input_hash"] == _motion.motion_input_hash(
+    assert row["motion_input_hash"] == _identity.motion_input_hash(
         source_content_hash=(MotionEstimateSelection & key).fetch1(
             "source_content_hash"
         ),
@@ -504,6 +509,7 @@ def test_unfiltered_source_planted_directly_is_refused_at_compute(
     must re-check the recipe itself: ``populate`` raises the same problem
     before reading any file, and no ``MotionEstimate`` row is written."""
     from spyglass.spikesorting.v2._motion import estimation as _motion
+    from spyglass.spikesorting.v2._motion import selection as _motion_selection
     from spyglass.spikesorting.v2.motion import (
         MotionEstimate,
         MotionEstimateSelection,
@@ -518,13 +524,15 @@ def test_unfiltered_source_planted_directly_is_refused_at_compute(
         & {"motion_estimation_params_name": params_name}
     ).fetch1("motion_estimation_params")
     content_hash = (Recording & recording_key).fetch1("content_hash")
-    motion_estimate_id, master_row = _motion.motion_estimate_selection_identity(
-        source_kind="recording",
-        source_id=recording_key["recording_id"],
-        source_content_hash=content_hash,
-        artifact_detection_id=None,
-        motion_estimation_params_name=params_name,
-        estimation_params=estimation_params,
+    motion_estimate_id, master_row = (
+        _motion_selection.motion_estimate_selection_identity(
+            source_kind="recording",
+            source_id=recording_key["recording_id"],
+            source_content_hash=content_hash,
+            artifact_detection_id=None,
+            motion_estimation_params_name=params_name,
+            estimation_params=estimation_params,
+        )
     )
     key = {"motion_estimate_id": motion_estimate_id}
     MotionEstimateSelection.insert1(
@@ -1039,6 +1047,8 @@ def test_interpolation_only_change_reuses_the_estimate(
     import spikeinterface
 
     from spyglass.spikesorting.v2._motion import estimation as _motion
+    from spyglass.spikesorting.v2._core import selection_identity as _identity
+    from spyglass.spikesorting.v2._motion import selection as _motion_selection
     from spyglass.spikesorting.v2._core.selection_identity import (
         deterministic_id,
     )
@@ -1066,7 +1076,7 @@ def test_interpolation_only_change_reuses_the_estimate(
     assert row["spikeinterface_version"] == spikeinterface.__version__
     assert extrapolate["motion_corrected_recording_id"] == deterministic_id(
         "motion_corrected_recording",
-        _motion.motion_corrected_identity_payload(
+        _identity.motion_corrected_identity_payload(
             motion_estimate_id=estimate["motion_estimate_id"],
             motion_interpolation_params_name="kriging_force_extrapolate_v1",
             resolved_params_hash=row["resolved_params_hash"],
@@ -1080,7 +1090,7 @@ def test_interpolation_only_change_reuses_the_estimate(
         MotionInterpolationParameters
         & {"motion_interpolation_params_name": "kriging_force_extrapolate_v1"}
     ).fetch1("motion_interpolation_params")
-    assert _motion.motion_corrected_selection_identity(
+    assert _motion_selection.motion_corrected_selection_identity(
         motion_estimate_id=estimate["motion_estimate_id"],
         motion_interpolation_params_name="kriging_force_extrapolate_v1",
         interpolation_params=interpolation_params,
@@ -2361,6 +2371,7 @@ def test_pipeline_motion_modes_on_one_recording(drift_recording):
     receipt states the mode, recipe, estimate, preset, corrected recording
     and removed channels, and a re-run reuses everything."""
     from spyglass.spikesorting.v2._motion import estimation as _motion
+    from spyglass.spikesorting.v2._motion import selection as _motion_selection
     from spyglass.spikesorting.v2.motion import (
         MotionCorrectedRecording,
         MotionEstimate,
@@ -2404,19 +2415,21 @@ def test_pipeline_motion_modes_on_one_recording(drift_recording):
         )
         recording_key = {"recording_id": off["recording_id"]}
         artifact_id = off["artifact_detection_id"]
-        expected_estimate = _motion.motion_estimate_selection_identity(
-            source_kind="recording",
-            source_id=off["recording_id"],
-            source_content_hash=(Recording & recording_key).fetch1(
-                "content_hash"
-            ),
-            artifact_detection_id=artifact_id,
-            motion_estimation_params_name=MOTION_RECIPE,
-            estimation_params=(
-                MotionEstimationParameters
-                & {"motion_estimation_params_name": MOTION_RECIPE}
-            ).fetch1("motion_estimation_params"),
-        ).selection_id
+        expected_estimate = (
+            _motion_selection.motion_estimate_selection_identity(
+                source_kind="recording",
+                source_id=off["recording_id"],
+                source_content_hash=(Recording & recording_key).fetch1(
+                    "content_hash"
+                ),
+                artifact_detection_id=artifact_id,
+                motion_estimation_params_name=MOTION_RECIPE,
+                estimation_params=(
+                    MotionEstimationParameters
+                    & {"motion_estimation_params_name": MOTION_RECIPE}
+                ).fetch1("motion_estimation_params"),
+            ).selection_id
+        )
         assert estimate["motion_estimate_id"] == expected_estimate
         estimate_key = {"motion_estimate_id": expected_estimate}
         assert MotionEstimate & estimate_key
