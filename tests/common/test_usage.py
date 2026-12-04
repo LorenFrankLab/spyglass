@@ -207,22 +207,36 @@ def test_export_selection_tables(gen_export_selection, export_tbls):
 
 @pytest.fixture
 def log_one_step(export_tbls):
-    """Run one step under its own export and return what it logged."""
+    """Yield `run(table, step)`, which runs `step` under its own export.
+
+    `run` returns the result of `step` and the rows the export would take
+    from `table` for what that step logged.
+    """
     ExportSelection, _ = export_tbls
     paper_key = {"paper_id": "restrict_logging"}
 
     def run(table, step):
+        # Deleting the rows below frees their export_id for the next test,
+        # and the cache of what is already logged is keyed by that id.
+        table._export_cache.clear()
         ExportSelection.start_export(**paper_key, analysis_id="one_step")
         try:
             result = step()
         finally:
             ExportSelection.stop_export()
-        logged = (
-            ExportSelection * ExportSelection.Table
-            & paper_key
-            & {"table_name": table.full_table_name}
-        ).fetch("restriction")
-        return result, list(logged)
+        logged = list(
+            (
+                ExportSelection * ExportSelection.Table
+                & paper_key
+                & {"table_name": table.full_table_name}
+            ).fetch("restriction")
+        )
+        if not logged:
+            return result, logged, table & False
+        exported = table & ExportSelection._condense_restrictions(
+            table.full_table_name, logged
+        )
+        return result, logged, exported
 
     yield run
 
@@ -231,7 +245,13 @@ def log_one_step(export_tbls):
     (ExportSelection & paper_key).super_delete(warn=False, safemode=False)
 
 
+# The two TrodesPosV1 rows share an interval and differ in params
 POS_0 = {"interval_list_name": "pos 0 valid times"}
+ONE_PARAMS = {"trodes_pos_params_name": "single_led"}
+
+
+def _keys(query):
+    return sorted(query.fetch("KEY"), key=str)
 
 
 def test_export_restrict_true_keeps_existing_restriction(
@@ -242,53 +262,98 @@ def test_export_restrict_true_keeps_existing_restriction(
     Uses a table outside the shared schemas, where a whole-table restriction
     is logged as written.
     """
+    from spyglass.utils.dj_helper_fn import is_trivially_true
+
     _, downstream, file_name = custom_analysis_file
     restricted = downstream & {"analysis_file_name": file_name}
 
-    _, logged = log_one_step(downstream, lambda: restricted & True)
+    _, logged, _ = log_one_step(downstream, lambda: restricted & True)
 
     assert len(logged) == 1
     assert file_name in logged[0]
-    assert "True" not in logged[0]
+    assert not is_trivially_true(logged[0])
 
 
 def test_export_restrict_logs_both_restrictions(trodes_pos_v1, log_one_step):
-    """A second restriction is logged together with the first, not alone."""
-    restricted = trodes_pos_v1 & POS_0
-    second = "trodes_pos_params_name LIKE 'single%'"
+    """A second restriction is logged AND-ed with the one already carried."""
+    restricted = trodes_pos_v1 & ONE_PARAMS
+    assert len(restricted) == 1 and len(trodes_pos_v1 & POS_0) == 2
 
-    _, logged = log_one_step(trodes_pos_v1, lambda: restricted & second)
+    result, logged, exported = log_one_step(
+        trodes_pos_v1, lambda: restricted & POS_0
+    )
 
     assert len(logged) == 1
-    assert "pos 0 valid times" in logged[0]
-    assert "trodes_pos_params_name" in logged[0]
+    assert _keys(exported) == _keys(result) == _keys(restricted)
 
 
-@pytest.mark.parametrize("empty", [False, []], ids=["False", "empty_list"])
+def test_export_restrict_logs_percent_once(trodes_pos_v1, log_one_step):
+    """A `%` in the restriction a table carries is stored as one `%%`."""
+    restricted = trodes_pos_v1 & "trodes_pos_params_name LIKE 'single%'"
+
+    _, logged, _ = log_one_step(trodes_pos_v1, lambda: restricted & POS_0)
+
+    assert len(logged) == 1
+    assert logged[0].count("%") == 2
+
+
+@pytest.mark.parametrize("empty", ["False", "empty_list", "empty_query"])
 def test_export_restrict_empty_selects_and_logs_nothing(
-    trodes_pos_v1, log_one_step, empty
+    trodes_pos_v1, common, log_one_step, empty
 ):
-    """Restricting to nothing gives no rows and logs no rows to export."""
+    """Restricting to nothing gives no rows and logs nothing."""
     restricted = trodes_pos_v1 & POS_0
+    restriction = {
+        "False": False,
+        "empty_list": [],
+        "empty_query": common.IntervalList & "interval_list_name = 'none'",
+    }[empty]
 
-    result, logged = log_one_step(trodes_pos_v1, lambda: restricted & empty)
+    result, logged, _ = log_one_step(
+        trodes_pos_v1, lambda: restricted & restriction
+    )
 
     assert len(result) == 0
     assert logged == []
 
 
+@pytest.mark.parametrize("kind", ["generator", "DataFrame"])
+def test_export_restrict_by_collection_of_keys(
+    trodes_pos_v1, log_one_step, kind
+):
+    """Keys in a generator or DataFrame select and log the same rows."""
+    import pandas as pd
+
+    keys = (trodes_pos_v1 & ONE_PARAMS).fetch("KEY")
+    restriction = {
+        "generator": (key for key in keys),
+        "DataFrame": pd.DataFrame(keys),
+    }[kind]
+
+    result, _, exported = log_one_step(
+        trodes_pos_v1, lambda: trodes_pos_v1 & restriction
+    )
+
+    assert _keys(result) == keys
+    assert _keys(exported) == keys
+
+
 def test_export_restrict_after_rename_matches_datajoint(
     trodes_pos_v1, log_one_step
 ):
-    """Restricting a renamed projection of a restricted table still works."""
-    renamed = (trodes_pos_v1 & POS_0).proj(interval="interval_list_name")
-    second = "trodes_pos_params_name LIKE 'single%'"
-    expected = (renamed & second).fetch("KEY")  # no export running yet
-    assert expected, "The restriction must select something to compare."
+    """Restricting a renamed projection returns and logs DataJoint's rows.
 
-    result, _ = log_one_step(trodes_pos_v1, lambda: renamed & second)
+    The inner restriction names an attribute the projection renamed, so it
+    cannot be applied again to the outer query.
+    """
+    renamed = (trodes_pos_v1 & ONE_PARAMS).proj(params="trodes_pos_params_name")
+    expected = _keys(renamed & POS_0)  # no export running yet
+    assert len(expected) == 1
 
-    assert result.fetch("KEY") == expected
+    result, _, exported = log_one_step(trodes_pos_v1, lambda: renamed & POS_0)
+
+    assert _keys(result) == expected
+    assert _keys(exported) == _keys(trodes_pos_v1 & ONE_PARAMS)
 
 
 def test_export_selection_joins(
