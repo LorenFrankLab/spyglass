@@ -16,6 +16,7 @@ from tests.spikesorting.v2._ingest_helpers import (
     _restore_bad_channel,
     copy_and_insert_nwb,
 )
+from tests.spikesorting.v2.test_preprocessing_order import _apply_preprocessing
 
 # --------------------------------------------------------------------------- #
 # Unit tier (no DB): pitch-anchored adjacency helpers.
@@ -171,38 +172,6 @@ def _validated(operator="median"):
         bandpass_filter=SimpleNamespace(freq_min=300.0, freq_max=6000.0),
         common_reference=SimpleNamespace(operator=operator),
     )
-
-
-def _apply_preprocessing(
-    recording,
-    reference_mode,
-    reference_electrode_id,
-    validated,
-    bad_channel_handling="remove",
-    bad_channel_ids=(),
-):
-    """Compose the temporal and spatial preprocessing halves like ``make_compute``.
-
-    The time restriction between them cannot reorder SpikeInterface calls,
-    so it is skipped here.
-    """
-    from spyglass.spikesorting.v2._recording.preprocessing import (
-        apply_spatial_preprocessing,
-        apply_temporal_preprocessing,
-    )
-
-    recording, temporal_steps = apply_temporal_preprocessing(
-        recording, validated
-    )
-    recording, spatial_steps = apply_spatial_preprocessing(
-        recording,
-        reference_mode,
-        reference_electrode_id,
-        validated,
-        bad_channel_handling,
-        bad_channel_ids,
-    )
-    return recording, {**temporal_steps, **spatial_steps}
 
 
 def test_interpolate_runs_between_filter_and_reference(monkeypatch):
