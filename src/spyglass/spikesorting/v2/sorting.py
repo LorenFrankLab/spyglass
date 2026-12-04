@@ -610,13 +610,6 @@ class SortingSelection(SpyglassMixin, SelectionMasterInsertGuard, dj.Manual):
         )
 
     @classmethod
-    def _stored_row(cls, key: dict) -> dict:
-        """The one selection row ``key`` names (non-PK fields ignored)."""
-        return (
-            cls & {k: v for k, v in key.items() if k in cls.primary_key}
-        ).fetch1()
-
-    @classmethod
     def resolve_source(cls, key: dict) -> SourceLineage:
         """Return a sorting selection's source and its pinned artifact mask.
 

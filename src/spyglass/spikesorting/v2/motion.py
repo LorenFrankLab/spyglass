@@ -366,13 +366,6 @@ class MotionEstimateSelection(
         return _motion_selection_insert.insert_estimate_selection(cls, key)
 
     @classmethod
-    def _stored_row(cls, key: dict) -> dict:
-        """The one selection row ``key`` names (non-PK fields ignored)."""
-        return (
-            cls & {k: v for k, v in key.items() if k in cls.primary_key}
-        ).fetch1()
-
-    @classmethod
     def resolve_artifact_detection(cls, key: dict):
         """Return the pinned ``artifact_detection_id``, or ``None``."""
         merge_id = cls._stored_row(key)["artifact_detection_merge_id"]

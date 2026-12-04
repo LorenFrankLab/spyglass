@@ -160,6 +160,13 @@ class SelectionMasterInsertGuard(immutable._IdentityMasterGuard):
         )
 
     @classmethod
+    def _stored_row(cls, key: dict) -> dict:
+        """The one selection row ``key`` names (non-PK fields ignored)."""
+        return (
+            cls & {k: v for k, v in key.items() if k in cls.primary_key}
+        ).fetch1()
+
+    @classmethod
     def _canonical_pk(
         cls,
         identity: dict,
