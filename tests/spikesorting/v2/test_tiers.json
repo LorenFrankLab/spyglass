@@ -1245,6 +1245,7 @@
     "tests/spikesorting/v2/single_session:populated_recording": "stage",
     "tests/spikesorting/v2/single_session:populated_sorting": "pipeline",
     "tests/spikesorting/v2/single_session:recording_selection_key": "db_unit",
+    "tests/spikesorting/v2/single_session:scratch_smoke_session": "db_unit",
     "tests/spikesorting/v2/single_session:tetrode_60s_session": "db_unit",
     "tests/spikesorting/v2/test_artifact_detection_merge.py:ingested_recording": "stage",
     "tests/spikesorting/v2/test_artifact_integration.py:artifact_e2e_session": "stage",

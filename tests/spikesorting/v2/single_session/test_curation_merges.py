@@ -241,7 +241,7 @@ def test_curation_v2_insert_with_merge_groups_apply_merges(
 
 @pytest.mark.slow
 @pytest.mark.integration
-def test_lazy_vs_applied_merge_frames_equal(polymer_smoke_session, monkeypatch):
+def test_lazy_vs_applied_merge_frames_equal(scratch_smoke_session, monkeypatch):
     """Lazy and applied merges give the same hand-computed frames on a
     contiguous and a disjoint sort.
 
@@ -268,16 +268,16 @@ def test_lazy_vs_applied_merge_frames_equal(polymer_smoke_session, monkeypatch):
     )
     from spyglass.spikesorting.v2.sorting import Sorting, SortingSelection
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
 
     # The planted sorter reads its target frames from this closure so the
@@ -618,7 +618,7 @@ def test_merged_unit_inherits_max_amplitude_contributor_electrode():
 @pytest.mark.slow
 @pytest.mark.integration
 def test_applied_and_lazy_merge_ids_match_for_out_of_order_groups(
-    polymer_smoke_session, monkeypatch
+    scratch_smoke_session, monkeypatch
 ):
     """With two merge groups listed out of min order, applied and lazy
     merges assign the same fresh id to the same frames.
@@ -643,16 +643,16 @@ def test_applied_and_lazy_merge_ids_match_for_out_of_order_groups(
     )
     from spyglass.spikesorting.v2.sorting import Sorting, SortingSelection
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
 
     # Well-separated frames, so no dedup.

@@ -14,24 +14,24 @@ from tests.spikesorting.v2._ingest_helpers import (
 
 
 @pytest.mark.slow
-def test_set_group_by_shank_creates_one_group_per_shank(polymer_smoke_session):
+def test_set_group_by_shank_creates_one_group_per_shank(scratch_smoke_session):
     """The 128-channel 4-shank polymer fixture yields 4 sort groups of 32."""
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     # Clean rows left by an earlier run.
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
 
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
 
-    masters = SortGroupV2 & polymer_smoke_session
+    masters = SortGroupV2 & scratch_smoke_session
     assert len(masters) == 4
-    parts = SortGroupV2.SortGroupElectrode & polymer_smoke_session
+    parts = SortGroupV2.SortGroupElectrode & scratch_smoke_session
     assert len(parts) == 128
     counts = {
         sg_id: len(
             SortGroupV2.SortGroupElectrode
-            & polymer_smoke_session
+            & scratch_smoke_session
             & {"sort_group_id": sg_id}
         )
         for sg_id in masters.fetch("sort_group_id")
@@ -40,13 +40,13 @@ def test_set_group_by_shank_creates_one_group_per_shank(polymer_smoke_session):
 
 
 @pytest.mark.slow
-def test_set_group_by_shank_can_include_bad_channels(polymer_smoke_session):
+def test_set_group_by_shank_can_include_bad_channels(scratch_smoke_session):
     """``omit_bad_channels=False`` includes channels the default omits."""
     from spyglass.common.common_ephys import Electrode
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     rows = (Electrode & {"nwb_file_name": nwb_file_name}).fetch(
         "electrode_group_name",
         "electrode_id",
@@ -69,27 +69,27 @@ def test_set_group_by_shank_can_include_bad_channels(polymer_smoke_session):
     try:
         _set_bad_channel("True")
         SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
-        parts = SortGroupV2.SortGroupElectrode & polymer_smoke_session
+        parts = SortGroupV2.SortGroupElectrode & scratch_smoke_session
         assert len(parts) == 127
 
-        _clean_session_v2(polymer_smoke_session)
+        _clean_session_v2(scratch_smoke_session)
         SortGroupV2.set_group_by_shank(
             nwb_file_name=nwb_file_name, omit_bad_channels=False
         )
-        parts = SortGroupV2.SortGroupElectrode & polymer_smoke_session
+        parts = SortGroupV2.SortGroupElectrode & scratch_smoke_session
         assert len(parts) == 128
     finally:
-        _clean_session_v2(polymer_smoke_session)
+        _clean_session_v2(scratch_smoke_session)
         _set_bad_channel(first["bad_channel"])
 
 
 @pytest.mark.slow
-def test_set_group_by_shank_refuses_overlapping_rerun(polymer_smoke_session):
+def test_set_group_by_shank_refuses_overlapping_rerun(scratch_smoke_session):
     """Rerun without an override raises."""
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
 
     with pytest.raises(
@@ -99,7 +99,7 @@ def test_set_group_by_shank_refuses_overlapping_rerun(polymer_smoke_session):
 
 
 @pytest.mark.slow
-def test_set_group_by_shank_overwrite_requires_confirm(polymer_smoke_session):
+def test_set_group_by_shank_overwrite_requires_confirm(scratch_smoke_session):
     """``delete_existing_entries=True, confirm=False`` returns a preview
     and raises; ``confirm=True`` performs the cautious delete + reinsert."""
     from spyglass.spikesorting.v2.recording import (
@@ -107,8 +107,8 @@ def test_set_group_by_shank_overwrite_requires_confirm(polymer_smoke_session):
         SortGroupV2,
     )
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
 
     preview = SortGroupV2.preview_existing_entries(nwb_file_name)
@@ -128,25 +128,25 @@ def test_set_group_by_shank_overwrite_requires_confirm(polymer_smoke_session):
         delete_existing_entries=True,
         confirm=True,
     )
-    assert len(SortGroupV2 & polymer_smoke_session) == 4
+    assert len(SortGroupV2 & scratch_smoke_session) == 4
 
 
 # ---------- SortGroupV2 by electrode-table column --------------------------
 
 
 @pytest.mark.slow
-def test_set_group_by_column_matches_by_shank(polymer_smoke_session):
+def test_set_group_by_column_matches_by_shank(scratch_smoke_session):
     """Grouping by the ``probe_shank`` column reproduces ``by_shank``."""
     from spyglass.common.common_ephys import Electrode
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
 
     shanks = sorted(
         set(
             int(s)
-            for s in (Electrode & polymer_smoke_session).fetch("probe_shank")
+            for s in (Electrode & scratch_smoke_session).fetch("probe_shank")
         )
     )
     groups = [[shank] for shank in shanks]
@@ -155,9 +155,9 @@ def test_set_group_by_column_matches_by_shank(polymer_smoke_session):
         electrode_column="probe_shank",
         value_groups=groups,
     )
-    assert len(SortGroupV2 & polymer_smoke_session) == 4
-    assert len(SortGroupV2.SortGroupElectrode & polymer_smoke_session) == 128
-    electrode_rows = (Electrode & polymer_smoke_session).fetch(
+    assert len(SortGroupV2 & scratch_smoke_session) == 4
+    assert len(SortGroupV2.SortGroupElectrode & scratch_smoke_session) == 128
+    electrode_rows = (Electrode & scratch_smoke_session).fetch(
         "electrode_id", "probe_shank", as_dict=True
     )
     for sort_group_id, selected_shanks in enumerate(groups):
@@ -170,7 +170,7 @@ def test_set_group_by_column_matches_by_shank(polymer_smoke_session):
             int(eid)
             for eid in (
                 SortGroupV2.SortGroupElectrode
-                & {**polymer_smoke_session, "sort_group_id": sort_group_id}
+                & {**scratch_smoke_session, "sort_group_id": sort_group_id}
             ).fetch("electrode_id")
         }
         assert actual_ids == expected_ids
@@ -247,15 +247,15 @@ def test_handle_existing_rejects_duplicate_sort_group_ids(dj_conn):
 
 
 @pytest.mark.slow
-def test_set_group_by_column_surfaces_unitrode_skip(polymer_smoke_session):
+def test_set_group_by_column_surfaces_unitrode_skip(scratch_smoke_session):
     """``set_group_by_electrode_table_column`` returns a skip summary for
     a single-channel (unitrode) group.
     """
     from spyglass.common.common_ephys import Electrode
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     eids = sorted(
         int(e)
         for e in (
@@ -273,14 +273,14 @@ def test_set_group_by_column_surfaces_unitrode_skip(polymer_smoke_session):
     assert isinstance(skipped, list)
     assert any(s["reason"] == "unitrode" for s in skipped), skipped
     # The kept 2-channel group was still created.
-    assert len(SortGroupV2 & polymer_smoke_session) == 1
+    assert len(SortGroupV2 & scratch_smoke_session) == 1
 
 
 # ---------- SortGroupV2 reference-mode split --------------------------------
 
 
 @pytest.mark.slow
-def test_sort_group_reference_mode_enforced(polymer_smoke_session, request):
+def test_sort_group_reference_mode_enforced(scratch_smoke_session, request):
     """SortGroupV2.insert1 enforces the reference_mode / electrode invariants.
 
     A typo'd mode raises, ``"specific"`` requires a ``reference_electrode_id``,
@@ -289,11 +289,11 @@ def test_sort_group_reference_mode_enforced(polymer_smoke_session, request):
     """
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
 
     base = {"nwb_file_name": nwb_file_name, "sort_group_id": 900}
-    request.addfinalizer(lambda: _clean_session_v2(polymer_smoke_session))
+    request.addfinalizer(lambda: _clean_session_v2(scratch_smoke_session))
 
     # Typo'd mode rejected by the Literal guard (varchar, not enum).
     with pytest.raises(ValueError, match="reference_mode"):
@@ -333,7 +333,7 @@ def test_sort_group_reference_mode_enforced(polymer_smoke_session, request):
 
 
 def test_sort_group_update1_validates_merged_reference(
-    polymer_smoke_session, request
+    scratch_smoke_session, request
 ):
     """``SortGroupV2.update1`` validates the merged (current + payload)
     reference: an invalid mode, ``'specific'`` without an id, a stale id under
@@ -341,10 +341,10 @@ def test_sort_group_update1_validates_merged_reference(
     from spyglass.common import Electrode
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     pk = {"nwb_file_name": nwb_file_name, "sort_group_id": 950}
-    request.addfinalizer(lambda: _clean_session_v2(polymer_smoke_session))
+    request.addfinalizer(lambda: _clean_session_v2(scratch_smoke_session))
     # A group of four real electrodes (the part table FKs Electrode, whose PK
     # includes electrode_group_name), with no reference to start.
     elecs = (Electrode & {"nwb_file_name": nwb_file_name}).fetch(
@@ -489,7 +489,7 @@ def test_sort_group_reference_electrode_id_consistency():
 
 
 @pytest.mark.slow
-def test_set_group_by_shank_all_shanks_filtered_raises(polymer_smoke_session):
+def test_set_group_by_shank_all_shanks_filtered_raises(scratch_smoke_session):
     """When every shank is filtered out, ``set_group_by_shank`` raises.
 
     All 4 smoke shanks share electrode group "0", so omitting the specific
@@ -497,8 +497,8 @@ def test_set_group_by_shank_all_shanks_filtered_raises(polymer_smoke_session):
     """
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
 
     with pytest.raises(ValueError, match="no sort groups produced"):
         SortGroupV2.set_group_by_shank(
@@ -511,7 +511,7 @@ def test_set_group_by_shank_all_shanks_filtered_raises(polymer_smoke_session):
 
 @pytest.mark.slow
 def test_set_group_by_shank_omit_ref_noop_under_default_mode(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """``omit_ref_electrode_group=True`` is a no-op when no group resolves
     to a ``"specific"`` reference.
@@ -521,15 +521,15 @@ def test_set_group_by_shank_omit_ref_noop_under_default_mode(
     """
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
 
     skipped = SortGroupV2.set_group_by_shank(
         nwb_file_name=nwb_file_name,
         omit_ref_electrode_group=True,  # no-op: config resolves to "none"
     )
 
-    assert len(SortGroupV2 & polymer_smoke_session) == 4, (
+    assert len(SortGroupV2 & scratch_smoke_session) == 4, (
         "omit_ref_electrode_group must not drop groups when every group "
         "resolves to reference_mode='none'"
     )
@@ -598,7 +598,7 @@ def _electrodes_by_shank(nwb_file_name):
 
 @pytest.mark.slow
 def test_set_group_by_shank_inherits_specific_reference_from_config(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """Default referencing inherits each group's configured reference.
 
@@ -610,8 +610,8 @@ def test_set_group_by_shank_inherits_specific_reference_from_config(
     """
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
 
     by_shank = _electrodes_by_shank(nwb_file_name)
     shanks = sorted(by_shank)
@@ -630,25 +630,25 @@ def test_set_group_by_shank_inherits_specific_reference_from_config(
             int(e)
             for e in (
                 SortGroupV2.SortGroupElectrode
-                & {**polymer_smoke_session, "sort_group_id": cfg_sg}
+                & {**scratch_smoke_session, "sort_group_id": cfg_sg}
             ).fetch("electrode_id")
         }
         assert cfg_members == set(by_shank[cfg_shank])
         mode, eid = (
-            SortGroupV2 & {**polymer_smoke_session, "sort_group_id": cfg_sg}
+            SortGroupV2 & {**scratch_smoke_session, "sort_group_id": cfg_sg}
         ).fetch1("reference_mode", "reference_electrode_id")
         assert (mode, int(eid)) == ("specific", ref_id)
         mode, eid = (
-            SortGroupV2 & {**polymer_smoke_session, "sort_group_id": none_sg}
+            SortGroupV2 & {**scratch_smoke_session, "sort_group_id": none_sg}
         ).fetch1("reference_mode", "reference_electrode_id")
         assert mode == "none" and eid is None
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
 
 
 @pytest.mark.slow
 def test_set_group_by_shank_references_dict_and_missing_key(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """A ``references`` mapping overrides config per electrode group.
 
@@ -659,8 +659,8 @@ def test_set_group_by_shank_references_dict_and_missing_key(
     from spyglass.common.common_ephys import Electrode
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     e_group = str(
         (Electrode & {"nwb_file_name": nwb_file_name}).fetch(
             "electrode_group_name"
@@ -670,10 +670,10 @@ def test_set_group_by_shank_references_dict_and_missing_key(
     SortGroupV2.set_group_by_shank(
         nwb_file_name=nwb_file_name, references={e_group: -2}
     )
-    modes = set((SortGroupV2 & polymer_smoke_session).fetch("reference_mode"))
+    modes = set((SortGroupV2 & scratch_smoke_session).fetch("reference_mode"))
     assert modes == {"global_median"}, modes
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     with pytest.raises(ValueError, match="missing from"):
         SortGroupV2.set_group_by_shank(
             nwb_file_name=nwb_file_name, references={"not-a-real-group": -2}
@@ -688,14 +688,14 @@ def test_set_group_by_shank_references_dict_and_missing_key(
 
 @pytest.mark.slow
 def test_set_group_by_shank_explicit_none_overrides_config(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """An explicit ``reference_mode="none"`` forces ``"none"`` on every group,
     overriding a configured reference."""
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
 
     by_shank = _electrodes_by_shank(nwb_file_name)
     all_eids = [eid for ids in by_shank.values() for eid in ids]
@@ -705,15 +705,15 @@ def test_set_group_by_shank_explicit_none_overrides_config(
             nwb_file_name=nwb_file_name, reference_mode="none"
         )
         modes = set(
-            (SortGroupV2 & polymer_smoke_session).fetch("reference_mode")
+            (SortGroupV2 & scratch_smoke_session).fetch("reference_mode")
         )
         assert modes == {"none"}, modes
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
 
 
 @pytest.mark.slow
-def test_set_group_by_shank_omit_ref_electrode_group(polymer_smoke_session):
+def test_set_group_by_shank_omit_ref_electrode_group(scratch_smoke_session):
     """``omit_ref_electrode_group`` skips the electrode group owning a group's
     resolved specific reference, and a nonexistent reference raises.
 
@@ -722,8 +722,8 @@ def test_set_group_by_shank_omit_ref_electrode_group(polymer_smoke_session):
     """
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     by_shank = _electrodes_by_shank(nwb_file_name)
     all_eids = sorted(eid for ids in by_shank.values() for eid in ids)
     ref_in_group = all_eids[0]
@@ -749,7 +749,7 @@ def test_set_group_by_shank_omit_ref_electrode_group(polymer_smoke_session):
 
 @pytest.mark.slow
 def test_set_group_by_electrode_table_column_auto_and_global_override(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """``set_group_by_electrode_table_column`` inherits per group by default
     and honors a call-wide ``reference_mode`` override.
@@ -761,8 +761,8 @@ def test_set_group_by_electrode_table_column_auto_and_global_override(
     """
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
 
     by_shank = _electrodes_by_shank(nwb_file_name)
     shanks = sorted(by_shank)
@@ -781,27 +781,27 @@ def test_set_group_by_electrode_table_column_auto_and_global_override(
         # groups[i] == [shanks[i]] -> sort_group_id i on a fresh session.
         cmr_sg = shanks.index(cmr_shank)
         assert (
-            SortGroupV2 & {**polymer_smoke_session, "sort_group_id": cmr_sg}
+            SortGroupV2 & {**scratch_smoke_session, "sort_group_id": cmr_sg}
         ).fetch1("reference_mode") == "global_median"
         others = set(
             (
                 SortGroupV2
-                & polymer_smoke_session
+                & scratch_smoke_session
                 & f"sort_group_id != {cmr_sg}"
             ).fetch("reference_mode")
         )
         assert others == {"none"}, others
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     SortGroupV2.set_group_by_electrode_table_column(
         nwb_file_name=nwb_file_name,
         electrode_column="probe_shank",
         value_groups=groups,
         reference_mode="global_median",
     )
-    modes = set((SortGroupV2 & polymer_smoke_session).fetch("reference_mode"))
+    modes = set((SortGroupV2 & scratch_smoke_session).fetch("reference_mode"))
     assert modes == {"global_median"}, modes
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
 
 
 @pytest.mark.usefixtures("dj_conn")
@@ -826,7 +826,7 @@ def test_set_group_reference_electrode_id_without_mode_raises():
 
 @pytest.mark.slow
 def test_set_group_by_shank_in_group_specific_reference_raises(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """A resolved ``"specific"`` reference that is a member of its own sort
     group raises at group creation, via auto-inheritance and via an explicit
@@ -835,8 +835,8 @@ def test_set_group_by_shank_in_group_specific_reference_raises(
     from spyglass.common.common_ephys import Electrode
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     by_shank = _electrodes_by_shank(nwb_file_name)
     all_eids = sorted(eid for ids in by_shank.values() for eid in ids)
     in_group_ref = all_eids[0]
@@ -859,19 +859,19 @@ def test_set_group_by_shank_in_group_specific_reference_raises(
             nwb_file_name=nwb_file_name,
             references={e_group: in_group_ref},
         )
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
 
 
 @pytest.mark.slow
 def test_set_group_by_nonexistent_specific_reference_raises(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """A ``"specific"`` reference id absent from the session raises at group
     creation, without ``omit_ref_electrode_group``, on both grouping helpers."""
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
 
     with pytest.raises(ValueError, match="not in the Electrode table"):
         SortGroupV2.set_group_by_shank(
@@ -919,20 +919,20 @@ def test_reference_electrode_group_existence_and_uniqueness():
 
 @pytest.mark.slow
 def test_set_group_by_shank_additive_insert_with_explicit_ids(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """Explicit non-overlapping ``sort_group_ids`` insert alongside prior
     rows: ids 0-3 then 10-13 leave eight groups.
     """
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
 
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     first_ids = set(
         int(i)
-        for i in (SortGroupV2 & polymer_smoke_session).fetch("sort_group_id")
+        for i in (SortGroupV2 & scratch_smoke_session).fetch("sort_group_id")
     )
     assert first_ids == {0, 1, 2, 3}
 
@@ -941,7 +941,7 @@ def test_set_group_by_shank_additive_insert_with_explicit_ids(
     )
     all_ids = set(
         int(i)
-        for i in (SortGroupV2 & polymer_smoke_session).fetch("sort_group_id")
+        for i in (SortGroupV2 & scratch_smoke_session).fetch("sort_group_id")
     )
     assert all_ids == {
         0,
@@ -956,14 +956,14 @@ def test_set_group_by_shank_additive_insert_with_explicit_ids(
 
 
 @pytest.mark.slow
-def test_set_group_by_shank_length_mismatch_raises(polymer_smoke_session):
+def test_set_group_by_shank_length_mismatch_raises(scratch_smoke_session):
     """``sort_group_ids`` whose length differs from the derived group
     count raises before any insert.
     """
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
 
     with pytest.raises(ValueError, match="Lengths must match"):
         SortGroupV2.set_group_by_shank(
@@ -973,15 +973,15 @@ def test_set_group_by_shank_length_mismatch_raises(polymer_smoke_session):
 
 @pytest.mark.slow
 def test_set_group_by_electrode_table_column_empty_match_raises(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """A ``groups`` sublist matching zero electrodes raises, naming the
     sort group.
     """
     from spyglass.spikesorting.v2.recording import SortGroupV2
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
 
     with pytest.raises(ValueError, match="matched no electrodes"):
         SortGroupV2.set_group_by_electrode_table_column(
@@ -993,7 +993,7 @@ def test_set_group_by_electrode_table_column_empty_match_raises(
 
 @pytest.mark.slow
 def test_sortgroup_overwrite_preview_lists_cross_team_downstream(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """The overwrite preview lists downstream rows owned by each team whose
     sort groups it would cascade into (it does not block).
@@ -1005,13 +1005,13 @@ def test_sortgroup_overwrite_preview_lists_cross_team_downstream(
         SortGroupV2,
     )
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_ids = sorted(
         int(s)
-        for s in (SortGroupV2 & polymer_smoke_session).fetch("sort_group_id")
+        for s in (SortGroupV2 & scratch_smoke_session).fetch("sort_group_id")
     )
     assert len(sort_group_ids) >= 2, "need >=2 sort groups for a two-team test"
 
@@ -1053,4 +1053,4 @@ def test_sortgroup_overwrite_preview_lists_cross_team_downstream(
         assert by_team["team_alpha"]["recording_selection_rows"] >= 1
         assert by_team["team_beta"]["recording_selection_rows"] >= 1
     finally:
-        _clean_session_v2(polymer_smoke_session)
+        _clean_session_v2(scratch_smoke_session)

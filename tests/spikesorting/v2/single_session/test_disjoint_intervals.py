@@ -13,7 +13,7 @@ from tests.spikesorting.v2._sorter_stub import plant_sorter
 
 @pytest.mark.slow
 def test_boundary_spike_round_trip_does_not_raise(
-    polymer_smoke_session, monkeypatch
+    scratch_smoke_session, monkeypatch
 ):
     """A spike at the recording's final sample survives the v2 NWB round-trip.
 
@@ -41,7 +41,7 @@ def test_boundary_spike_round_trip_does_not_raise(
         SortingSelection,
     )
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {
@@ -50,10 +50,10 @@ def test_boundary_spike_round_trip_does_not_raise(
         },
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
     rec_pk = RecordingSelection.insert_selection(
         {
@@ -147,7 +147,7 @@ def test_boundary_spike_round_trip_does_not_raise(
 @pytest.mark.slow
 @pytest.mark.integration
 def test_get_sorting_recovers_frames_across_disjoint_gap(
-    polymer_smoke_session, monkeypatch
+    scratch_smoke_session, monkeypatch
 ):
     """``get_sorting`` recovers original frames across a wall-clock gap.
 
@@ -176,13 +176,13 @@ def test_get_sorting_recovers_frames_across_disjoint_gap(
     )
     from spyglass.spikesorting.v2.sorting import Sorting, SortingSelection
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
 
     raw_times = (
@@ -200,7 +200,7 @@ def test_get_sorting_recovers_frames_across_disjoint_gap(
     disjoint_times = np.array([[t0, chunk1_end], [gap_end, chunk2_end]])
 
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
     disjoint_name = f"v2_disjoint_readback_{uuid.uuid4().hex[:8]}"
     IntervalList.insert1(
@@ -311,7 +311,7 @@ def test_get_sorting_recovers_frames_across_disjoint_gap(
 @pytest.mark.slow
 @pytest.mark.integration
 def test_obs_intervals_no_artifact_respects_disjoint_gap(
-    polymer_smoke_session, monkeypatch
+    scratch_smoke_session, monkeypatch
 ):
     """No-artifact obs_intervals split at the gap on a disjoint recording.
 
@@ -334,13 +334,13 @@ def test_obs_intervals_no_artifact_respects_disjoint_gap(
     )
     from spyglass.spikesorting.v2.sorting import Sorting, SortingSelection
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
 
     raw_times = (
@@ -358,7 +358,7 @@ def test_obs_intervals_no_artifact_respects_disjoint_gap(
     disjoint_times = np.array([[t0, chunk1_end], [gap_end, chunk2_end]])
 
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
     disjoint_name = f"v2_disjoint_obs_{uuid.uuid4().hex[:8]}"
     IntervalList.insert1(
@@ -435,7 +435,7 @@ def test_obs_intervals_no_artifact_respects_disjoint_gap(
 @pytest.mark.slow
 @pytest.mark.integration
 def test_reloaded_two_interval_artifact_exposes_gap(
-    polymer_smoke_session, monkeypatch
+    scratch_smoke_session, monkeypatch
 ):
     """The reloaded two-interval recording exposes its selection join, and the
     sort persists statistics spans that never cross it.
@@ -466,13 +466,13 @@ def test_reloaded_two_interval_artifact_exposes_gap(
     )
     from spyglass.spikesorting.v2.sorting import Sorting, SortingSelection
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
 
     raw_times = (
@@ -496,7 +496,7 @@ def test_reloaded_two_interval_artifact_exposes_gap(
         }
     )
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
     rec_pk = RecordingSelection.insert_selection(
         {
@@ -591,7 +591,7 @@ def test_reloaded_two_interval_artifact_exposes_gap(
 @pytest.mark.slow
 @pytest.mark.integration
 def test_get_merged_sorting_keeps_cross_gap_pair(
-    polymer_smoke_session, monkeypatch
+    scratch_smoke_session, monkeypatch
 ):
     """Lazy get_merged_sorting must not drop a cross-gap boundary pair.
 
@@ -614,13 +614,13 @@ def test_get_merged_sorting_keeps_cross_gap_pair(
     )
     from spyglass.spikesorting.v2.sorting import Sorting, SortingSelection
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     raw_times = (
         IntervalList
@@ -635,7 +635,7 @@ def test_get_merged_sorting_keeps_cross_gap_pair(
     chunk1_end, gap_end, chunk2_end = t0 + 1.2, t0 + 1.7, min(t0 + 2.9, t_end)
     disjoint_times = np.array([[t0, chunk1_end], [gap_end, chunk2_end]])
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
     disjoint_name = f"v2_disjoint_merge_{uuid.uuid4().hex[:8]}"
     IntervalList.insert1(
@@ -934,7 +934,7 @@ def test_artifact_valid_times_respect_disjoint_gap(polymer_smoke_session):
 @pytest.mark.slow
 @pytest.mark.integration
 def test_disjoint_multi_gap_readback_and_artifact(
-    polymer_smoke_session, monkeypatch
+    scratch_smoke_session, monkeypatch
 ):
     """Spike readback and artifact valid_times are gap-correct across two gaps.
 
@@ -957,16 +957,16 @@ def test_disjoint_multi_gap_readback_and_artifact(
     )
     from spyglass.spikesorting.v2.sorting import Sorting, SortingSelection
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
 
     raw_times = (

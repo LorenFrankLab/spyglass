@@ -315,7 +315,7 @@ def test_initialize_v2_defaults_is_idempotent(dj_conn):
 
 @pytest.mark.slow
 @pytest.mark.smoke
-def test_run_v2_pipeline_clusterless_preset(polymer_smoke_session):
+def test_run_v2_pipeline_clusterless_preset(scratch_smoke_session):
     """``run_v2_pipeline`` with the clusterless preset populates the full chain.
 
     The clusterless preset dispatches to ``detect_peaks`` rather than
@@ -330,7 +330,7 @@ def test_run_v2_pipeline_clusterless_preset(polymer_smoke_session):
     )
     from spyglass.spikesorting.v2.sorting import SorterParameters
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {
@@ -339,10 +339,10 @@ def test_run_v2_pipeline_clusterless_preset(polymer_smoke_session):
         },
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
 
     # The 60 uV shipped row finds zero peaks on the smoke fixture. The preset
@@ -397,7 +397,7 @@ def test_run_v2_pipeline_clusterless_preset(polymer_smoke_session):
 
 @pytest.mark.slow
 def test_run_v2_pipeline_clusterless_default_handles_zero_units_gracefully(
-    polymer_smoke_session, default_preproc_clusterless
+    scratch_smoke_session, default_preproc_clusterless
 ):
     """The 100 uV clusterless test preset finds zero peaks on the smoke
     fixture and the run still completes.
@@ -411,7 +411,7 @@ def test_run_v2_pipeline_clusterless_default_handles_zero_units_gracefully(
     from spyglass.spikesorting.v2.recording import SortGroupV2
     from spyglass.spikesorting.v2.sorting import Sorting
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {
@@ -420,10 +420,10 @@ def test_run_v2_pipeline_clusterless_default_handles_zero_units_gracefully(
         },
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
 
     # Shipped "default" rows, no row mutation.
@@ -528,7 +528,7 @@ def test_list_pipeline_presets_enumerates_all_pipeline_presets():
 
 
 @pytest.mark.slow
-def test_run_v2_pipeline_idempotent_existing_root(polymer_smoke_session):
+def test_run_v2_pipeline_idempotent_existing_root(scratch_smoke_session):
     """Re-running ``run_v2_pipeline`` returns the same curation via the
     existing-root short-circuit, and a child curation does not divert it.
 
@@ -539,7 +539,7 @@ def test_run_v2_pipeline_idempotent_existing_root(polymer_smoke_session):
     from spyglass.spikesorting.v2.pipeline import RunResult, run_v2_pipeline
 
     nwb_file_name, sort_group_id, team_name = _prepare_pipeline_session(
-        polymer_smoke_session
+        scratch_smoke_session
     )
     common = dict(
         nwb_file_name=nwb_file_name,
@@ -573,7 +573,7 @@ def test_run_v2_pipeline_idempotent_existing_root(polymer_smoke_session):
             third["root_curation_id"] == first["root_curation_id"]
         ), "a non-root child must not divert the root short-circuit"
     finally:
-        _clean_session_v2(polymer_smoke_session)
+        _clean_session_v2(scratch_smoke_session)
 
 
 @pytest.mark.slow
@@ -615,7 +615,7 @@ def test_run_v2_pipeline_pipeline_preset_wiring_to_run_summary(
 
 
 @pytest.mark.slow
-def test_run_v2_pipeline_mountainsort4_pipeline_preset(polymer_smoke_session):
+def test_run_v2_pipeline_mountainsort4_pipeline_preset(scratch_smoke_session):
     """Omitting the preset runs native hippocampus MS4 through persistence."""
     import numpy as np
     import spikeinterface.sorters as sis
@@ -630,7 +630,7 @@ def test_run_v2_pipeline_mountainsort4_pipeline_preset(polymer_smoke_session):
     assert "mountainsort4" in sis.installed_sorters()
 
     nwb_file_name, sort_group_id, team_name = _prepare_pipeline_session(
-        polymer_smoke_session
+        scratch_smoke_session
     )
     inputs = dict(
         nwb_file_name=nwb_file_name,
@@ -673,7 +673,7 @@ def test_run_v2_pipeline_mountainsort4_pipeline_preset(polymer_smoke_session):
             "curation_id": run_summary["root_curation_id"],
         }
     finally:
-        _clean_session_v2(polymer_smoke_session)
+        _clean_session_v2(scratch_smoke_session)
 
 
 @pytest.mark.slow
@@ -866,7 +866,7 @@ def test_verify_v2_default_catalog_flags_validated_and_part_drift(dj_conn):
 
 @pytest.mark.slow
 def test_run_v2_pipeline_skips_artifact_when_preset_has_none(
-    polymer_smoke_session, monkeypatch
+    scratch_smoke_session, monkeypatch
 ):
     """A preset with ``artifact_detection_params_name=None`` sorts off the
     recording directly, with no artifact-detection stage.
@@ -879,7 +879,7 @@ def test_run_v2_pipeline_skips_artifact_when_preset_has_none(
     from spyglass.spikesorting.v2.sorting import SortingSelection
 
     nwb_file_name, sort_group_id, team_name = _prepare_pipeline_session(
-        polymer_smoke_session
+        scratch_smoke_session
     )
 
     no_artifact = pl._PipelinePreset(
@@ -933,7 +933,7 @@ def test_run_v2_pipeline_auto_curate_param_defaults_false():
 
 
 @pytest.mark.slow
-def test_run_v2_pipeline_auto_curate_materializes_child(polymer_smoke_session):
+def test_run_v2_pipeline_auto_curate_materializes_child(scratch_smoke_session):
     """``auto_curate=True`` scores the root curation and commits a labeled child.
 
     The child is registered on the merge table and carries the evaluation's
@@ -950,7 +950,7 @@ def test_run_v2_pipeline_auto_curate_materializes_child(polymer_smoke_session):
     from spyglass.spikesorting.v2.pipeline import run_v2_pipeline
 
     nwb_file_name, sort_group_id, team_name = _prepare_pipeline_session(
-        polymer_smoke_session
+        scratch_smoke_session
     )
     common = dict(
         nwb_file_name=nwb_file_name,
@@ -1069,7 +1069,7 @@ def test_run_v2_pipeline_auto_curate_materializes_child(polymer_smoke_session):
 
 @pytest.mark.slow
 def test_run_v2_pipeline_auto_curate_wraps_stage_error(
-    polymer_smoke_session, monkeypatch
+    scratch_smoke_session, monkeypatch
 ):
     """A failure inside the auto-curation stage raises a typed PipelineStageError.
 
@@ -1081,7 +1081,7 @@ def test_run_v2_pipeline_auto_curate_wraps_stage_error(
     from spyglass.spikesorting.v2.pipeline import run_v2_pipeline
 
     nwb_file_name, sort_group_id, team_name = _prepare_pipeline_session(
-        polymer_smoke_session
+        scratch_smoke_session
     )
 
     def _boom(*args, **kwargs):

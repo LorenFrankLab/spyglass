@@ -49,6 +49,20 @@ def polymer_smoke_session(dj_conn, smoke_nwb):
     yield {"nwb_file_name": nwb_file_name}
 
 
+@pytest.fixture(scope="session")
+def scratch_smoke_session(dj_conn, smoke_nwb):
+    """A second copy of the smoke session, for tests that wipe their session.
+
+    Wiping ``polymer_smoke_session`` would make ``populated_sorting`` re-sort.
+    """
+    if not _FIXTURE_PATH.exists():
+        pytest.skip(f"Generated MEArec fixture {_FIXTURE_PATH.name} not found.")
+    nwb_file_name = copy_and_insert_nwb(
+        _FIXTURE_PATH, dest_name="mearec_polymer_smoke_scratch.nwb"
+    )
+    yield {"nwb_file_name": nwb_file_name}
+
+
 @pytest.fixture
 def recording_selection_key(polymer_smoke_session):
     """Ensure a RecordingSelection row exists for the smoke session.

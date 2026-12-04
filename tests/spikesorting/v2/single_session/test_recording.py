@@ -12,7 +12,7 @@ from tests.spikesorting.v2._ingest_helpers import _clean_session_v2
 
 
 @pytest.mark.slow
-def test_recording_selection_insert_is_idempotent(polymer_smoke_session):
+def test_recording_selection_insert_is_idempotent(scratch_smoke_session):
     """Repeat calls return the same PK and never duplicate rows."""
     from spyglass.spikesorting.v2.recording import (
         PreprocessingParameters,
@@ -21,13 +21,13 @@ def test_recording_selection_insert_is_idempotent(polymer_smoke_session):
     )
     from spyglass.common.common_lab import LabTeam
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     PreprocessingParameters.insert_default()
 
     # Pick the first sort group + a session interval the fixture provides.
-    sort_group_id = (SortGroupV2 & polymer_smoke_session).fetch(
+    sort_group_id = (SortGroupV2 & scratch_smoke_session).fetch(
         "sort_group_id"
     )[0]
     interval_list_name = (
@@ -838,7 +838,7 @@ def test_recording_make_rejects_heterogeneous_gains(populated_recording):
 
 @pytest.mark.slow
 def test_recording_make_rollback_cleans_analysis_nwb(
-    polymer_smoke_session, monkeypatch
+    scratch_smoke_session, monkeypatch
 ):
     """``Recording.make`` unlinks its staged AnalysisNwbfile on a
     transaction rollback.
@@ -853,7 +853,7 @@ def test_recording_make_rollback_cleans_analysis_nwb(
         SortGroupV2,
     )
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {
@@ -862,10 +862,10 @@ def test_recording_make_rollback_cleans_analysis_nwb(
         },
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
     rec_pk = RecordingSelection.insert_selection(
         {
@@ -919,7 +919,7 @@ def test_recording_make_rollback_cleans_analysis_nwb(
 
 
 @pytest.mark.slow
-def test_recording_make_global_median_reference(polymer_smoke_session, request):
+def test_recording_make_global_median_reference(scratch_smoke_session, request):
     """``reference_mode="global_median"`` populates, changes the traces
     versus no reference, and runs after the bandpass (per-sample
     cross-channel median ~0).
@@ -934,8 +934,8 @@ def test_recording_make_global_median_reference(polymer_smoke_session, request):
         SortGroupV2,
     )
 
-    _clean_session_v2(polymer_smoke_session)
-    request.addfinalizer(lambda: _clean_session_v2(polymer_smoke_session))
+    _clean_session_v2(scratch_smoke_session)
+    request.addfinalizer(lambda: _clean_session_v2(scratch_smoke_session))
     initialize_v2_defaults()
     LabTeam.insert1(
         {
@@ -944,10 +944,10 @@ def test_recording_make_global_median_reference(polymer_smoke_session, request):
         },
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
 
     # No-reference baseline (-1).
@@ -1016,7 +1016,7 @@ def test_recording_make_global_median_reference(polymer_smoke_session, request):
 
 
 @pytest.mark.slow
-def test_recording_no_filter_preset_skips_bandpass(polymer_smoke_session):
+def test_recording_no_filter_preset_skips_bandpass(scratch_smoke_session):
     """The ``no_filter`` preset (``bandpass_filter=None``) populates and
     skips the bandpass: its traces differ materially from ``default``'s.
     """
@@ -1030,16 +1030,16 @@ def test_recording_no_filter_preset_skips_bandpass(polymer_smoke_session):
         SortGroupV2,
     )
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
 
     common = {
@@ -1079,7 +1079,7 @@ def test_recording_no_filter_preset_skips_bandpass(polymer_smoke_session):
 
 @pytest.mark.slow
 def test_phase_shift_field_does_not_change_default_recording(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """A params blob without a ``phase_shift`` key materializes the same
     traces as ``default`` (``phase_shift=None``).
@@ -1098,16 +1098,16 @@ def test_phase_shift_field_does_not_change_default_recording(
         SortGroupV2,
     )
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
     common = {
         "nwb_file_name": nwb_file_name,
@@ -1161,7 +1161,7 @@ def test_phase_shift_field_does_not_change_default_recording(
 
 @pytest.mark.slow
 def test_neuropixels_preset_phase_shift_inert_without_property(
-    polymer_smoke_session, caplog
+    scratch_smoke_session, caplog
 ):
     """``default_neuropixels`` (phase shift on) matches ``default`` traces on a
     recording without ``inter_sample_shift``; the shift is skipped.
@@ -1176,16 +1176,16 @@ def test_neuropixels_preset_phase_shift_inert_without_property(
         SortGroupV2,
     )
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
     common = {
         "nwb_file_name": nwb_file_name,
@@ -1223,7 +1223,7 @@ def test_neuropixels_preset_phase_shift_inert_without_property(
 
 @pytest.mark.slow
 def test_recording_selection_raises_on_duplicate_logical_identity(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """``RecordingSelection.insert_selection`` raises
     ``DuplicateSelectionError`` when raw inserts left several rows with the
@@ -1240,7 +1240,7 @@ def test_recording_selection_raises_on_duplicate_logical_identity(
         resolve_recording_input_hash,
     )
 
-    _clean_session_v2(polymer_smoke_session)
+    _clean_session_v2(scratch_smoke_session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {
@@ -1249,10 +1249,10 @@ def test_recording_selection_raises_on_duplicate_logical_identity(
         },
         skip_duplicates=True,
     )
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
     logical_identity = {
         "nwb_file_name": nwb_file_name,
@@ -1363,7 +1363,7 @@ def test_recording_get_recording_honors_electrical_series_path(
 
 
 @pytest.mark.slow
-def test_recording_specific_reference_drops_ref_channel(polymer_smoke_session):
+def test_recording_specific_reference_drops_ref_channel(scratch_smoke_session):
     """``specific`` mode subtracts the reference electrode, then drops it;
     the sort group's own electrodes remain.
 
@@ -1379,8 +1379,8 @@ def test_recording_specific_reference_drops_ref_channel(polymer_smoke_session):
         SortGroupV2,
     )
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     PreprocessingParameters.insert_default()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
@@ -1413,7 +1413,7 @@ def test_recording_specific_reference_drops_ref_channel(polymer_smoke_session):
         reference_electrode_id=ref_id,
     )
     target_sg = int(
-        (SortGroupV2 & polymer_smoke_session).fetch("sort_group_id")[0]
+        (SortGroupV2 & scratch_smoke_session).fetch("sort_group_id")[0]
     )
 
     rec_pk = RecordingSelection.insert_selection(
@@ -1439,7 +1439,7 @@ def test_recording_specific_reference_drops_ref_channel(polymer_smoke_session):
 
 @pytest.mark.slow
 def test_recording_multi_interval_saved_times_use_concat_path(
-    polymer_smoke_session,
+    scratch_smoke_session,
 ):
     """A disjoint multi-interval selection stores ``duration_s`` as the sum of
     kept-interval durations, excluding gaps, not the wall-clock envelope.
@@ -1455,8 +1455,8 @@ def test_recording_multi_interval_saved_times_use_concat_path(
         SortGroupV2,
     )
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     PreprocessingParameters.insert_default()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
@@ -1496,7 +1496,7 @@ def test_recording_multi_interval_saved_times_use_concat_path(
         skip_duplicates=True,
     )
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
     pk = RecordingSelection.insert_selection(
         {
@@ -1534,7 +1534,7 @@ def test_recording_multi_interval_saved_times_use_concat_path(
 
 @pytest.mark.slow
 def test_recording_fresh_write_cleanup_unlinks_staged_file(
-    polymer_smoke_session, monkeypatch
+    scratch_smoke_session, monkeypatch
 ):
     """A failure after a fresh ``_write_nwb_artifact`` unlinks the staged
     file and leaves no Recording row.
@@ -1549,8 +1549,8 @@ def test_recording_fresh_write_cleanup_unlinks_staged_file(
         SortGroupV2,
     )
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     PreprocessingParameters.insert_default()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
@@ -1558,7 +1558,7 @@ def test_recording_fresh_write_cleanup_unlinks_staged_file(
     )
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
     pk = RecordingSelection.insert_selection(
         {
@@ -1609,7 +1609,7 @@ def test_recording_fresh_write_cleanup_unlinks_staged_file(
 
 @pytest.mark.slow
 def test_changed_second_fetch_leaves_no_staged_recording_file(
-    polymer_smoke_session, monkeypatch
+    scratch_smoke_session, monkeypatch
 ):
     """A populate DataJoint refuses after compute leaves no staged file.
 
@@ -1632,8 +1632,8 @@ def test_changed_second_fetch_leaves_no_staged_recording_file(
         record_created_analysis_files,
     )
 
-    nwb_file_name = polymer_smoke_session["nwb_file_name"]
-    _clean_session_v2(polymer_smoke_session)
+    nwb_file_name = scratch_smoke_session["nwb_file_name"]
+    _clean_session_v2(scratch_smoke_session)
     PreprocessingParameters.insert_default()
     LabTeam.insert1(
         {"team_name": "v2_test_team", "team_description": "v2 pipeline tests"},
@@ -1641,7 +1641,7 @@ def test_changed_second_fetch_leaves_no_staged_recording_file(
     )
     SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
     sort_group_id = int(
-        sorted((SortGroupV2 & polymer_smoke_session).fetch("sort_group_id"))[0]
+        sorted((SortGroupV2 & scratch_smoke_session).fetch("sort_group_id"))[0]
     )
     pk = RecordingSelection.insert_selection(
         {
