@@ -1017,6 +1017,12 @@ class Recording(StagedOutputCleanupMixin, SpyglassMixin, dj.Computed):
     ) -> RecordingComputed:
         """Run the preprocessing + streaming write outside any DB transaction.
 
+        The computation is
+        ``_recording.preprocessing.apply_temporal_preprocessing``,
+        ``_recording.restriction.restrict_recording`` and
+        ``_recording.preprocessing.apply_spatial_preprocessing``, in that order
+        (see ``_compute_recording_artifact``).
+
         Uses only ``make_fetch`` inputs; the one DB access is staging the
         output file. Warns when the interval extends past raw coverage.
 

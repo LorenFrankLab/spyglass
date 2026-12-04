@@ -943,6 +943,10 @@ class Sorting(
     ) -> SortingComputed:
         """Sort, build analyzer, stage Units NWB outside any DB transaction.
 
+        The computation is ``_sorting.dispatch.run_si_sorter`` (or
+        ``run_clusterless_thresholder``), then
+        ``_sorting.analyzer.build_analyzer``.
+
         The only DB access is staging the units NWB file. Silences a single
         recording's artifact frames, sorts, and builds the analyzer in a
         private staged folder. Cleans up its own staged outputs on error,

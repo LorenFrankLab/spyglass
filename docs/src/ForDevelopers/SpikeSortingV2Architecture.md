@@ -365,6 +365,10 @@ implementation code in its domain, with short filenames:
 Domain packages contain their modules directly. Their initializers stay inert,
 containing only a docstring. `_params` keeps its established model organization.
 
+A computed table's `make_compute` (or `make`) docstring names the functions
+that hold its computation, so a reader starting from the table finds the math
+in one lookup. Name the new function there when a computation moves.
+
 ## Dependency direction
 
 Public APIs and orchestration call table adapters and domain services. Adapters

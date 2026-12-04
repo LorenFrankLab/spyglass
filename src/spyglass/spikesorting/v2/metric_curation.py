@@ -734,6 +734,10 @@ class CurationEvaluation(StagedOutputCleanupMixin, SpyglassMixin, dj.Computed):
     ) -> CurationEvaluationComputed:
         """Compute metrics / merges / labels over the committed curation.
 
+        The computation is ``_curation.metrics.compute_metrics``,
+        ``apply_label_rules`` and ``compute_merge_groups``, which
+        ``_curation.metrics.evaluate_analyzers`` runs.
+
         No DB writes; every input comes from ``make_fetch``. The only DB
         access stages the output file.
         """

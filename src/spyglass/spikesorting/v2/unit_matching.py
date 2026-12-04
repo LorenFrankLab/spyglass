@@ -1016,6 +1016,8 @@ class UnitMatch(StagedOutputCleanupMixin, SpyglassMixin, dj.Computed):
     ) -> UnitMatchComputed:
         """Extract bundles, run the matcher, and stage the pairs NWB.
 
+        The computation is ``_matching.compute.extract_and_match``.
+
         A single input writes an empty pairs table without calling the
         backend. Reads only files ``make_fetch`` resolved; the only DB access
         is staging the pairs NWB.
@@ -1300,6 +1302,8 @@ class TrackedUnit(SpyglassMixin, dj.Computed):
 
     def make(self, key):
         """Derive tracked units from the pairwise ``UnitMatch.Pair`` graph.
+
+        The computation is ``_matching.graph.derive_tracked_units``.
 
         Nodes come from the frozen ``UnitMatch.MatchableUnit`` rows and
         detected sessions from ``UnitMatch.RecordingSpikeCount``. Raises if a

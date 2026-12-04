@@ -676,6 +676,8 @@ class MotionEstimate(SpyglassMixin, dj.Computed):
     ) -> MotionEstimateComputed:
         """Estimate motion from the resolved files; no DB access.
 
+        The computation is ``_motion.estimation.estimate_motion_in_spans``.
+
         Frames outside the statistics spans are silenced (after conversion
         to microvolts) before one ``estimate_motion_in_spans`` call. A
         concat source's spans come from its row.
@@ -1311,6 +1313,8 @@ class MotionCorrectedRecording(
         allow_spikeinterface_version_change: bool = False,
     ) -> MotionCorrectedComputed:
         """Apply the saved motion and write the staged artifact.
+
+        The computation is ``_motion.compute.apply_saved_motion``.
 
         Uses only ``make_fetch`` inputs; the one DB access is staging the
         output file.

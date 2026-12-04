@@ -944,6 +944,9 @@ class RecordingArtifactDetection(
     ) -> ArtifactComputed:
         """Read the single recording and scan it for artifacts; no DB access.
 
+        The computation is ``_artifacts.intervals.detect_artifacts``, then
+        ``_artifacts.manual.apply_manual_exclusions``.
+
         Returns
         -------
         ArtifactComputed
@@ -1079,6 +1082,9 @@ class SharedArtifactDetection(
         manual_excluded_times=None,
     ) -> ArtifactComputed:
         """Union the members' channels and scan once; no DB access.
+
+        The computation is ``_artifacts.intervals.detect_artifacts``, then
+        ``_artifacts.manual.apply_manual_exclusions``.
 
         Returns
         -------

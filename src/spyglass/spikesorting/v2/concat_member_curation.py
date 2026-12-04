@@ -482,6 +482,8 @@ class ConcatMemberCurationV2(
     ) -> ConcatMemberComputed:
         """Split the curated units into the member and stage its Units NWB.
 
+        The computation is ``_recording.concat.split_unit_spike_trains``.
+
         No DB reads apart from the shared ``AnalysisNwbfile`` staging helpers.
         The staged file is registered only by :meth:`make_insert` and removed
         here if staging fails.

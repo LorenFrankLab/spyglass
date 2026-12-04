@@ -610,6 +610,9 @@ class ConcatenatedRecording(
     ) -> ConcatRecordingComputed:
         """Materialize the concat cache outside any DB transaction.
 
+        The computation is ``_recording.concat.mask_member_recordings`` and
+        ``_recording.concat.build_concatenated_recording``.
+
         Zeros each member's artifact intervals, stitches the members into one
         segment, and writes one ``ElectricalSeries``. No motion correction or
         whitening. Masked samples are 0 uV; members with a nonzero channel
