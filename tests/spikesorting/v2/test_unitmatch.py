@@ -248,8 +248,7 @@ def test_derive_tracked_units_without_edges_gives_strict_singletons():
 
 
 def test_derive_tracked_units_rejects_edge_outside_universe():
-    """An edge endpoint absent from the node universe raises (networkx
-    add_edge would silently create the node)."""
+    """An edge endpoint absent from the node universe raises."""
     from spyglass.spikesorting.v2._matching.graph import derive_tracked_units
 
     a, b = _nodes(("A", 1), ("B", 1))

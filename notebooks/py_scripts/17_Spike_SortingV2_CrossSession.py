@@ -783,10 +783,11 @@ if run_epoch_match:
 #   UnitMatchPy, Spyglass draws a random sample, averages with the mean, and
 #   does not smooth. A unit with fewer than two such spikes stays unmatched.
 # - **Tracked units are a strict partition.** `TrackedUnit` groups units that
-#   match *every* other input in the group (greedy maximal cliques, largest
-#   first, ties by median edge probability). If A↔B and B↔C match but A↔C does
-#   not, A and C land in different tracked units. An unmatched unit is a
-#   singleton (`n_matching_inputs == 1`, NULL `median_match_probability`).
+#   match *every* other input in the group (groups merge from the most
+#   probable match down, only when every cross pair matches). If A↔B and B↔C
+#   match but A↔C does not, A and C land in different tracked units. An
+#   unmatched unit is a singleton (`n_matching_inputs == 1`, NULL
+#   `median_match_probability`).
 # - `n_matching_inputs` counts inputs. `n_sessions_detected` counts sessions
 #   (`nwb_file_name`) where the unit has spikes; two intervals of one session
 #   count once.
