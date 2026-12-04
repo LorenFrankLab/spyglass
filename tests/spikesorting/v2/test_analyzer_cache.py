@@ -533,15 +533,22 @@ class TestBuildAnalyzerWaveformParams:
         )
         return si.load_sorting_analyzer(folder)
 
-    def test_hippocampus_window(self, recording_3d_and_sorting, tmp_path):
+    @pytest.mark.parametrize(
+        "ms_before, ms_after",
+        [(0.5, 0.5), (1.0, 2.0)],
+        ids=["hippocampus", "cortex"],
+    )
+    def test_region_window(
+        self, recording_3d_and_sorting, tmp_path, ms_before, ms_after
+    ):
         recording, sorting = recording_3d_and_sorting
         analyzer = self._build(
             recording,
             sorting,
-            tmp_path / "hippo.analyzer",
+            tmp_path / "window.analyzer",
             {
-                "ms_before": 0.5,
-                "ms_after": 0.5,
+                "ms_before": ms_before,
+                "ms_after": ms_after,
                 "max_spikes_per_unit": 20000,
                 "whiten": False,
                 "sparsity": {},
@@ -551,28 +558,7 @@ class TestBuildAnalyzerWaveformParams:
         )
         wf = analyzer.get_extension("waveforms").params
         rs = analyzer.get_extension("random_spikes").params
-        assert wf["ms_before"] == 0.5 and wf["ms_after"] == 0.5
-        assert rs["max_spikes_per_unit"] == 20000
-
-    def test_cortex_window(self, recording_3d_and_sorting, tmp_path):
-        recording, sorting = recording_3d_and_sorting
-        analyzer = self._build(
-            recording,
-            sorting,
-            tmp_path / "cortex.analyzer",
-            {
-                "ms_before": 1.0,
-                "ms_after": 2.0,
-                "max_spikes_per_unit": 20000,
-                "whiten": False,
-                "sparsity": {},
-                "purpose": "display",
-                "schema_version": 1,
-            },
-        )
-        wf = analyzer.get_extension("waveforms").params
-        rs = analyzer.get_extension("random_spikes").params
-        assert wf["ms_before"] == 1.0 and wf["ms_after"] == 2.0
+        assert wf["ms_before"] == ms_before and wf["ms_after"] == ms_after
         assert rs["max_spikes_per_unit"] == 20000
 
     def test_analyzer_folder_required(self, recording_3d_and_sorting):
