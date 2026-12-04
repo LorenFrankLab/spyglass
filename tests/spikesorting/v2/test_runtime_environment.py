@@ -238,63 +238,42 @@ def test_unknown_optional_package_versions_and_unavailable_hardware_are_explicit
     assert len(runtime.runtime_environment_fingerprint(changed)) == 64
 
 
-def test_source_identity_records_the_checkout_commit_and_edits(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    "install_path, commit, src_changes, expected",
+    [
+        # A release install: no clone, no commit, dirtiness unknown.
+        (None, None, False, {"git_commit": None, "git_dirty": None}),
+        # A wheel built from a commit: the hash comes from the version.
+        (None, "abc1234", False, {"git_commit": "abc1234", "git_dirty": None}),
+        (
+            "/clone",
+            "abc1234",
+            False,
+            {"git_commit": "abc1234", "git_dirty": False},
+        ),
+        (
+            "/clone",
+            "abc1234",
+            True,
+            {"git_commit": "abc1234", "git_dirty": True},
+        ),
+    ],
+)
+def test_source_identity_reads_the_spyglass_install(
+    monkeypatch, install_path, commit, src_changes, expected
 ):
-    import subprocess
+    """The commit is the one UserEnvironment stores; dirty only in a clone."""
+    from types import SimpleNamespace
 
-    checkout = tmp_path / "checkout"
-    module = (
-        checkout / "src" / "spyglass" / "spikesorting" / "v2" / "_core"
-    ) / "runtime.py"
-    module.parent.mkdir(parents=True)
-    module.write_text("# runtime\n")
-    monkeypatch.setattr(runtime, "__file__", str(module))
-    assert runtime._source_identity() == {"git_commit": None, "git_dirty": None}
+    from spyglass.utils import git_utils
 
-    def git(*args):
-        return subprocess.run(
-            ["git", *args],
-            cwd=checkout,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-
-    git("init", "-q")
-    git(
-        "-c",
-        "user.name=test",
-        "-c",
-        "user.email=test@example.com",
-        "commit",
-        "-q",
-        "--allow-empty",
-        "-m",
-        "init",
+    install = SimpleNamespace(
+        install_path=install_path,
+        commit_hash=commit,
+        has_src_changes=lambda: src_changes,
     )
-    git("add", "src")
-    git(
-        "-c",
-        "user.name=test",
-        "-c",
-        "user.email=test@example.com",
-        "commit",
-        "-q",
-        "-m",
-        "add runtime",
-    )
-    commit = git("rev-parse", "HEAD")
-    assert runtime._source_identity() == {
-        "git_commit": commit,
-        "git_dirty": False,
-    }
-
-    module.write_text("# runtime, edited\n")
-    assert runtime._source_identity() == {
-        "git_commit": commit,
-        "git_dirty": True,
-    }
+    monkeypatch.setattr(git_utils, "spyglass_install", install)
+    assert runtime._source_identity() == expected
 
 
 def test_receipt_without_dirty_flag_still_validates(receipt):

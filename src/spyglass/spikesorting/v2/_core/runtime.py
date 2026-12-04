@@ -117,33 +117,20 @@ def _installed_distributions():
 
 
 def _source_identity():
-    # A non-clone install has no commit here; its packages["spyglass-neuro"]
-    # version carries the build's +g<hash>.
-    root = Path(__file__).resolve().parents[5]
-    commit = dirty = None
-    if (root / ".git").exists():
-        try:
-            commit = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=root,
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=5,
-            ).stdout.strip()
-            # Uncommitted edits to tracked source make the commit inexact.
-            dirty = (
-                subprocess.run(
-                    ["git", "diff", "--quiet", "HEAD", "--", "src"],
-                    cwd=root,
-                    capture_output=True,
-                    timeout=5,
-                ).returncode
-                != 0
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
-    return {"git_commit": commit, "git_dirty": dirty}
+    """The running Spyglass commit and whether tracked source differs from it.
+
+    Read from ``spyglass_install``, which ``UserEnvironment`` stores as
+    ``spyglass_commit``. A release install has no commit, and dirtiness is
+    known only in a clone (``None`` otherwise).
+    """
+    from spyglass.utils.git_utils import spyglass_install
+
+    dirty = (
+        spyglass_install.has_src_changes()
+        if spyglass_install.install_path is not None
+        else None
+    )
+    return {"git_commit": spyglass_install.commit_hash, "git_dirty": dirty}
 
 
 def _cpu_model():

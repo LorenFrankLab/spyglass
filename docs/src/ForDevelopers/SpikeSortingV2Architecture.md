@@ -222,7 +222,10 @@ guards are the shared ones in `spyglass.utils.mixins.immutable`; v2's
 `ImmutableParamsLookup` adds the defaults installer.
 `SelectionMasterInsertGuard` with `_xor_source = True` (`SortingSelection`,
 `MotionEstimateSelection`) also refuses a row naming zero or both of
-`recording_id` / `concat_recording_id`. These go first:
+`recording_id` / `concat_recording_id`. Such a guard may override a name
+`SpyglassMixin` defines only where `SpyglassMixin` passes it on with
+`super()`, as `BaseMixin.insert` does after logging a dirty install. These go
+first:
 
 - `StagedOutputCleanupMixin`: replaces `PopulateMixin._staged_outputs = None`,
     which `PopulateMixin.__init_subclass__` reads.
@@ -504,7 +507,8 @@ metric values may still be NaN. Observation windows reject reversed endpoints
 while metrics continue merging overlaps and ignoring zero-length exposure.
 
 Sorting, curation, member exports, evaluation and matching provenance carry
-structured runtime receipts from `_core.runtime`: the checkout's git commit and
+structured runtime receipts from `_core.runtime`: the Spyglass commit, the one
+`UserEnvironment` stores as `spyglass_commit` (`utils.git_utils.spyglass_install`),
 whether its tracked source had uncommitted edits (`git_dirty`), Python and
 dependency versions, platform and accelerator metadata,
 thread configuration, native BLAS settings and resolved execution settings.
