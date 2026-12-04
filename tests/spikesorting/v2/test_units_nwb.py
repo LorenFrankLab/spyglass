@@ -753,17 +753,9 @@ def test_base_intervals_and_gaps_detects_gaps():
 @pytest.fixture
 def units_file_resolver(tmp_path, monkeypatch):
     """Resolve staged files locally without declaring a DataJoint schema."""
-    import sys
-    from types import ModuleType
+    from tests.utils._populate_stand_ins import stub_analysis_nwbfile
 
-    class AnalysisNwbfile:
-        @staticmethod
-        def get_abs_path(name):
-            return str(tmp_path / name)
-
-    module = ModuleType("spyglass.common.common_nwbfile")
-    module.AnalysisNwbfile = AnalysisNwbfile
-    monkeypatch.setitem(sys.modules, module.__name__, module)
+    stub_analysis_nwbfile(tmp_path, monkeypatch)
     return tmp_path
 
 
