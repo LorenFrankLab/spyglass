@@ -121,23 +121,37 @@ def test_recording_plan_rejects_mismatched_supplied_id():
 # ---------- build_sorting_selection_plan -----------------------------------
 
 
-def test_sorting_plan_recording_only_shapes_rows():
-    """A recording-only request yields one row naming the recording and no
-    artifact detection."""
+@pytest.mark.parametrize(
+    "source_field, source_id, source_kind",
+    [
+        ("recording_id", _REC, "recording"),
+        ("concat_recording_id", _CONCAT, "concat"),
+    ],
+    ids=["recording_only", "concat_only"],
+)
+def test_sorting_plan_single_source_shapes_rows(
+    source_field, source_id, source_kind
+):
+    """A recording-only or concat-only request yields one row naming its
+    source and no artifact detection."""
     plan = build_sorting_selection_plan(
-        {"recording_id": _REC, "sorter": "ms5", "sorter_params_name": "default"}
+        {
+            source_field: source_id,
+            "sorter": "ms5",
+            "sorter_params_name": "default",
+        }
     )
     assert isinstance(plan.sorting_id, uuid.UUID)
-    assert plan.source_kind == "recording"
+    assert plan.source_kind == source_kind
     assert plan.master_restriction == {
         "sorter": "ms5",
         "sorter_params_name": "default",
     }
-    assert plan.source_restriction == {"recording_id": _REC}
+    assert plan.source_restriction == {source_field: source_id}
     assert plan.master_row == {
         "sorter": "ms5",
         "sorter_params_name": "default",
-        "recording_id": _REC,
+        source_field: source_id,
         "sorting_id": plan.sorting_id,
     }
     assert plan.artifact_detection_id is None
@@ -191,32 +205,6 @@ def test_sorting_plan_requires_exactly_one_source():
                 "sorter_params_name": "d",
             }
         )
-
-
-def test_sorting_plan_concat_only_shapes_rows():
-    """A concat-only request yields one row naming the concat and no
-    artifact detection."""
-    plan = build_sorting_selection_plan(
-        {
-            "concat_recording_id": _CONCAT,
-            "sorter": "ms5",
-            "sorter_params_name": "default",
-        }
-    )
-    assert isinstance(plan.sorting_id, uuid.UUID)
-    assert plan.source_kind == "concat"
-    assert plan.master_restriction == {
-        "sorter": "ms5",
-        "sorter_params_name": "default",
-    }
-    assert plan.source_restriction == {"concat_recording_id": _CONCAT}
-    assert plan.master_row == {
-        "sorter": "ms5",
-        "sorter_params_name": "default",
-        "concat_recording_id": _CONCAT,
-        "sorting_id": plan.sorting_id,
-    }
-    assert plan.artifact_detection_id is None
 
 
 def test_sorting_plan_concat_is_deterministic():
