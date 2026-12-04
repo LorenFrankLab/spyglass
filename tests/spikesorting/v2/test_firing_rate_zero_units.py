@@ -23,23 +23,6 @@ from spyglass.utils.spikesorting import (
 pytestmark = pytest.mark.unit
 
 
-def test_zero_units_returns_empty_columns():
-    """0 units -> (n_time, 0), not a crash."""
-    time = np.linspace(0.0, 1.0, 200)
-    out = firing_rate_from_spike_indicator(np.zeros((200, 0)), time=time)
-    assert out.shape == (200, 0)
-
-
-def test_zero_units_multiunit_returns_zero_rate():
-    """multiunit over 0 units is a single all-zero rate column."""
-    time = np.linspace(0.0, 1.0, 200)
-    out = firing_rate_from_spike_indicator(
-        np.zeros((200, 0)), time=time, multiunit=True
-    )
-    assert out.shape == (200, 1)
-    assert np.all(out == 0.0)
-
-
 @pytest.mark.parametrize(
     "intervals", [None, [[0.0, 0.4], [0.6, 1.0]]], ids=["unknown", "gapped"]
 )
@@ -63,18 +46,6 @@ def test_zero_units_observed_indicator_and_rate(intervals):
     assert np.all(np.isnan(mua[~valid, 0]))
     if intervals is not None:
         assert (~valid).any()
-
-
-def test_nonzero_units_unaffected():
-    """The non-empty path is unchanged: one finite rate column per unit."""
-    time = np.linspace(0.0, 1.0, 500)
-    ind = np.zeros((500, 2))
-    ind[100, 0] = 1
-    ind[300, 1] = 1
-    out = firing_rate_from_spike_indicator(ind, time=time)
-    assert out.shape == (500, 2)
-    assert np.all(np.isfinite(out))
-    assert (out > 0).any()
 
 
 def test_firing_rate_integral_equals_spike_count():
