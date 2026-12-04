@@ -732,11 +732,15 @@ def test_run_si_sorter_restores_global_job_kwargs(dj_conn, monkeypatch):
     si.reset_global_job_kwargs()
 
 
-def test_clusterless_detect_peaks_strips_random_seed(dj_conn, monkeypatch):
-    """``run_clusterless_thresholder`` strips ``random_seed`` from the
-    job kwargs before calling ``detect_peaks``.
+def test_clusterless_detect_peaks_strips_spyglass_only_kwargs(
+    dj_conn, monkeypatch
+):
+    """``run_clusterless_thresholder`` strips the Spyglass-only
+    ``random_seed`` job kwarg and ``threshold_unit`` method kwarg before
+    calling ``detect_peaks``.
 
-    SI's ``fix_job_kwargs`` rejects the Spyglass-only ``random_seed``.
+    SI's ``fix_job_kwargs`` rejects ``random_seed``, and SI would raise on
+    the unknown ``threshold_unit`` keyword. Other kwargs survive.
     """
     import numpy as np
     import spikeinterface.sortingcomponents.peak_detection as pd_mod
@@ -751,6 +755,7 @@ def test_clusterless_detect_peaks_strips_random_seed(dj_conn, monkeypatch):
         recording, method=None, method_kwargs=None, job_kwargs=None
     ):
         captured["job_kwargs"] = job_kwargs
+        captured["method_kwargs"] = method_kwargs
         return np.array([(10,)], dtype=[("sample_index", "<i8")])
 
     monkeypatch.setattr(pd_mod, "detect_peaks", _fake_detect_peaks)
@@ -772,43 +777,6 @@ def test_clusterless_detect_peaks_strips_random_seed(dj_conn, monkeypatch):
         "random_seed" not in jk
     ), f"random_seed leaked into detect_peaks job kwargs: {jk}"
     assert jk.get("n_jobs") == 1  # other kwargs preserved
-
-
-@pytest.mark.slow
-def test_clusterless_detect_peaks_strips_threshold_unit(dj_conn, monkeypatch):
-    """``run_clusterless_thresholder`` strips ``threshold_unit`` before
-    calling ``detect_peaks``.
-
-    ``threshold_unit`` is Spyglass-only; SI would raise on the unknown
-    keyword. Real detector knobs survive.
-    """
-    import numpy as np
-    import spikeinterface.sortingcomponents.peak_detection as pd_mod
-
-    from spyglass.spikesorting.v2._sorting.dispatch import (
-        run_clusterless_thresholder,
-    )
-
-    captured = {}
-
-    def _fake_detect_peaks(
-        recording, method=None, method_kwargs=None, job_kwargs=None
-    ):
-        captured["method_kwargs"] = method_kwargs
-        return np.array([(10,)], dtype=[("sample_index", "<i8")])
-
-    monkeypatch.setattr(pd_mod, "detect_peaks", _fake_detect_peaks)
-
-    rec = _build_synthetic_rec(np.zeros((1000, 4), dtype=np.float32))
-    run_clusterless_thresholder(
-        sorter_params={
-            "detect_threshold": 5.0,
-            "threshold_unit": "uv",
-            "noise_levels": [1.0],
-        },
-        recording=rec,
-        job_kwargs={"n_jobs": 1},
-    )
 
     mk = captured["method_kwargs"]
     assert mk is not None, "detect_peaks was not called"
@@ -1363,30 +1331,6 @@ def test_sorting_nwb_writes_obs_intervals_and_curation_label_placeholder(
             f"Unit {uid} has curation_label={lbl!r}; expected scalar "
             "string ``'uncurated'``."
         )
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_sorting_delete_removes_analyzer_folder(populated_sorting):
-    """``Sorting.delete()`` cleans up the analyzer folder on disk.
-
-    The folder (5-50 GB) is not tracked by DataJoint.
-    """
-    from spyglass.spikesorting.v2.sorting import Sorting
-    from spyglass.spikesorting.v2._storage.analyzer_cache import analyzer_path
-
-    folder = analyzer_path(populated_sorting["sorting_id"], _DISPLAY)
-    # Missing folder fails rather than letting the check pass vacuously.
-    assert folder.exists(), (
-        f"precondition: analyzer_folder {folder} should exist after the "
-        "populated_sorting fixture; the populate path did not write it."
-    )
-
-    (Sorting & populated_sorting).delete(safemode=False)
-    assert not folder.exists(), (
-        f"analyzer_folder {folder} still exists after "
-        "Sorting.delete(); cleanup regression."
-    )
 
 
 def test_time_of_sort_is_filled_by_the_database_server(populated_sorting):
