@@ -256,7 +256,16 @@ class ExportMixin(FetchMixin):
         if set(banned) & self._called_funcs():
             return
 
-        restr = self.restriction if restriction is None else restriction
+        # A restriction passed in narrows this table further. It never
+        # replaces the restriction the table already carries. DataJoint
+        # has already rendered the table's own conditions, doubling each
+        # `%`, and `make_condition` below would double them again.
+        restr = AndList(
+            cond.replace("%%", "%") if isinstance(cond, str) else cond
+            for cond in self.restriction
+        )
+        if restriction is not None:
+            restr.append(restriction)
         limit = kwargs.get("limit")
         offset = kwargs.get("offset")
         if limit or offset:  # Use result as restr if limit/offset
@@ -589,15 +598,6 @@ class ExportMixin(FetchMixin):
 
         return ret
 
-    def is_restr(self, restr) -> bool:
-        """Check if a restriction is actually restricting."""
-        return (
-            restr is not None
-            and restr is not True
-            and not isinstance(restr, Top)
-            and not (isinstance(restr, AndList) and not restr)
-        )
-
     # -------------------------- Intercept DJ methods --------------------------
 
     def fetch(self, *args, log_export=True, **kwargs):
@@ -623,16 +623,8 @@ class ExportMixin(FetchMixin):
 
         if log_export is None:
             log_export = "fetch_nwb" not in self._called_funcs()
-        if isinstance(restriction, Top):
-            combined = restriction
-        elif self.is_restr(restriction) and self.is_restr(self.restriction):
-            combined = AndList([restriction, self.restriction])
-        elif self.is_restr(restriction):
-            combined = restriction
-        else:
-            combined = self.restriction
         return self._run_with_log(
-            super().restrict, restriction=combined, log_export=log_export
+            super().restrict, restriction=restriction, log_export=log_export
         )
 
     def join(self, other, log_export=True, *args, **kwargs):
