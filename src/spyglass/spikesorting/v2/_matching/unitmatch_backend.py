@@ -14,8 +14,6 @@ UnitMatchPy is optional (``.[spikesorting-v2-matching]``); see
 from __future__ import annotations
 
 import functools
-import hashlib
-import json
 from types import SimpleNamespace
 import importlib.metadata
 
@@ -26,6 +24,7 @@ from spyglass.spikesorting.v2._matching.waveforms import (
     WaveformInputPreparer,
 )
 from spyglass.utils import logger
+from spyglass.utils.identity import sha256_json
 from spyglass.spikesorting.v2.matcher_protocol import (
     MatchPair,
     SessionMatcherInput,
@@ -262,11 +261,10 @@ class UnitMatchBackend:
             for key, value in sorted(defaults.items())
             if isinstance(value, (bool, int, float, str))
         }
-        digest = hashlib.sha256(
-            json.dumps(scalars, sort_keys=True).encode()
-        ).hexdigest()
         return {
-            "default_params_sha256": digest,
+            "default_params_sha256": sha256_json(
+                scalars, separators=(", ", ": ")
+            ),
             "niter": str(_UNITMATCH_NITER),
             "numpy_arange_shim": str(
                 isinstance(um.param_functions.np, _ArangeProxy)
