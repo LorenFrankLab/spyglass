@@ -205,58 +205,90 @@ def test_export_selection_tables(gen_export_selection, export_tbls):
     assert len_tbl_2 == 1, "Selection tables not captured correctly"
 
 
-def test_export_restrict_true_keeps_existing_restriction(
-    export_tbls, trodes_pos_v1, teardown
-):
-    """A no-op restriction must not log a whole table after a narrower one."""
+@pytest.fixture
+def log_one_step(export_tbls):
+    """Run one step under its own export and return what it logged."""
     ExportSelection, _ = export_tbls
-    paper_key = {"paper_id": "restrict_true_regression"}
-    restricted = trodes_pos_v1 & {"interval_list_name": "pos 0 valid times"}
-    trodes_pos_v1._export_cache.clear()
+    paper_key = {"paper_id": "restrict_logging"}
 
-    try:
-        ExportSelection.start_export(**paper_key, analysis_id="position")
-        _ = restricted & True
-    finally:
-        ExportSelection.stop_export()
+    def run(table, step):
+        ExportSelection.start_export(**paper_key, analysis_id="one_step")
+        try:
+            result = step()
+        finally:
+            ExportSelection.stop_export()
+        logged = (
+            ExportSelection * ExportSelection.Table
+            & paper_key
+            & {"table_name": table.full_table_name}
+        ).fetch("restriction")
+        return result, list(logged)
 
-    logged = (
-        ExportSelection * ExportSelection.Table
-        & paper_key
-        & {"table_name": trodes_pos_v1.full_table_name}
-    ).fetch("restriction")
+    yield run
+
+    # These rows belong to one test, so they go whatever `teardown` says:
+    # left behind, they change the highest export_id other tests read.
+    (ExportSelection & paper_key).super_delete(warn=False, safemode=False)
+
+
+POS_0 = {"interval_list_name": "pos 0 valid times"}
+
+
+def test_export_restrict_true_keeps_existing_restriction(
+    custom_analysis_file, log_one_step
+):
+    """A no-op restriction must not log a whole table after a narrower one.
+
+    Uses a table outside the shared schemas, where a whole-table restriction
+    is logged as written.
+    """
+    _, downstream, file_name = custom_analysis_file
+    restricted = downstream & {"analysis_file_name": file_name}
+
+    _, logged = log_one_step(downstream, lambda: restricted & True)
+
     assert len(logged) == 1
-    assert "pos 0 valid times" in logged[0]
+    assert file_name in logged[0]
     assert "True" not in logged[0]
 
-    if teardown:
-        (ExportSelection & paper_key).super_delete(warn=False, safemode=False)
+
+def test_export_restrict_logs_both_restrictions(trodes_pos_v1, log_one_step):
+    """A second restriction is logged together with the first, not alone."""
+    restricted = trodes_pos_v1 & POS_0
+    second = "trodes_pos_params_name LIKE 'single%'"
+
+    _, logged = log_one_step(trodes_pos_v1, lambda: restricted & second)
+
+    assert len(logged) == 1
+    assert "pos 0 valid times" in logged[0]
+    assert "trodes_pos_params_name" in logged[0]
 
 
-def test_export_restrict_false_does_not_log_whole_table(
-    export_tbls, trodes_pos_v1, teardown
+@pytest.mark.parametrize("empty", [False, []], ids=["False", "empty_list"])
+def test_export_restrict_empty_selects_and_logs_nothing(
+    trodes_pos_v1, log_one_step, empty
 ):
-    """An empty result must not become an unrestricted export selection."""
-    ExportSelection, _ = export_tbls
-    paper_key = {"paper_id": "restrict_false_regression"}
-    restricted = trodes_pos_v1 & {"interval_list_name": "pos 0 valid times"}
-    trodes_pos_v1._export_cache.clear()
+    """Restricting to nothing gives no rows and logs no rows to export."""
+    restricted = trodes_pos_v1 & POS_0
 
-    try:
-        ExportSelection.start_export(**paper_key, analysis_id="position")
-        _ = restricted & False
-    finally:
-        ExportSelection.stop_export()
+    result, logged = log_one_step(trodes_pos_v1, lambda: restricted & empty)
 
-    logged = (
-        ExportSelection * ExportSelection.Table
-        & paper_key
-        & {"table_name": trodes_pos_v1.full_table_name}
-    ).fetch("restriction")
-    assert len(logged) == 0
+    assert len(result) == 0
+    assert logged == []
 
-    if teardown:
-        (ExportSelection & paper_key).super_delete(warn=False, safemode=False)
+
+def test_export_restrict_after_rename_matches_datajoint(
+    trodes_pos_v1, log_one_step
+):
+    """Restricting a renamed projection of a restricted table still works."""
+    renamed = (trodes_pos_v1 & POS_0).proj(interval="interval_list_name")
+    second = "trodes_pos_params_name LIKE 'single%'"
+    expected = (renamed & second).fetch("KEY")  # no export running yet
+    assert expected, "The restriction must select something to compare."
+
+    result, _ = log_one_step(trodes_pos_v1, lambda: renamed & second)
+
+    assert result.fetch("KEY") == expected
 
 
 def test_export_selection_joins(
