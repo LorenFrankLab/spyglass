@@ -798,9 +798,9 @@ def _curated_obs_intervals(
     """
     if apply_merge and len(contribs) > 1:
         return intersect_interval_sets(
-            [obs_intervals_by_uid[int(u)] for u in contribs]
+            [obs_intervals_by_uid[u] for u in contribs]
         )
-    return obs_intervals_by_uid[int(kept_uid)]
+    return obs_intervals_by_uid[kept_uid]
 
 
 def _write_curated_units_nwb_body(
@@ -863,26 +863,24 @@ def _write_curated_units_nwb_body(
                     # previewed.
                     spike_times, spike_indices = (
                         _dedup_merged_spike_times_and_frames(
-                            [abs_times_by_uid[int(u)] for u in contribs],
-                            [sample_indices_by_uid[int(u)] for u in contribs],
+                            [abs_times_by_uid[u] for u in contribs],
+                            [sample_indices_by_uid[u] for u in contribs],
                             _MERGE_DEDUP_DELTA_MS / 1000.0,
                         )
                     )
                 else:
-                    spike_times = abs_times_by_uid[int(kept_uid)]
-                    spike_indices = sample_indices_by_uid[int(kept_uid)]
+                    spike_times = abs_times_by_uid[kept_uid]
+                    spike_indices = sample_indices_by_uid[kept_uid]
                 obs = _curated_obs_intervals(
                     kept_uid, contribs, apply_merge, obs_intervals_by_uid
                 )
-                write_specs.append(
-                    (int(kept_uid), spike_times, spike_indices, obs)
-                )
+                write_specs.append((kept_uid, spike_times, spike_indices, obs))
         else:
             write_specs = [
                 (
-                    int(uid),
-                    abs_times_by_uid[int(uid)],
-                    sample_indices_by_uid[int(uid)],
+                    uid,
+                    abs_times_by_uid[uid],
+                    sample_indices_by_uid[uid],
                     _curated_obs_intervals(
                         uid, [uid], apply_merge, obs_intervals_by_uid
                     ),
@@ -891,7 +889,7 @@ def _write_curated_units_nwb_body(
             ]
         # Post-dedup counts keep ``Unit.n_spikes`` equal to the stored train.
         n_spikes_by_uid = {
-            int(uid): int(len(spike_times))
+            uid: int(len(spike_times))
             for uid, spike_times, _spike_indices, _obs in write_specs
         }
 
@@ -900,12 +898,12 @@ def _write_curated_units_nwb_body(
             # can infer its dtype.
             all_labels: list[list[str]] = []
             for unit_id, spike_times, spike_indices, obs in write_specs:
-                lbl_list = labels.get(int(unit_id), [])
+                lbl_list = labels.get(unit_id, [])
                 label_list = [CurationLabel.normalize(lbl) for lbl in lbl_list]
                 all_labels.append(label_list)
                 unit_kwargs = {
                     "spike_times": np.asarray(spike_times, dtype=np.float64),
-                    "id": int(unit_id),
+                    "id": unit_id,
                 }
                 unit_kwargs["obs_intervals"] = np.asarray(obs, dtype=np.float64)
                 nwbf.add_unit(**unit_kwargs)
