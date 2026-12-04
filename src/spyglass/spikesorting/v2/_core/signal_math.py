@@ -249,11 +249,76 @@ def _segment_times_at(recording, frames, *, segment_index=0):
     if flat.size == 0:
         return np.empty(frames.shape, dtype=np.float64)
     uniq, inverse = np.unique(flat, return_inverse=True)
-    vals = np.asarray(
-        recording.sample_index_to_time(uniq, segment_index=segment_index),
-        dtype=np.float64,
-    )
+    vals = _sorted_unique_frame_times(recording, uniq, segment_index)
     return vals[inverse].reshape(frames.shape)
+
+
+# A lazy clock's point lookup costs one HDF5 read per frame, thousands of
+# times a frame of a contiguous slice, so dense frames are read in blocks.
+_BLOCK_READ_MIN_FRAMES = 50_000
+_BLOCK_FRAMES = 300_000
+_BLOCK_READ_MIN_DENSITY = 1 / 2000
+
+
+def _sorted_unique_frame_times(recording, uniq, segment_index):
+    """Times of sorted unique frames; slices blocks of a lazy clock if dense."""
+    import h5py
+    import numpy as np
+
+    def point_times(indices):
+        return np.asarray(
+            recording.sample_index_to_time(
+                indices, segment_index=segment_index
+            ),
+            dtype=np.float64,
+        )
+
+    if uniq.size <= _BLOCK_READ_MIN_FRAMES:
+        return point_times(uniq)
+    clock = recording.get_time_info(segment_index=segment_index)["time_vector"]
+    if not (
+        isinstance(clock, h5py.Dataset)
+        or getattr(clock, "_spyglass_lazy_timestamps", False)
+    ):
+        return point_times(uniq)
+    vals = np.empty(uniq.size, dtype=np.float64)
+    sparse = np.zeros(uniq.size, dtype=bool)
+    edges = np.flatnonzero(np.diff(uniq // _BLOCK_FRAMES)) + 1
+    for start, stop in zip(np.r_[0, edges], np.r_[edges, uniq.size]):
+        lo, hi = int(uniq[start]), int(uniq[stop - 1]) + 1
+        if stop - start < (hi - lo) * _BLOCK_READ_MIN_DENSITY:
+            sparse[start:stop] = True
+            continue
+        block = np.asarray(clock[lo:hi], dtype=np.float64)
+        vals[start:stop] = block[uniq[start:stop] - lo]
+    if sparse.any():
+        vals[sparse] = point_times(uniq[sparse])
+    return vals
+
+
+def _segment_times_by_train(recording, trains, *, segment_index=0):
+    """``_segment_times_at`` for several frame vectors with one clock lookup.
+
+    Parameters
+    ----------
+    recording : si.BaseRecording
+    trains : sequence of array-like of int, each shape (n_spikes_i,)
+    segment_index : int, optional
+
+    Returns
+    -------
+    list of numpy.ndarray of float64
+        One time vector per train, in order.
+    """
+    import numpy as np
+
+    trains = [np.asarray(train, dtype=np.int64) for train in trains]
+    if not trains:
+        return []
+    times = _segment_times_at(
+        recording, np.concatenate(trains), segment_index=segment_index
+    )
+    return np.split(times, np.cumsum([len(train) for train in trains])[:-1])
 
 
 def _segment_times_slice(recording, start, stop, *, segment_index=0):

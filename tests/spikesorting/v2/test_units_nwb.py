@@ -656,8 +656,8 @@ class _FakeRecording:
 
 
 def test_sample_indices_to_times_maps_only_requested_frames():
-    """Frame-to-time mapping requests only the spike frames (one call per
-    unit) through sample_index_to_time, never the full timeline."""
+    """Frame-to-time mapping requests only the spike frames (one call for all
+    units) through sample_index_to_time, never the full timeline."""
     from spyglass.spikesorting.v2._storage.units_nwb import (
         _sample_indices_to_times_by_unit,
     )
@@ -675,8 +675,8 @@ def test_sample_indices_to_times_maps_only_requested_frames():
     )
     np.testing.assert_allclose(out[1], [times[2], times[1002]])
     np.testing.assert_allclose(out[2], [times[1003]])
-    # Exactly the requested spike frames, one call per unit.
-    assert [c.tolist() for c in rec.sample_calls] == [[2, 1002], [1003]]
+    # Exactly the requested spike frames, one call for all units.
+    assert [c.tolist() for c in rec.sample_calls] == [[2, 1002, 1003]]
     assert rec.time_slice_calls == []
 
 

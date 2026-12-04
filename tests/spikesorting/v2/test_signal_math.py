@@ -140,6 +140,105 @@ def test_frames_for_times_matches_full_vector_searchsorted(kind):
     )
 
 
+class _ReadLoggingClock:
+    """Lazy time vector that logs slice and point reads."""
+
+    _spyglass_lazy_timestamps = True
+    ndim = 1
+
+    def __init__(self, times):
+        self.times = times
+        self.slices = []
+        self.points = []
+
+    def __len__(self):
+        return len(self.times)
+
+    def __getitem__(self, item):
+        if isinstance(item, slice):
+            self.slices.append(item)
+        else:
+            self.points.append(item)
+        return self.times[item]
+
+
+def _recording_on_clock(clock):
+    """A one-segment SI recording whose time vector is ``clock`` as given."""
+    import numpy as np
+    from spikeinterface.core import BaseRecording, BaseRecordingSegment
+
+    class Segment(BaseRecordingSegment):
+        def get_num_samples(self):
+            return len(clock)
+
+        def get_traces(self, start_frame, end_frame, channel_indices):
+            return np.zeros((end_frame - start_frame, 1), dtype="int16")
+
+    rec = BaseRecording(sampling_frequency=FS, channel_ids=[0], dtype="int16")
+    rec.add_recording_segment(Segment(time_vector=clock))
+    return rec
+
+
+@pytest.mark.parametrize("backend", ["h5py", "lazy"])
+def test_segment_times_at_block_reads_dense_frames_exactly(
+    backend, tmp_path, monkeypatch
+):
+    """Dense frames of a lazy clock are sliced in blocks and sparse ones
+    point-read; times equal ``times[frames]`` bit for bit, in caller order."""
+    import h5py
+    import numpy as np
+
+    from spyglass.spikesorting.v2._core import signal_math
+
+    monkeypatch.setattr(signal_math, "_BLOCK_READ_MIN_FRAMES", 100)
+    monkeypatch.setattr(signal_math, "_BLOCK_FRAMES", 1000)
+    monkeypatch.setattr(signal_math, "_BLOCK_READ_MIN_DENSITY", 0.1)
+    rng = np.random.default_rng(0)
+    times = np.sort(100.0 + rng.uniform(0, 1, 20_000))
+    dense = rng.choice(1000, 500, replace=False)
+    sparse = np.arange(1500, 20_000, 400)
+    frames = rng.permutation(np.r_[dense, sparse, dense[:50]])
+    if backend == "h5py":
+        with h5py.File(tmp_path / "clock.h5", "w") as f:
+            f["t"] = times
+        clock = h5py.File(tmp_path / "clock.h5", "r")["t"]
+    else:
+        clock = _ReadLoggingClock(times)
+
+    out = signal_math._segment_times_at(_recording_on_clock(clock), frames)
+
+    assert out.dtype == np.float64
+    assert np.array_equal(out, times[frames])
+    if backend == "lazy":
+        assert clock.slices == [slice(int(dense.min()), int(dense.max()) + 1)]
+        assert len(clock.points) == 1
+        assert np.array_equal(clock.points[0], sparse)
+
+
+def test_segment_times_by_train_splits_one_lookup_by_train():
+    """Each train gets its own times in order; empty trains stay empty."""
+    import numpy as np
+
+    from spyglass.spikesorting.v2._core.signal_math import (
+        _segment_times_by_train,
+    )
+
+    times = 5.0 + np.arange(100) / FS
+    clock = _ReadLoggingClock(times)
+    rec = _recording_on_clock(clock)
+    trains = [np.array([7, 2, 7]), np.array([], dtype=np.int64), [99]]
+
+    out = _segment_times_by_train(rec, trains)
+
+    assert len(clock.points) == 1
+    assert [o.tolist() for o in out] == [
+        times[[7, 2, 7]].tolist(),
+        [],
+        [times[99]],
+    ]
+    assert _segment_times_by_train(rec, []) == []
+
+
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
 def test_frames_for_times_rejects_non_finite(bad):
     """A NaN/Inf query time raises; finite out-of-range times clamp."""

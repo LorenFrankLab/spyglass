@@ -25,7 +25,7 @@ from spyglass.spikesorting._observed_time import intersect_interval_sets
 from spyglass.spikesorting.v2._core.enums import CurationLabel
 from spyglass.spikesorting.v2._core.signal_math import (
     _MERGE_DEDUP_DELTA_MS,
-    _segment_times_at,
+    _segment_times_by_train,
     kept_intervals,
 )
 from spyglass.spikesorting.v2._storage.provenance import (
@@ -444,11 +444,12 @@ def _sample_indices_to_times_by_unit(recording, sample_indices_by_unit):
             for uid, frames in sample_indices_by_unit.items()
         }
 
+    times_by_train = _segment_times_by_train(
+        recording, sample_indices_by_unit.values()
+    )
     return {
-        int(uid): finite_vector(
-            _segment_times_at(recording, frames), name="spike_times"
-        )
-        for uid, frames in sample_indices_by_unit.items()
+        int(uid): finite_vector(times, name="spike_times")
+        for uid, times in zip(sample_indices_by_unit, times_by_train)
     }
 
 

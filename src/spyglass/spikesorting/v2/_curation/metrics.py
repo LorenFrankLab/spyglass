@@ -35,7 +35,9 @@ from spyglass.spikesorting.v2._core.job_config import resolve_search_threads
 from spyglass.spikesorting.v2._core.si_runtime import (
     require_validated_spikeinterface,
 )
-from spyglass.spikesorting.v2._core.signal_math import _segment_times_at
+from spyglass.spikesorting.v2._core.signal_math import (
+    _segment_times_by_train,
+)
 from spyglass.spikesorting.v2._sorting.dispatch import (
     cache_span_noise_levels,
     without_random_seed,
@@ -377,16 +379,18 @@ def _source_clock_isi_counts(analyzer, unit_ids, threshold_s, continuity_spans):
     sorting, recording = analyzer.sorting, analyzer.recording
     boundaries = isi_continuity_boundaries(analyzer, continuity_spans)
     counts = np.zeros(len(unit_ids), dtype=float)
-    for index, unit_id in enumerate(unit_ids):
-        for segment_index in range(sorting.get_num_segments()):
+    for segment_index in range(sorting.get_num_segments()):
+        trains = {}
+        for index, unit_id in enumerate(unit_ids):
             frames = sorting.get_unit_spike_train(
                 unit_id=unit_id, segment_index=segment_index
             )
-            if len(frames) < 2:
-                continue
-            times = _segment_times_at(
-                recording, frames, segment_index=segment_index
-            )
+            if len(frames) >= 2:
+                trains[index] = frames
+        times_by_train = _segment_times_by_train(
+            recording, trains.values(), segment_index=segment_index
+        )
+        for (index, frames), times in zip(trains.items(), times_by_train):
             counts[index] += count_short_isis(
                 times, frames, threshold_s, boundaries
             )
