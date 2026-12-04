@@ -1,6 +1,7 @@
 from atexit import register as exit_register
 from atexit import unregister as exit_unregister
 from collections import defaultdict
+from collections.abc import Iterator
 from contextvars import ContextVar
 from functools import cached_property
 from inspect import stack as inspect_stack
@@ -256,10 +257,11 @@ class ExportMixin(FetchMixin):
         if set(banned) & self._called_funcs():
             return
 
-        # A restriction passed in narrows this table further. It never
-        # replaces the restriction the table already carries. DataJoint
-        # has already rendered the table's own conditions, doubling each
-        # `%`, and `make_condition` below would double them again.
+        # Log what this call selects: the table's own restriction AND the
+        # one passed in. DataJoint stores the table's conditions already
+        # rendered, with each `%` doubled, and `make_condition` below doubles
+        # them again, so un-double the strings first. A table restricted by
+        # `False` stores the bool, not a string.
         restr = AndList(
             cond.replace("%%", "%") if isinstance(cond, str) else cond
             for cond in self.restriction
@@ -276,7 +278,7 @@ class ExportMixin(FetchMixin):
         restr_str = make_condition(self, restr, set())
 
         if restr_str is False:
-            return  # An empty result has no rows to export.
+            return  # Matches no row, so there is nothing to export
         if restr_str is True:
             restr_str = "True"  # otherwise stored in table as '1'
 
@@ -623,6 +625,10 @@ class ExportMixin(FetchMixin):
 
         if log_export is None:
             log_export = "fetch_nwb" not in self._called_funcs()
+        if isinstance(restriction, Iterator):
+            # DataJoint reads the restriction, then the log reads it again.
+            # A generator would be empty the second time.
+            restriction = list(restriction)
         return self._run_with_log(
             super().restrict, restriction=restriction, log_export=log_export
         )

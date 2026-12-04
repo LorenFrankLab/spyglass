@@ -137,10 +137,12 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Optimize `RestrGraph` generation during export #1673
 - Export logs an unrestricted fetch of a shared table as keys. #1673
 - Export a key whose value holds `%`. #1673
-- Export logs a restriction together with the one its table already carries,
-    so a chained or no-op restriction no longer widens the export #1689
+- Export logs a restriction together with the one its table already carries.
+    A chained restriction exports no more than its first step, and `& True`
+    no longer logs a whole table #1689
 - Restricting during an export returns the same rows as without one, for
-    `False`, an empty list, an empty query, an array or a DataFrame #1689
+    `False`, an empty list, an empty query, a generator, an array or a
+    DataFrame #1689
 - Warn users on dirty installs #1601
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
