@@ -13,6 +13,7 @@ from spyglass.spikesorting.v2._core.lookup_validation import (
     _ensure_lookup_row_exists,
 )
 from spyglass.spikesorting.v2._core.selection_identity import (
+    assert_supplied_id_matches,
     deterministic_id,
     motion_corrected_identity_payload,
     motion_estimate_identity_payload,
@@ -116,14 +117,11 @@ def insert_estimate_selection(table_cls, key: dict) -> dict:
         motion_estimation_params_name=params_name,
         estimation_params=estimation_params,
     )
-    explicit = key.get("motion_estimate_id")
-    if explicit is not None and uuid.UUID(str(explicit)) != (
-        motion_estimate_id
-    ):
-        raise ValueError(
-            f"{caller}: motion_estimate_id {explicit} does not match the "
-            f"id derived from this selection ({motion_estimate_id})."
-        )
+    assert_supplied_id_matches(
+        key.get("motion_estimate_id"),
+        motion_estimate_id,
+        field="motion_estimate_id",
+    )
 
     def _existing():
         return table_cls._canonical_pk(
@@ -241,12 +239,11 @@ def insert_corrected_selection(table_cls, key: dict) -> dict:
             MotionInterpolationParameters & params_key
         ).fetch1("motion_interpolation_params"),
     )
-    explicit = key.get("motion_corrected_recording_id")
-    if explicit is not None and uuid.UUID(str(explicit)) != corrected_id:
-        raise ValueError(
-            f"{caller}: motion_corrected_recording_id {explicit} does not "
-            f"match the id derived from this selection ({corrected_id})."
-        )
+    assert_supplied_id_matches(
+        key.get("motion_corrected_recording_id"),
+        corrected_id,
+        field="motion_corrected_recording_id",
+    )
     pk = {"motion_corrected_recording_id": corrected_id}
 
     def find_existing() -> dict | None:

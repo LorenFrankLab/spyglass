@@ -202,7 +202,7 @@ def test_selection_is_content_addressed_and_idempotent(drift_recording):
     lineage = MotionEstimateSelection.resolve_source(first)
     assert (lineage.kind, lineage.artifact_detection_id) == ("recording", None)
 
-    with pytest.raises(ValueError, match="does not match the id derived"):
+    with pytest.raises(ValueError, match="does not match the deterministic id"):
         _select(recording_key, motion_estimate_id=uuid.uuid4())
 
 
@@ -1120,7 +1120,7 @@ def test_interpolation_only_change_reuses_the_estimate(
         MotionCorrectedRecordingSelection.insert1(
             {**row, "motion_corrected_recording_id": uuid.uuid4()}
         )
-    with pytest.raises(ValueError, match="does not match the id derived"):
+    with pytest.raises(ValueError, match="does not match the deterministic id"):
         MotionCorrectedRecordingSelection.insert_selection(
             {
                 "motion_estimate_id": estimate["motion_estimate_id"],
