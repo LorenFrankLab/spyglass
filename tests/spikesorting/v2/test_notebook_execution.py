@@ -218,13 +218,10 @@ def test_curation_notebook_runs(dj_conn, smoke_nwb):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("subset", [False, True], ids=["all-groups", "subset"])
-def test_presets_notebook_runs(dj_conn, subset, monkeypatch, smoke_nwb):
+def test_presets_notebook_runs(
+    dj_conn, subset, monkeypatch, smoke_nwb, real_label_filter
+):
     """``16_Spike_SortingV2_Presets`` runs end-to-end on the smoke session."""
-    # Exercise the production label filter; shared v1 fixtures normally
-    # disable it under test_mode, which would invalidate population receipts.
-    from spyglass.spikesorting.analysis.v1 import group as group_module
-
-    monkeypatch.setattr(group_module, "test_mode", False)
     nwb_file_name, sort_group_id = _prepare_notebook_session(
         dj_conn, f"notebook_presets_{'subset' if subset else 'merged_all'}.nwb"
     )

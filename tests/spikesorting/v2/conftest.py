@@ -275,6 +275,18 @@ def analyzer_root(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.fixture
+def real_label_filter(monkeypatch):
+    """Turn off ``SortedSpikesGroup``'s ``test_mode`` branch for this test.
+
+    Under ``test_mode`` it skips the curation-label filter, which would
+    invalidate population receipts.
+    """
+    from spyglass.spikesorting.analysis.v1 import group as group_module
+
+    monkeypatch.setattr(group_module, "test_mode", False)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_si_metric_defaults():
     """Keep SpikeInterface's metric defaults from leaking between tests.

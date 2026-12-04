@@ -19,7 +19,9 @@ pytestmark = pytest.mark.acceptance
 
 
 @pytest.mark.parametrize("estimate", [False, True])
-def test_real_decoder_round_trip(workflow, monkeypatch, estimate):
+def test_real_decoder_round_trip(
+    workflow, monkeypatch, estimate, real_label_filter
+):
     import h5py
     import xarray as xr
     from non_local_detector import ContFragSortedSpikesClassifier
@@ -32,12 +34,10 @@ def test_real_decoder_round_trip(workflow, monkeypatch, estimate):
         SortedSpikesDecodingSelection,
         SortedSpikesDecodingV1,
     )
-    from spyglass.spikesorting.analysis.v1 import group as group_module
     from spyglass.spikesorting.v2.analysis_selection import (
         select_units_for_analysis,
     )
 
-    monkeypatch.setattr(group_module, "test_mode", False)
     receipt = select_units_for_analysis(workflow["child"])
     spikes, ids = receipt.fetch_spike_data(return_unit_ids=True)
     assert len(spikes) == len(workflow["unit_ids"]) - 1
@@ -321,8 +321,9 @@ def test_masked_sort_review(workflow):
     assert reloaded.merge_groups == ()
 
 
-def test_fresh_process_rebuild_preserves_population(workflow, monkeypatch):
-    from spyglass.spikesorting.analysis.v1 import group as group_module
+def test_fresh_process_rebuild_preserves_population(
+    workflow, real_label_filter
+):
     from spyglass.spikesorting.v2._storage.analyzer_cache import (
         remove_analyzer_cache,
     )
@@ -330,7 +331,6 @@ def test_fresh_process_rebuild_preserves_population(workflow, monkeypatch):
         select_units_for_analysis,
     )
 
-    monkeypatch.setattr(group_module, "test_mode", False)
     receipt = select_units_for_analysis(workflow["child"])
     before, ids = receipt.fetch_spike_data(return_unit_ids=True)
     ref = workflow["child"]

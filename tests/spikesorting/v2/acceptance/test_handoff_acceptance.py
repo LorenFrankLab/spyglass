@@ -14,9 +14,10 @@ import pytest
 pytestmark = pytest.mark.acceptance
 
 
-def test_database_and_file_restore(workflow, server, base_dir, monkeypatch):
+def test_database_and_file_restore(
+    workflow, server, base_dir, real_label_filter
+):
     from spyglass.common import AnalysisNwbfile
-    from spyglass.spikesorting.analysis.v1 import group as gm
     from spyglass.spikesorting.v2.analysis_selection import (
         select_units_for_analysis,
     )
@@ -28,7 +29,6 @@ def test_database_and_file_restore(workflow, server, base_dir, monkeypatch):
             "Needs a Docker-managed MySQL container to mysqldump and restore; "
             "this session uses an external server (--no-docker)."
         )
-    monkeypatch.setattr(gm, "test_mode", False)
     ref = workflow["child"]
     curation_key = ref.as_key()
     receipt = select_units_for_analysis(ref)
@@ -234,13 +234,12 @@ json.dump({'curation_id': child.curation_id, 'curation_uuid': str(child.curation
     ],
 )
 def test_ground_truth_population_after_auto_labels(
-    workflow, monkeypatch, pipeline_preset
+    workflow, pipeline_preset, real_label_filter
 ):
     import pynwb
     import spikeinterface as si
     from spikeinterface.comparison import compare_sorter_to_ground_truth
 
-    from spyglass.spikesorting.analysis.v1 import group as gm
     from tests.spikesorting.v2.fixtures.mearec_to_nwb import (
         get_ground_truth_units_table,
     )
@@ -252,7 +251,6 @@ def test_ground_truth_population_after_auto_labels(
     )
     from spyglass.spikesorting.v2.sorting import Sorting
 
-    monkeypatch.setattr(gm, "test_mode", False)
     from spyglass.spikesorting.v2.pipeline import run_v2_pipeline
     from spyglass.spikesorting.v2.recording import SortGroupV2
 

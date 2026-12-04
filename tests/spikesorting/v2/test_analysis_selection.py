@@ -114,12 +114,11 @@ def test_shipped_policies_and_receipt_policy_are_read_only():
 @pytest.mark.slow
 @pytest.mark.integration
 def test_select_units_for_analysis_round_trip(
-    planted_three_unit_sort, monkeypatch, caplog
+    planted_three_unit_sort, caplog, real_label_filter
 ):
     """Receipt verdicts == downstream fetch; rejected units cannot enter."""
     import numpy as np
 
-    from spyglass.spikesorting.analysis.v1 import group as group_module
     from spyglass.spikesorting.analysis.v1.group import (
         SortedSpikesGroup,
         UnitSelectionParams,
@@ -150,10 +149,6 @@ def test_select_units_for_analysis_round_trip(
         parent_curation_id=root["curation_id"],
     )
     ref = CurationRef.from_key(labeled)
-    # The downstream label filter is disabled under pytest for the shared
-    # legacy fixtures; the handoff contract is exactly that filter, so enable
-    # it for this test.
-    monkeypatch.setattr(group_module, "test_mode", False)
     created = []
     try:
         with caplog.at_level("WARNING", logger="spyglass"):
@@ -320,14 +315,13 @@ def test_select_units_for_analysis_round_trip(
 
 
 def test_curation_delete_refuses_while_an_analysis_group_uses_it(
-    planted_three_unit_sort, monkeypatch
+    planted_three_unit_sort, real_label_filter
 ):
     """A curation that a SortedSpikesGroup uses cannot be deleted.
 
     Removing its merge entry would drop the group's unit rows while leaving
     the group (and anything decoded from it) in place.
     """
-    from spyglass.spikesorting.analysis.v1 import group as group_module
     from spyglass.spikesorting.analysis.v1.group import SortedSpikesGroup
     from spyglass.spikesorting.v2.analysis_selection import (
         select_units_for_analysis,
@@ -348,7 +342,6 @@ def test_curation_delete_refuses_while_an_analysis_group_uses_it(
         labels={unit_ids[0]: ["accept"]},
         parent_curation_id=root["curation_id"],
     )
-    monkeypatch.setattr(group_module, "test_mode", False)
     created = []
     try:
         receipt = select_units_for_analysis(CurationRef.from_key(labeled))

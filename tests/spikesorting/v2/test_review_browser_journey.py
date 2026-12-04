@@ -47,9 +47,11 @@ def _ensure_journey_profile() -> str:
 
 @pytest.mark.smoke
 def test_browser_review_commit_verify_and_select(
-    planted_two_unit_sort, curation_evaluation_defaults, tmp_path, monkeypatch
+    planted_two_unit_sort,
+    curation_evaluation_defaults,
+    tmp_path,
+    real_label_filter,
 ):
-    from spyglass.spikesorting.analysis.v1 import group as group_module
     from spyglass.spikesorting.analysis.v1.group import SortedSpikesGroup
     from spyglass.spikesorting.v2._review import delivery
     from spyglass.spikesorting.v2._review.delivery import stop_review_servers
@@ -67,7 +69,6 @@ def test_browser_review_commit_verify_and_select(
         map(int, (Sorting.Unit & sorting_key).fetch("unit_id"))
     )
     clear_curations_for(sorting_key)
-    monkeypatch.setattr(group_module, "test_mode", False)
     profile = _ensure_journey_profile()
     created_groups = []
     try:
