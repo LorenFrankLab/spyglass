@@ -509,8 +509,50 @@ def test_final_metrics_recomputed_for_merged_unit(
         clear_curations_for(planted_two_unit_sort)
 
 
+@pytest.fixture(scope="module")
+def smoke_root_evaluations(populated_sorting):
+    """A root curation of the smoke sort with populated evaluations.
+
+    Yields ``(root, {metric_params_name: selection})`` for the "minimal" and
+    "franklab_default" metrics under the "none" rules; users only read them.
+    """
+    from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.metric_curation import (
+        AutoCurationRules,
+        CurationEvaluation,
+        CurationEvaluationSelection,
+        QualityMetricParameters,
+    )
+    from spyglass.spikesorting.v2.sorting import AnalyzerWaveformParameters
+    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
+
+    QualityMetricParameters.insert_default()
+    AutoCurationRules.insert_default()
+    AnalyzerWaveformParameters.insert_default()
+    clear_curations_for(populated_sorting)
+    try:
+        root = CurationV2.insert_curation(sorting_key=populated_sorting)
+        selections = {}
+        for metric_params_name in ("minimal", "franklab_default"):
+            selections[metric_params_name] = (
+                CurationEvaluationSelection.insert_selection(
+                    {
+                        **root,
+                        "metric_params_name": metric_params_name,
+                        "auto_curation_rules_name": "none",
+                    }
+                )
+            )
+            CurationEvaluation.populate(
+                selections[metric_params_name], reserve_jobs=False
+            )
+        yield root, selections
+    finally:
+        clear_curations_for(populated_sorting)
+
+
 def test_curation_evaluation_records_source_provenance(
-    populated_sorting_with_curation, curation_evaluation_defaults, monkeypatch
+    smoke_root_evaluations, monkeypatch
 ):
     """A root-curation evaluation records the SI version and analyzer hash;
     detect_stale_source flags a version or analyzer-content change."""
@@ -521,14 +563,8 @@ def test_curation_evaluation_records_source_provenance(
         CurationEvaluationSelection,
     )
 
-    sel = CurationEvaluationSelection.insert_selection(
-        {
-            **populated_sorting_with_curation,
-            "metric_params_name": "minimal",
-            "auto_curation_rules_name": "none",
-        }
-    )
-    CurationEvaluation.populate(sel, reserve_jobs=False)
+    root, selections = smoke_root_evaluations
+    sel = selections["minimal"]
     row = (CurationEvaluation & sel).fetch1()
     assert row["spikeinterface_version"] == si.__version__
     # {role: hash}; "minimal" has no PC metrics, so no metric analyzer.
@@ -536,9 +572,7 @@ def test_curation_evaluation_records_source_provenance(
     assert row["source_analyzer_hashes"]["display"]
     # Evaluated identity is reachable via the selection FK, not duplicated.
     fetched_sel = (CurationEvaluationSelection & sel).fetch1()
-    assert str(fetched_sel["sorting_id"]) == str(
-        populated_sorting_with_curation["sorting_id"]
-    )
+    assert str(fetched_sel["sorting_id"]) == str(root["sorting_id"])
 
     # Same environment -> not stale.
     assert CurationEvaluation.detect_stale_source(sel)["stale"] is False
@@ -574,9 +608,7 @@ def test_curation_evaluation_records_source_provenance(
     assert "source_analyzer_missing:display" in missing["reasons"]
 
 
-def test_curation_evaluation_nwb_carries_inputs(
-    populated_sorting_with_curation, curation_evaluation_defaults
-):
+def test_curation_evaluation_nwb_carries_inputs(smoke_root_evaluations):
     """The CurationEvaluation NWB embeds the evaluation inputs + source provenance.
 
     The file is interpretable without the DB.
@@ -596,14 +628,8 @@ def test_curation_evaluation_nwb_carries_inputs(
     from spyglass.spikesorting.v2.recording import Recording
     from spyglass.spikesorting.v2.sorting import SortingSelection
 
-    sel = CurationEvaluationSelection.insert_selection(
-        {
-            **populated_sorting_with_curation,
-            "metric_params_name": "minimal",
-            "auto_curation_rules_name": "none",
-        }
-    )
-    CurationEvaluation.populate(sel, reserve_jobs=False)
+    root, selections = smoke_root_evaluations
+    sel = selections["minimal"]
     row = (CurationEvaluation & sel).fetch1()
     fetched_sel = (CurationEvaluationSelection & sel).fetch1()
     abs_path = AnalysisNwbfile.get_abs_path(row["analysis_file_name"])
@@ -611,12 +637,8 @@ def test_curation_evaluation_nwb_carries_inputs(
     prov = read_provenance_values(abs_path, CURATION_EVALUATION_PROVENANCE)
 
     # Evaluated curation identity.
-    assert prov["sorting_id"] == str(
-        populated_sorting_with_curation["sorting_id"]
-    )
-    assert prov["curation_id"] == int(
-        populated_sorting_with_curation["curation_id"]
-    )
+    assert prov["sorting_id"] == str(root["sorting_id"])
+    assert prov["curation_id"] == int(root["curation_id"])
     # Recipe / param names.
     assert prov["metric_params_name"] == "minimal"
     assert prov["auto_curation_rules_name"] == "none"
@@ -645,7 +667,7 @@ def test_curation_evaluation_nwb_carries_inputs(
     # A single-recording source carries no concat id.
     assert prov["concat_recording_id"] is None
     recording_id = SortingSelection.resolve_source(
-        {"sorting_id": populated_sorting_with_curation["sorting_id"]}
+        {"sorting_id": root["sorting_id"]}
     ).key["recording_id"]
     assert prov["recording_content_hash"] == (
         Recording & {"recording_id": recording_id}
@@ -653,24 +675,14 @@ def test_curation_evaluation_nwb_carries_inputs(
 
 
 def test_curation_evaluation_pc_eval_records_both_roles(
-    populated_sorting_with_curation, curation_evaluation_defaults, monkeypatch
+    smoke_root_evaluations, monkeypatch
 ):
     """A PC/NN evaluation records both the display and metric analyzer
     roles, and detect_stale_source flags each role."""
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
+    from spyglass.spikesorting.v2.metric_curation import CurationEvaluation
 
     # franklab_default requests PC/NN metrics, so the metric analyzer is built.
-    sel = CurationEvaluationSelection.insert_selection(
-        {
-            **populated_sorting_with_curation,
-            "metric_params_name": "franklab_default",
-            "auto_curation_rules_name": "none",
-        }
-    )
-    CurationEvaluation.populate(sel, reserve_jobs=False)
+    sel = smoke_root_evaluations[1]["franklab_default"]
     row = (CurationEvaluation & sel).fetch1()
     assert set(row["source_analyzer_hashes"]) == {"display", "metric"}
     assert CurationEvaluation.detect_stale_source(sel)["stale"] is False
@@ -692,26 +704,16 @@ def test_curation_evaluation_pc_eval_records_both_roles(
 
 
 def test_nn_noise_overlap_is_finite_not_silently_all_nan(
-    populated_sorting_with_curation, curation_evaluation_defaults
+    smoke_root_evaluations,
 ):
     """nn_noise_overlap must be a real (finite) metric, not silently all-NaN.
 
     SI 0.104 needs a ``median`` template operator; without it SI writes NaN
     for every unit and the noise rule fires on nothing.
     """
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
+    from spyglass.spikesorting.v2.metric_curation import CurationEvaluation
 
-    sel = CurationEvaluationSelection.insert_selection(
-        {
-            **populated_sorting_with_curation,
-            "metric_params_name": "franklab_default",
-            "auto_curation_rules_name": "none",
-        }
-    )
-    CurationEvaluation.populate(sel, reserve_jobs=False)
+    sel = smoke_root_evaluations[1]["franklab_default"]
     metrics = CurationEvaluation.get_metrics(sel)
     assert "nn_noise_overlap" in metrics.columns
     assert metrics["nn_noise_overlap"].notna().any(), (
@@ -2108,827 +2110,6 @@ def test_zero_unit_curation_evaluation_writes_empty_tables(
 # ---------- CurationEvaluation acceptance helpers ---------------------------
 
 
-@pytest.mark.slow
-@pytest.mark.integration
-def test_evaluation_acceptance_creates_committed_child(
-    planted_two_unit_sort, curation_evaluation_defaults
-):
-    """``accept_evaluation_outputs(..., merge_groups=accepted)`` commits a child.
-
-    ``use_evaluation_labels`` makes a committed labels-only child. Neither leaves
-    a preview row with unapplied proposed merges.
-    """
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting
-
-    sorting_key = dict(planted_two_unit_sort)
-    unit_ids = sorted(
-        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
-    )
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(sorting_key=sorting_key)
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-
-        # Accept an explicit merge -> committed merged child (not a preview).
-        merged_child = CurationEvaluation().accept_evaluation_outputs(
-            sel, merge_groups=[[unit_ids[0], unit_ids[1]]]
-        )
-        assert CurationV2.is_committed_curation(merged_child)
-        assert not CurationV2.has_unapplied_proposed_merges(merged_child)
-        assert bool((CurationV2 & merged_child).fetch1("merges_applied"))
-        child_units = set(
-            int(u) for u in (CurationV2.Unit & merged_child).fetch("unit_id")
-        )
-        assert child_units == {max(unit_ids) + 1}
-
-        # Labels-only acceptance -> committed child, full unit set preserved.
-        labeled_child = CurationEvaluation().accept_evaluation_outputs(
-            sel, labels={unit_ids[0]: ["mua"]}
-        )
-        assert CurationV2.is_committed_curation(labeled_child)
-        assert not bool((CurationV2 & labeled_child).fetch1("merges_applied"))
-        labeled_units = set(
-            int(u) for u in (CurationV2.Unit & labeled_child).fetch("unit_id")
-        )
-        assert labeled_units == set(unit_ids)
-        labels = {
-            (int(r["unit_id"]), r["curation_label"])
-            for r in (CurationV2.UnitLabel & labeled_child).fetch(as_dict=True)
-        }
-        assert (unit_ids[0], "mua") in labels
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_evaluation_acceptance_requires_explicit_merge_choice(
-    planted_two_unit_sort, curation_evaluation_defaults, monkeypatch
-):
-    """Suggested merges are not silently applied without explicit intent.
-
-    A proposed merge is applied only with ``merge_groups`` or
-    ``use_all_suggested_merges=True``.
-    """
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting
-
-    sorting_key = dict(planted_two_unit_sort)
-    unit_ids = sorted(
-        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
-    )
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(sorting_key=sorting_key)
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-
-        # Deterministic proposed merge, independent of the auto-merge detector.
-        suggestion = [[unit_ids[0], unit_ids[1]]]
-        monkeypatch.setattr(
-            CurationEvaluation,
-            "get_suggested_merge_groups",
-            classmethod(lambda cls, key: suggestion),
-        )
-
-        # Bare acceptance: the suggestion is NOT applied (labels-only child).
-        default_child = CurationEvaluation().accept_evaluation_outputs(sel)
-        assert not bool((CurationV2 & default_child).fetch1("merges_applied"))
-        assert set(
-            int(u) for u in (CurationV2.Unit & default_child).fetch("unit_id")
-        ) == set(unit_ids)
-
-        # Opt in: use_all_suggested_merges applies the suggestion.
-        all_child = CurationEvaluation().accept_evaluation_outputs(
-            sel, use_all_suggested_merges=True
-        )
-        assert bool((CurationV2 & all_child).fetch1("merges_applied"))
-        assert set(
-            int(u) for u in (CurationV2.Unit & all_child).fetch("unit_id")
-        ) == {max(unit_ids) + 1}
-
-        # Passing both is a contradiction.
-        with pytest.raises(ValueError, match="not both"):
-            CurationEvaluation().accept_evaluation_outputs(
-                sel,
-                merge_groups=suggestion,
-                use_all_suggested_merges=True,
-            )
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_evaluation_child_source_is_curation_evaluation(
-    planted_two_unit_sort, curation_evaluation_defaults
-):
-    """Accepted evaluation children carry the curation_evaluation provenance."""
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-
-    sorting_key = dict(planted_two_unit_sort)
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(sorting_key=sorting_key)
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-
-        child = CurationEvaluation().use_evaluation_labels(sel)
-        source = (CurationV2 & child).fetch1("curation_source")
-        assert source == "curation_evaluation"
-        assert source != "analyzer_curation"
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_evaluation_preview_merges_is_a_rejected_draft(
-    planted_two_unit_sort, curation_evaluation_defaults
-):
-    """``preview_merges`` produces a DRAFT (preview) child, not a
-    committed one, and that draft is then rejected at the evaluation boundary.
-    """
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting
-
-    sorting_key = dict(planted_two_unit_sort)
-    unit_ids = sorted(
-        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
-    )
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(sorting_key=sorting_key)
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-
-        preview = CurationEvaluation().preview_merges(
-            sel, merge_groups=[[unit_ids[0], unit_ids[1]]]
-        )
-        # It is a draft, not committed: every unit preserved + proposed merge.
-        assert CurationV2.is_committed_curation(preview) is False
-        assert CurationV2.has_unapplied_proposed_merges(preview) is True
-        assert (CurationV2 & preview).fetch1("curation_source") == (
-            "curation_evaluation"
-        )
-        # And evaluating that draft is rejected (would score unmerged units).
-        with pytest.raises(ValueError, match="preview"):
-            CurationEvaluationSelection.insert_selection(
-                {
-                    **preview,
-                    "metric_params_name": "minimal",
-                    "auto_curation_rules_name": "none",
-                }
-            )
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.db_unit
-def test_analyzer_curation_table_removed(dj_conn):
-    """``metric_curation`` exposes no AnalyzerCuration /
-    AnalyzerCurationSelection.
-
-    CurationEvaluation is v2's only auto-curation table.
-    """
-    import spyglass.spikesorting.v2.metric_curation as mc
-
-    assert not hasattr(mc, "AnalyzerCuration")
-    assert not hasattr(mc, "AnalyzerCurationSelection")
-    with pytest.raises(ImportError):
-        from spyglass.spikesorting.v2.metric_curation import (  # noqa: F401
-            AnalyzerCuration,
-        )
-
-
-# ---------- routing / label-state / namespace guards -----------------------
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_workflow_evaluate_accept_merge_reevaluate_use_evaluation_labels_final_child(
-    planted_two_unit_sort, curation_evaluation_defaults
-):
-    """Common curation workflow ends on final metrics for the final child.
-
-    Evaluate root, accept a merge, re-evaluate, accept labels, re-evaluate.
-    The final child has ``merges_applied=False`` but a merged unit set, so
-    routing keys on the unit set, not ``merges_applied``.
-    """
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting
-
-    sorting_key = dict(planted_two_unit_sort)
-    unit_ids = sorted(
-        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
-    )
-    merged_id = max(unit_ids) + 1
-    metric_params = _ensure_counts_metric_params()
-    clear_curations_for(planted_two_unit_sort)
-
-    def _eval(curation_key):
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **curation_key,
-                "metric_params_name": metric_params,
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-        return sel
-
-    try:
-        root = CurationV2.insert_curation(sorting_key=sorting_key)
-        # Accept a merge into a committed merged child; evaluate it.
-        merged = CurationEvaluation().accept_evaluation_outputs(
-            _eval(root), merge_groups=[[unit_ids[0], unit_ids[1]]]
-        )
-        assert CurationV2.is_committed_curation(merged)
-        assert (CurationV2 & merged).fetch1("curation_source") == (
-            "curation_evaluation"
-        )
-        assert set(
-            int(u) for u in (CurationV2.Unit & merged).fetch("unit_id")
-        ) == {merged_id}
-        eval_merged = _eval(merged)
-        merged_metrics = CurationEvaluation.get_metrics(eval_merged)
-        assert set(merged_metrics.index) == {merged_id}
-        assert int(merged_metrics.loc[merged_id, "num_spikes"]) == int(
-            (CurationV2.Unit & merged & {"unit_id": merged_id}).fetch1(
-                "n_spikes"
-            )
-        )
-
-        # Accept labels into a label-only grandchild (merges_applied=False, but
-        # its namespace is the MERGED set {merged_id}).
-        final_child = CurationEvaluation().accept_evaluation_outputs(
-            eval_merged, labels={merged_id: ["mua"]}
-        )
-        assert CurationV2.is_committed_curation(final_child)
-        assert (CurationV2 & final_child).fetch1("curation_source") == (
-            "curation_evaluation"
-        )
-        assert not bool((CurationV2 & final_child).fetch1("merges_applied"))
-        assert set(
-            int(u) for u in (CurationV2.Unit & final_child).fetch("unit_id")
-        ) == {merged_id}
-
-        labels = {
-            (int(r["unit_id"]), r["curation_label"])
-            for r in (CurationV2.UnitLabel & final_child).fetch(as_dict=True)
-        }
-        assert labels == {(merged_id, "mua")}
-
-        final_eval = _eval(final_child)
-        final_metrics = CurationEvaluation.get_metrics(final_eval)
-        assert set(final_metrics.index) == {merged_id}
-        assert int(final_metrics.loc[merged_id, "num_spikes"]) == int(
-            (CurationV2.Unit & final_child & {"unit_id": merged_id}).fetch1(
-                "n_spikes"
-            )
-        )
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_label_actions_clear_stale_auto_and_preserve_manual_labels(
-    planted_two_unit_sort, curation_evaluation_defaults
-):
-    """The two label-acceptance actions encode distinct user intent.
-
-    ``use_evaluation_labels`` replaces the label state, clearing labels the
-    evaluation does not propose; ``overlay_evaluation_labels`` keeps current
-    labels and adds the proposals.
-    """
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting
-
-    sorting_key = dict(planted_two_unit_sort)
-    unit_ids = sorted(
-        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
-    )
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        # A curation with a prior reject on unit 0.
-        root = CurationV2.insert_curation(
-            sorting_key=sorting_key, labels={unit_ids[0]: ["reject"]}
-        )
-        # Evaluate it with the inert "none" rules -> NO proposed labels.
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-        # use_evaluation_labels clears the reject.
-        child = CurationEvaluation().use_evaluation_labels(sel)
-        child_labels = {
-            (int(r["unit_id"]), r["curation_label"])
-            for r in (CurationV2.UnitLabel & child).fetch(as_dict=True)
-        }
-        assert child_labels == set(), child_labels
-        # overlay_evaluation_labels keeps the prior reject.
-        inherited = CurationEvaluation().overlay_evaluation_labels(sel)
-        inh_labels = {
-            (int(r["unit_id"]), r["curation_label"])
-            for r in (CurationV2.UnitLabel & inherited).fetch(as_dict=True)
-        }
-        assert (unit_ids[0], "reject") in inh_labels
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_acceptance_merge_drops_absorbed_contributor_label(
-    planted_two_unit_sort, curation_evaluation_defaults
-):
-    """When accepting a merge, an absorbed contributor label is dropped.
-
-    The drop is warned; re-evaluate the merged child to label it.
-    """
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting
-
-    sorting_key = dict(planted_two_unit_sort)
-    unit_ids = sorted(
-        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
-    )
-    merged_id = max(unit_ids) + 1
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(sorting_key=sorting_key)
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-        # Unit 0's label is dropped with a warning (no permissive flag needed).
-        child = CurationEvaluation().accept_evaluation_outputs(
-            sel,
-            merge_groups=[[unit_ids[0], unit_ids[1]]],
-            labels={unit_ids[0]: ["noise"]},
-        )
-        assert set(
-            int(u) for u in (CurationV2.Unit & child).fetch("unit_id")
-        ) == {merged_id}
-        assert len(CurationV2.UnitLabel & child) == 0
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_acceptance_rejects_caller_singleton_merge_group(
-    planted_two_unit_sort, curation_evaluation_defaults
-):
-    """A singleton merge group is rejected, not turned into a labels-only
-    child."""
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting
-
-    sorting_key = dict(planted_two_unit_sort)
-    unit_ids = sorted(
-        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
-    )
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(sorting_key=sorting_key)
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-
-        # labels={} so the singleton reaches insert_curation's >=2-member guard
-        # (the evaluation is populated; get_labels is skipped for the merge).
-        with pytest.raises(ValueError, match="at least 2 units"):
-            CurationEvaluation().accept_evaluation_outputs(
-                sel, merge_groups=[[unit_ids[0]]], labels={}
-            )
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_preview_merges_requires_a_merge(
-    planted_two_unit_sort, curation_evaluation_defaults
-):
-    """A preview with no merge is rejected, not silently committed.
-
-    The error points at use_evaluation_labels/overlay_evaluation_labels.
-    """
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-
-    sorting_key = dict(planted_two_unit_sort)
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(sorting_key=sorting_key)
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-        # Raises before creating any child.
-        with pytest.raises(ValueError, match="needs at least one merge"):
-            CurationEvaluation().preview_merges(sel)
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_preview_merges_action_drafts_merge_without_fetching_labels(
-    planted_two_unit_sort, curation_evaluation_defaults, monkeypatch
-):
-    """``preview_merges`` is the review action and does not apply eval labels."""
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting
-
-    def _unexpected_get_labels(cls, key):
-        raise AssertionError("preview_merges should not fetch eval labels")
-
-    monkeypatch.setattr(
-        CurationEvaluation, "get_labels", classmethod(_unexpected_get_labels)
-    )
-    sorting_key = dict(planted_two_unit_sort)
-    unit_ids = sorted(
-        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
-    )
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(sorting_key=sorting_key)
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-
-        preview = CurationEvaluation().preview_merges(
-            sel, merge_groups=[[unit_ids[0], unit_ids[1]]]
-        )
-        assert CurationV2.is_committed_curation(preview) is False
-        assert CurationV2.has_unapplied_proposed_merges(preview) is True
-        assert (CurationV2 & preview).fetch1("curation_source") == (
-            "curation_evaluation"
-        )
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_accept_merges_action_commits_without_fetching_labels(
-    planted_two_unit_sort, curation_evaluation_defaults, monkeypatch
-):
-    """``accept_merges`` commits selected groups and leaves labels inherited."""
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting
-
-    def _unexpected_get_labels(cls, key):
-        raise AssertionError("accept_merges should not fetch eval labels")
-
-    monkeypatch.setattr(
-        CurationEvaluation, "get_labels", classmethod(_unexpected_get_labels)
-    )
-    sorting_key = dict(planted_two_unit_sort)
-    unit_ids = sorted(
-        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
-    )
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(
-            sorting_key=sorting_key, labels={unit_ids[0]: ["mua"]}
-        )
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-
-        child = CurationEvaluation().accept_merges(
-            sel, merge_groups=[[unit_ids[0], unit_ids[1]]]
-        )
-        assert CurationV2.is_committed_curation(child)
-        assert bool((CurationV2 & child).fetch1("merges_applied")) is True
-        assert (CurationV2 & child).fetch1("curation_source") == (
-            "curation_evaluation"
-        )
-        merged_id = max(unit_ids) + 1
-        labels = {
-            (int(r["unit_id"]), r["curation_label"])
-            for r in (CurationV2.UnitLabel & child).fetch(as_dict=True)
-        }
-        assert labels == {(merged_id, "mua")}
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_accept_all_suggested_merges_action_uses_persisted_suggestions(
-    planted_two_unit_sort, curation_evaluation_defaults, monkeypatch
-):
-    """``accept_all_suggested_merges`` is explicit about using suggestions."""
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting
-
-    sorting_key = dict(planted_two_unit_sort)
-    unit_ids = sorted(
-        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
-    )
-    suggestion = [[unit_ids[0], unit_ids[1]]]
-    monkeypatch.setattr(
-        CurationEvaluation,
-        "get_suggested_merge_groups",
-        classmethod(lambda cls, key: suggestion),
-    )
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(sorting_key=sorting_key)
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-
-        child = CurationEvaluation().accept_all_suggested_merges(sel)
-        assert CurationV2.is_committed_curation(child)
-        assert bool((CurationV2 & child).fetch1("merges_applied")) is True
-        assert set(
-            int(u) for u in (CurationV2.Unit & child).fetch("unit_id")
-        ) == {max(unit_ids) + 1}
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_accept_merge_actions_require_a_real_merge(
-    planted_two_unit_sort, curation_evaluation_defaults, monkeypatch
-):
-    """Friendly merge actions raise rather than making labels-only children."""
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-
-    monkeypatch.setattr(
-        CurationEvaluation,
-        "get_suggested_merge_groups",
-        classmethod(lambda cls, key: []),
-    )
-    sorting_key = dict(planted_two_unit_sort)
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(sorting_key=sorting_key)
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        # Populated, so the "needs a real merge" guard is what raises.
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-
-        with pytest.raises(ValueError, match="accept_merges"):
-            CurationEvaluation().accept_merges(sel, merge_groups=[])
-        with pytest.raises(ValueError, match="accept_all_suggested_merges"):
-            CurationEvaluation().accept_all_suggested_merges(sel)
-        with pytest.raises(ValueError, match="preview_merges"):
-            CurationEvaluation().preview_merges(sel)
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_label_action_names_replace_and_overlay(
-    planted_two_unit_sort, curation_evaluation_defaults
-):
-    """The intuitive label action names preserve replace/overlay semantics."""
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting
-
-    sorting_key = dict(planted_two_unit_sort)
-    unit_ids = sorted(
-        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
-    )
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(
-            sorting_key=sorting_key, labels={unit_ids[0]: ["reject"]}
-        )
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        CurationEvaluation.populate(sel, reserve_jobs=False)
-
-        replacement = CurationEvaluation().accept_evaluation_outputs(
-            sel, labels={}
-        )
-        replacement_labels = {
-            (int(r["unit_id"]), r["curation_label"])
-            for r in (CurationV2.UnitLabel & replacement).fetch(as_dict=True)
-        }
-        assert replacement_labels == set()
-
-        overlay = CurationEvaluation().accept_evaluation_outputs(
-            sel, labels={}, label_policy="inherit"
-        )
-        overlay_label_rows = {
-            (int(r["unit_id"]), r["curation_label"])
-            for r in (CurationV2.UnitLabel & overlay).fetch(as_dict=True)
-        }
-        assert overlay_label_rows == {(unit_ids[0], "reject")}
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
-@pytest.mark.slow
-@pytest.mark.integration
-def test_acceptance_requires_populated_evaluation(
-    planted_two_unit_sort, curation_evaluation_defaults
-):
-    """Every acceptance entry point rejects a selected but unpopulated
-    evaluation with the same error, including ``use_all_suggested_merges``
-    (checked before reading the NWB).
-    """
-    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
-
-    from spyglass.spikesorting.v2.curation import CurationV2
-    from spyglass.spikesorting.v2.metric_curation import (
-        CurationEvaluation,
-        CurationEvaluationSelection,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting
-
-    sorting_key = dict(planted_two_unit_sort)
-    unit_ids = sorted(
-        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
-    )
-    clear_curations_for(planted_two_unit_sort)
-    try:
-        root = CurationV2.insert_curation(sorting_key=sorting_key)
-        sel = CurationEvaluationSelection.insert_selection(
-            {
-                **root,
-                "metric_params_name": "minimal",
-                "auto_curation_rules_name": "none",
-            }
-        )
-        assert not (CurationEvaluation & sel)  # selected, NOT populated
-        ev = CurationEvaluation()
-        merge = [[unit_ids[0], unit_ids[1]]]
-        for call in (
-            lambda: ev.accept_evaluation_outputs(sel, labels={}),
-            lambda: ev.use_evaluation_labels(sel),
-            lambda: ev.overlay_evaluation_labels(sel),
-            lambda: ev.accept_merges(sel, merge_groups=merge),
-            lambda: ev.accept_all_suggested_merges(sel),
-            lambda: ev.preview_merges(sel, merge_groups=merge),
-        ):
-            with pytest.raises(ValueError, match="POPULATED evaluation"):
-                call()
-    finally:
-        clear_curations_for(planted_two_unit_sort)
-
-
 @pytest.fixture(scope="module")
 def evaluated_merge_parent(planted_two_unit_sort):
     """Populate one real evaluation for public acceptance validation cases."""
@@ -2957,6 +2138,324 @@ def evaluated_merge_parent(planted_two_unit_sort):
         yield selection, root
     finally:
         clear_curations_for(planted_two_unit_sort)
+
+
+@pytest.fixture
+def evaluated_root(evaluated_merge_parent):
+    """``evaluated_merge_parent``; teardown drops the children a test made."""
+    from spyglass.spikesorting.v2.curation import CurationV2
+
+    selection, root = evaluated_merge_parent
+    yield selection, root
+    (
+        CurationV2
+        & {"sorting_id": root["sorting_id"]}
+        & f"curation_id > {root['curation_id']}"
+    ).delete(safemode=False)
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_evaluation_acceptance_creates_committed_child(
+    planted_two_unit_sort, evaluated_root
+):
+    """``accept_evaluation_outputs(..., merge_groups=accepted)`` commits a child.
+
+    ``use_evaluation_labels`` makes a committed labels-only child. Neither leaves
+    a preview row with unapplied proposed merges.
+    """
+    from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.metric_curation import CurationEvaluation
+    from spyglass.spikesorting.v2.sorting import Sorting
+
+    unit_ids = sorted(
+        int(u) for u in (Sorting.Unit & planted_two_unit_sort).fetch("unit_id")
+    )
+    sel, _ = evaluated_root
+
+    # Accept an explicit merge -> committed merged child (not a preview).
+    merged_child = CurationEvaluation().accept_evaluation_outputs(
+        sel, merge_groups=[[unit_ids[0], unit_ids[1]]]
+    )
+    assert CurationV2.is_committed_curation(merged_child)
+    assert not CurationV2.has_unapplied_proposed_merges(merged_child)
+    assert bool((CurationV2 & merged_child).fetch1("merges_applied"))
+    child_units = set(
+        int(u) for u in (CurationV2.Unit & merged_child).fetch("unit_id")
+    )
+    assert child_units == {max(unit_ids) + 1}
+
+    # Labels-only acceptance -> committed child, full unit set preserved.
+    labeled_child = CurationEvaluation().accept_evaluation_outputs(
+        sel, labels={unit_ids[0]: ["mua"]}
+    )
+    assert CurationV2.is_committed_curation(labeled_child)
+    assert not bool((CurationV2 & labeled_child).fetch1("merges_applied"))
+    labeled_units = set(
+        int(u) for u in (CurationV2.Unit & labeled_child).fetch("unit_id")
+    )
+    assert labeled_units == set(unit_ids)
+    labels = {
+        (int(r["unit_id"]), r["curation_label"])
+        for r in (CurationV2.UnitLabel & labeled_child).fetch(as_dict=True)
+    }
+    assert (unit_ids[0], "mua") in labels
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_evaluation_acceptance_requires_explicit_merge_choice(
+    planted_two_unit_sort, evaluated_root, monkeypatch
+):
+    """Suggested merges are not silently applied without explicit intent.
+
+    A proposed merge is applied only with ``merge_groups`` or
+    ``use_all_suggested_merges=True``.
+    """
+    from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.metric_curation import CurationEvaluation
+    from spyglass.spikesorting.v2.sorting import Sorting
+
+    unit_ids = sorted(
+        int(u) for u in (Sorting.Unit & planted_two_unit_sort).fetch("unit_id")
+    )
+    sel, _ = evaluated_root
+
+    # Deterministic proposed merge, independent of the auto-merge detector.
+    suggestion = [[unit_ids[0], unit_ids[1]]]
+    monkeypatch.setattr(
+        CurationEvaluation,
+        "get_suggested_merge_groups",
+        classmethod(lambda cls, key: suggestion),
+    )
+
+    # Bare acceptance: the suggestion is NOT applied (labels-only child).
+    default_child = CurationEvaluation().accept_evaluation_outputs(sel)
+    assert not bool((CurationV2 & default_child).fetch1("merges_applied"))
+    assert set(
+        int(u) for u in (CurationV2.Unit & default_child).fetch("unit_id")
+    ) == set(unit_ids)
+
+    # Opt in: use_all_suggested_merges applies the suggestion.
+    all_child = CurationEvaluation().accept_evaluation_outputs(
+        sel, use_all_suggested_merges=True
+    )
+    assert bool((CurationV2 & all_child).fetch1("merges_applied"))
+    assert set(
+        int(u) for u in (CurationV2.Unit & all_child).fetch("unit_id")
+    ) == {max(unit_ids) + 1}
+
+    # Passing both is a contradiction.
+    with pytest.raises(ValueError, match="not both"):
+        CurationEvaluation().accept_evaluation_outputs(
+            sel,
+            merge_groups=suggestion,
+            use_all_suggested_merges=True,
+        )
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_evaluation_child_source_is_curation_evaluation(evaluated_root):
+    """Accepted evaluation children carry the curation_evaluation provenance."""
+    from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.metric_curation import CurationEvaluation
+
+    sel, _ = evaluated_root
+    child = CurationEvaluation().use_evaluation_labels(sel)
+    source = (CurationV2 & child).fetch1("curation_source")
+    assert source == "curation_evaluation"
+    assert source != "analyzer_curation"
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_evaluation_preview_merges_is_a_rejected_draft(
+    planted_two_unit_sort, evaluated_root
+):
+    """``preview_merges`` produces a DRAFT (preview) child, not a
+    committed one, and that draft is then rejected at the evaluation boundary.
+    """
+    from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.metric_curation import (
+        CurationEvaluation,
+        CurationEvaluationSelection,
+    )
+    from spyglass.spikesorting.v2.sorting import Sorting
+
+    unit_ids = sorted(
+        int(u) for u in (Sorting.Unit & planted_two_unit_sort).fetch("unit_id")
+    )
+    sel, _ = evaluated_root
+
+    preview = CurationEvaluation().preview_merges(
+        sel, merge_groups=[[unit_ids[0], unit_ids[1]]]
+    )
+    # It is a draft, not committed: every unit preserved + proposed merge.
+    assert CurationV2.is_committed_curation(preview) is False
+    assert CurationV2.has_unapplied_proposed_merges(preview) is True
+    assert (CurationV2 & preview).fetch1("curation_source") == (
+        "curation_evaluation"
+    )
+    # And evaluating that draft is rejected (would score unmerged units).
+    with pytest.raises(ValueError, match="preview"):
+        CurationEvaluationSelection.insert_selection(
+            {
+                **preview,
+                "metric_params_name": "minimal",
+                "auto_curation_rules_name": "none",
+            }
+        )
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_acceptance_merge_drops_absorbed_contributor_label(
+    planted_two_unit_sort, evaluated_root
+):
+    """When accepting a merge, an absorbed contributor label is dropped.
+
+    The drop is warned; re-evaluate the merged child to label it.
+    """
+    from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.metric_curation import CurationEvaluation
+    from spyglass.spikesorting.v2.sorting import Sorting
+
+    unit_ids = sorted(
+        int(u) for u in (Sorting.Unit & planted_two_unit_sort).fetch("unit_id")
+    )
+    merged_id = max(unit_ids) + 1
+    sel, _ = evaluated_root
+    # Unit 0's label is dropped with a warning (no permissive flag needed).
+    child = CurationEvaluation().accept_evaluation_outputs(
+        sel,
+        merge_groups=[[unit_ids[0], unit_ids[1]]],
+        labels={unit_ids[0]: ["noise"]},
+    )
+    assert set(int(u) for u in (CurationV2.Unit & child).fetch("unit_id")) == {
+        merged_id
+    }
+    assert len(CurationV2.UnitLabel & child) == 0
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_acceptance_rejects_caller_singleton_merge_group(
+    planted_two_unit_sort, evaluated_root
+):
+    """A singleton merge group is rejected, not turned into a labels-only
+    child."""
+    from spyglass.spikesorting.v2.metric_curation import CurationEvaluation
+    from spyglass.spikesorting.v2.sorting import Sorting
+
+    unit_ids = sorted(
+        int(u) for u in (Sorting.Unit & planted_two_unit_sort).fetch("unit_id")
+    )
+    sel, _ = evaluated_root
+
+    # labels={} so the singleton reaches insert_curation's >=2-member guard
+    # (the evaluation is populated; get_labels is skipped for the merge).
+    with pytest.raises(ValueError, match="at least 2 units"):
+        CurationEvaluation().accept_evaluation_outputs(
+            sel, merge_groups=[[unit_ids[0]]], labels={}
+        )
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_preview_merges_requires_a_merge(evaluated_root):
+    """A preview with no merge is rejected, not silently committed.
+
+    The error points at use_evaluation_labels/overlay_evaluation_labels.
+    """
+    from spyglass.spikesorting.v2.metric_curation import CurationEvaluation
+
+    sel, _ = evaluated_root
+    # Raises before creating any child.
+    with pytest.raises(ValueError, match="needs at least one merge"):
+        CurationEvaluation().preview_merges(sel)
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_preview_merges_action_drafts_merge_without_fetching_labels(
+    planted_two_unit_sort, evaluated_root, monkeypatch
+):
+    """``preview_merges`` is the review action and does not apply eval labels."""
+    from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.metric_curation import CurationEvaluation
+    from spyglass.spikesorting.v2.sorting import Sorting
+
+    def _unexpected_get_labels(cls, key):
+        raise AssertionError("preview_merges should not fetch eval labels")
+
+    monkeypatch.setattr(
+        CurationEvaluation, "get_labels", classmethod(_unexpected_get_labels)
+    )
+    unit_ids = sorted(
+        int(u) for u in (Sorting.Unit & planted_two_unit_sort).fetch("unit_id")
+    )
+    sel, _ = evaluated_root
+
+    preview = CurationEvaluation().preview_merges(
+        sel, merge_groups=[[unit_ids[0], unit_ids[1]]]
+    )
+    assert CurationV2.is_committed_curation(preview) is False
+    assert CurationV2.has_unapplied_proposed_merges(preview) is True
+    assert (CurationV2 & preview).fetch1("curation_source") == (
+        "curation_evaluation"
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_accept_all_suggested_merges_action_uses_persisted_suggestions(
+    planted_two_unit_sort, evaluated_root, monkeypatch
+):
+    """``accept_all_suggested_merges`` is explicit about using suggestions."""
+    from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.metric_curation import CurationEvaluation
+    from spyglass.spikesorting.v2.sorting import Sorting
+
+    unit_ids = sorted(
+        int(u) for u in (Sorting.Unit & planted_two_unit_sort).fetch("unit_id")
+    )
+    suggestion = [[unit_ids[0], unit_ids[1]]]
+    monkeypatch.setattr(
+        CurationEvaluation,
+        "get_suggested_merge_groups",
+        classmethod(lambda cls, key: suggestion),
+    )
+    sel, _ = evaluated_root
+
+    child = CurationEvaluation().accept_all_suggested_merges(sel)
+    assert CurationV2.is_committed_curation(child)
+    assert bool((CurationV2 & child).fetch1("merges_applied")) is True
+    assert set(int(u) for u in (CurationV2.Unit & child).fetch("unit_id")) == {
+        max(unit_ids) + 1
+    }
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_accept_merge_actions_require_a_real_merge(evaluated_root, monkeypatch):
+    """Friendly merge actions raise rather than making labels-only children."""
+    from spyglass.spikesorting.v2.metric_curation import CurationEvaluation
+
+    monkeypatch.setattr(
+        CurationEvaluation,
+        "get_suggested_merge_groups",
+        classmethod(lambda cls, key: []),
+    )
+    # Populated, so the "needs a real merge" guard is what raises.
+    sel, _ = evaluated_root
+
+    with pytest.raises(ValueError, match="accept_merges"):
+        CurationEvaluation().accept_merges(sel, merge_groups=[])
+    with pytest.raises(ValueError, match="accept_all_suggested_merges"):
+        CurationEvaluation().accept_all_suggested_merges(sel)
+    with pytest.raises(ValueError, match="preview_merges"):
+        CurationEvaluation().preview_merges(sel)
 
 
 @pytest.mark.database
@@ -3162,3 +2661,291 @@ def test_evaluation_populate_repairs_partially_built_canonical_analyzer(
             if cache_modified:
                 with analyzer_cache_lock(root["sorting_id"]):
                     backup.publish()
+
+
+@pytest.mark.db_unit
+def test_analyzer_curation_table_removed(dj_conn):
+    """``metric_curation`` exposes no AnalyzerCuration /
+    AnalyzerCurationSelection.
+
+    CurationEvaluation is v2's only auto-curation table.
+    """
+    import spyglass.spikesorting.v2.metric_curation as mc
+
+    assert not hasattr(mc, "AnalyzerCuration")
+    assert not hasattr(mc, "AnalyzerCurationSelection")
+    with pytest.raises(ImportError):
+        from spyglass.spikesorting.v2.metric_curation import (  # noqa: F401
+            AnalyzerCuration,
+        )
+
+
+# ---------- routing / label-state / namespace guards -----------------------
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_workflow_evaluate_accept_merge_reevaluate_use_evaluation_labels_final_child(
+    planted_two_unit_sort, curation_evaluation_defaults
+):
+    """Common curation workflow ends on final metrics for the final child.
+
+    Evaluate root, accept a merge, re-evaluate, accept labels, re-evaluate.
+    The final child has ``merges_applied=False`` but a merged unit set, so
+    routing keys on the unit set, not ``merges_applied``.
+    """
+    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
+
+    from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.metric_curation import (
+        CurationEvaluation,
+        CurationEvaluationSelection,
+    )
+    from spyglass.spikesorting.v2.sorting import Sorting
+
+    sorting_key = dict(planted_two_unit_sort)
+    unit_ids = sorted(
+        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
+    )
+    merged_id = max(unit_ids) + 1
+    metric_params = _ensure_counts_metric_params()
+    clear_curations_for(planted_two_unit_sort)
+
+    def _eval(curation_key):
+        sel = CurationEvaluationSelection.insert_selection(
+            {
+                **curation_key,
+                "metric_params_name": metric_params,
+                "auto_curation_rules_name": "none",
+            }
+        )
+        CurationEvaluation.populate(sel, reserve_jobs=False)
+        return sel
+
+    try:
+        root = CurationV2.insert_curation(sorting_key=sorting_key)
+        # Accept a merge into a committed merged child; evaluate it.
+        merged = CurationEvaluation().accept_evaluation_outputs(
+            _eval(root), merge_groups=[[unit_ids[0], unit_ids[1]]]
+        )
+        assert CurationV2.is_committed_curation(merged)
+        assert (CurationV2 & merged).fetch1("curation_source") == (
+            "curation_evaluation"
+        )
+        assert set(
+            int(u) for u in (CurationV2.Unit & merged).fetch("unit_id")
+        ) == {merged_id}
+        eval_merged = _eval(merged)
+        merged_metrics = CurationEvaluation.get_metrics(eval_merged)
+        assert set(merged_metrics.index) == {merged_id}
+        assert int(merged_metrics.loc[merged_id, "num_spikes"]) == int(
+            (CurationV2.Unit & merged & {"unit_id": merged_id}).fetch1(
+                "n_spikes"
+            )
+        )
+
+        # Accept labels into a label-only grandchild (merges_applied=False, but
+        # its namespace is the MERGED set {merged_id}).
+        final_child = CurationEvaluation().accept_evaluation_outputs(
+            eval_merged, labels={merged_id: ["mua"]}
+        )
+        assert CurationV2.is_committed_curation(final_child)
+        assert (CurationV2 & final_child).fetch1("curation_source") == (
+            "curation_evaluation"
+        )
+        assert not bool((CurationV2 & final_child).fetch1("merges_applied"))
+        assert set(
+            int(u) for u in (CurationV2.Unit & final_child).fetch("unit_id")
+        ) == {merged_id}
+
+        labels = {
+            (int(r["unit_id"]), r["curation_label"])
+            for r in (CurationV2.UnitLabel & final_child).fetch(as_dict=True)
+        }
+        assert labels == {(merged_id, "mua")}
+
+        final_eval = _eval(final_child)
+        final_metrics = CurationEvaluation.get_metrics(final_eval)
+        assert set(final_metrics.index) == {merged_id}
+        assert int(final_metrics.loc[merged_id, "num_spikes"]) == int(
+            (CurationV2.Unit & final_child & {"unit_id": merged_id}).fetch1(
+                "n_spikes"
+            )
+        )
+    finally:
+        clear_curations_for(planted_two_unit_sort)
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_label_actions_clear_stale_auto_and_preserve_manual_labels(
+    planted_two_unit_sort, curation_evaluation_defaults
+):
+    """The two label-acceptance actions encode distinct user intent.
+
+    ``use_evaluation_labels`` replaces the label state, clearing labels the
+    evaluation does not propose; ``overlay_evaluation_labels`` keeps current
+    labels and adds the proposals. ``accept_evaluation_outputs`` gives the
+    same replace/overlay semantics through ``label_policy``.
+    """
+    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
+
+    from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.metric_curation import (
+        CurationEvaluation,
+        CurationEvaluationSelection,
+    )
+    from spyglass.spikesorting.v2.sorting import Sorting
+
+    def _labels(curation_key):
+        return {
+            (int(r["unit_id"]), r["curation_label"])
+            for r in (CurationV2.UnitLabel & curation_key).fetch(as_dict=True)
+        }
+
+    sorting_key = dict(planted_two_unit_sort)
+    unit_ids = sorted(
+        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
+    )
+    clear_curations_for(planted_two_unit_sort)
+    try:
+        # A curation with a prior reject on unit 0.
+        root = CurationV2.insert_curation(
+            sorting_key=sorting_key, labels={unit_ids[0]: ["reject"]}
+        )
+        # Evaluate it with the inert "none" rules -> NO proposed labels.
+        sel = CurationEvaluationSelection.insert_selection(
+            {
+                **root,
+                "metric_params_name": "minimal",
+                "auto_curation_rules_name": "none",
+            }
+        )
+        CurationEvaluation.populate(sel, reserve_jobs=False)
+        # use_evaluation_labels clears the reject.
+        child_labels = _labels(CurationEvaluation().use_evaluation_labels(sel))
+        assert child_labels == set(), child_labels
+        # overlay_evaluation_labels keeps the prior reject.
+        inherited = CurationEvaluation().overlay_evaluation_labels(sel)
+        assert (unit_ids[0], "reject") in _labels(inherited)
+
+        # Drop those children so the label_policy calls build their own.
+        (
+            CurationV2 & sorting_key & f"curation_id > {root['curation_id']}"
+        ).delete(safemode=False)
+        replacement = CurationEvaluation().accept_evaluation_outputs(
+            sel, labels={}
+        )
+        assert _labels(replacement) == set()
+        overlay = CurationEvaluation().accept_evaluation_outputs(
+            sel, labels={}, label_policy="inherit"
+        )
+        assert _labels(overlay) == {(unit_ids[0], "reject")}
+    finally:
+        clear_curations_for(planted_two_unit_sort)
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_accept_merges_action_commits_without_fetching_labels(
+    planted_two_unit_sort, curation_evaluation_defaults, monkeypatch
+):
+    """``accept_merges`` commits selected groups and leaves labels inherited."""
+    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
+
+    from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.metric_curation import (
+        CurationEvaluation,
+        CurationEvaluationSelection,
+    )
+    from spyglass.spikesorting.v2.sorting import Sorting
+
+    def _unexpected_get_labels(cls, key):
+        raise AssertionError("accept_merges should not fetch eval labels")
+
+    monkeypatch.setattr(
+        CurationEvaluation, "get_labels", classmethod(_unexpected_get_labels)
+    )
+    sorting_key = dict(planted_two_unit_sort)
+    unit_ids = sorted(
+        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
+    )
+    clear_curations_for(planted_two_unit_sort)
+    try:
+        root = CurationV2.insert_curation(
+            sorting_key=sorting_key, labels={unit_ids[0]: ["mua"]}
+        )
+        sel = CurationEvaluationSelection.insert_selection(
+            {
+                **root,
+                "metric_params_name": "minimal",
+                "auto_curation_rules_name": "none",
+            }
+        )
+        CurationEvaluation.populate(sel, reserve_jobs=False)
+
+        child = CurationEvaluation().accept_merges(
+            sel, merge_groups=[[unit_ids[0], unit_ids[1]]]
+        )
+        assert CurationV2.is_committed_curation(child)
+        assert bool((CurationV2 & child).fetch1("merges_applied")) is True
+        assert (CurationV2 & child).fetch1("curation_source") == (
+            "curation_evaluation"
+        )
+        merged_id = max(unit_ids) + 1
+        labels = {
+            (int(r["unit_id"]), r["curation_label"])
+            for r in (CurationV2.UnitLabel & child).fetch(as_dict=True)
+        }
+        assert labels == {(merged_id, "mua")}
+    finally:
+        clear_curations_for(planted_two_unit_sort)
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_acceptance_requires_populated_evaluation(
+    planted_two_unit_sort, curation_evaluation_defaults
+):
+    """Every acceptance entry point rejects a selected but unpopulated
+    evaluation with the same error, including ``use_all_suggested_merges``
+    (checked before reading the NWB).
+    """
+    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
+
+    from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.metric_curation import (
+        CurationEvaluation,
+        CurationEvaluationSelection,
+    )
+    from spyglass.spikesorting.v2.sorting import Sorting
+
+    sorting_key = dict(planted_two_unit_sort)
+    unit_ids = sorted(
+        int(u) for u in (Sorting.Unit & sorting_key).fetch("unit_id")
+    )
+    clear_curations_for(planted_two_unit_sort)
+    try:
+        root = CurationV2.insert_curation(sorting_key=sorting_key)
+        sel = CurationEvaluationSelection.insert_selection(
+            {
+                **root,
+                "metric_params_name": "minimal",
+                "auto_curation_rules_name": "none",
+            }
+        )
+        assert not (CurationEvaluation & sel)  # selected, NOT populated
+        ev = CurationEvaluation()
+        merge = [[unit_ids[0], unit_ids[1]]]
+        for call in (
+            lambda: ev.accept_evaluation_outputs(sel, labels={}),
+            lambda: ev.use_evaluation_labels(sel),
+            lambda: ev.overlay_evaluation_labels(sel),
+            lambda: ev.accept_merges(sel, merge_groups=merge),
+            lambda: ev.accept_all_suggested_merges(sel),
+            lambda: ev.preview_merges(sel, merge_groups=merge),
+        ):
+            with pytest.raises(ValueError, match="POPULATED evaluation"):
+                call()
+    finally:
+        clear_curations_for(planted_two_unit_sort)
