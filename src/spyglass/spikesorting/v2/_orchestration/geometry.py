@@ -195,6 +195,41 @@ def _planar_coordinate_source(planar_source: str) -> str:
     return f"probe_{planar_source}"
 
 
+def _plot_position(
+    electrode, *, planar_by_id, planar_source, probe_geometry, rel_x, rel_y
+):
+    """``(plot_x, plot_y, coordinate_source)`` of an electrode, from one source.
+
+    A sort-group member takes its planar recording-stage position, and a
+    reference is projected onto that plane (not onto a tetrode square).
+    Without a planar geometry, the registered probe position is used, then
+    the ``Electrode`` x/y.
+    """
+    from probeinterface import select_axes
+
+    electrode_id = int(electrode["electrode_id"])
+    if electrode_id in planar_by_id:
+        plot_x, plot_y = map(float, planar_by_id[electrode_id])
+        return plot_x, plot_y, _planar_coordinate_source(planar_source)
+    if planar_source == "tetrode_12.5":
+        # A reference off this tetrode has no place on its square.
+        return None, None, None
+    if planar_source is not None:
+        registered = _registered_position(probe_geometry, electrode)
+        if not np.isfinite(registered).all():
+            return None, None, None
+        plot_x, plot_y = map(
+            float, select_axes(registered[None, :], planar_source)[0]
+        )
+        return plot_x, plot_y, _planar_coordinate_source(planar_source)
+    if not _missing(rel_x) and not _missing(rel_y):
+        return rel_x, rel_y, "probe"
+    electrode_x, electrode_y = electrode.get("x"), electrode.get("y")
+    if not _missing(electrode_x) and not _missing(electrode_y):
+        return electrode_x, electrode_y, "electrode"
+    return None, None, None
+
+
 def _sort_group_geometry_rows(nwb_file_name: str) -> list[dict[str, Any]]:
     """Return DB-backed electrode geometry rows for sort-group plotting.
 
@@ -202,8 +237,6 @@ def _sort_group_geometry_rows(nwb_file_name: str) -> list[dict[str, Any]]:
     contact (see ``effective_sort_group_geometry``), read from the registered
     ``Probe.Electrode`` geometry as preflight does.
     """
-    from probeinterface import select_axes
-
     from spyglass.common.common_device import Probe
     from spyglass.common.common_ephys import Electrode
     from spyglass.spikesorting.v2._recording.geometry import (
@@ -279,7 +312,6 @@ def _sort_group_geometry_rows(nwb_file_name: str) -> list[dict[str, Any]]:
 
     rows: list[dict[str, Any]] = []
     for sort_group_id, master in master_by_group.items():
-        sort_group_id = int(master["sort_group_id"])
         reference_mode = master["reference_mode"]
         reference_electrode_id = (
             _nullable_int(master["reference_electrode_id"])
@@ -330,37 +362,16 @@ def _sort_group_geometry_rows(nwb_file_name: str) -> list[dict[str, Any]]:
                     rel_y = geometry["rel_y"]
                     rel_z = geometry["rel_z"]
                     contact_size = geometry["contact_size"]
-
-            # Take plot_x, plot_y and coordinate_source from one source.
             electrode_x = electrode.get("x")
             electrode_y = electrode.get("y")
-            electrode_id = int(electrode["electrode_id"])
-            if electrode_id in planar_by_id:
-                plot_x, plot_y = map(float, planar_by_id[electrode_id])
-                coord_source = _planar_coordinate_source(planar_source)
-            elif planar_source == "tetrode_12.5":
-                # A reference off this tetrode has no place on its square.
-                plot_x, plot_y, coord_source = None, None, None
-            elif planar_source is not None:
-                registered = _registered_position(probe_geometry, electrode)
-                if np.isfinite(registered).all():
-                    plot_x, plot_y = map(
-                        float,
-                        select_axes(registered[None, :], planar_source)[0],
-                    )
-                    coord_source = _planar_coordinate_source(planar_source)
-                else:
-                    plot_x, plot_y, coord_source = None, None, None
-            elif not _missing(rel_x) and not _missing(rel_y):
-                plot_x, plot_y, coord_source = rel_x, rel_y, "probe"
-            elif not _missing(electrode_x) and not _missing(electrode_y):
-                plot_x, plot_y, coord_source = (
-                    electrode_x,
-                    electrode_y,
-                    "electrode",
-                )
-            else:
-                plot_x, plot_y, coord_source = None, None, None
+            plot_x, plot_y, coord_source = _plot_position(
+                electrode,
+                planar_by_id=planar_by_id,
+                planar_source=planar_source,
+                probe_geometry=probe_geometry,
+                rel_x=rel_x,
+                rel_y=rel_y,
+            )
             rows.append(
                 {
                     "nwb_file_name": nwb_file_name,
