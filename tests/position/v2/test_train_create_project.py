@@ -1521,6 +1521,35 @@ class TestEnsureProjectRealDLC:
             "vid_group_id": "grp_real_123"
         }
 
+    def test_second_call_reuses_the_project(self, tmp_path, skip_if_no_dlc):
+        """A second `ensure_project` finds the first one."""
+        import shutil
+
+        from spyglass.position.utils import sanitize_filename
+        from spyglass.position.utils.tool_strategies import ToolStrategyFactory
+
+        source = next(Path("tests/_data/deeplabcut/video").glob("*.mp4"))
+        video = tmp_path / "clip.mp4"
+        shutil.copy(source, video)
+
+        strategy = ToolStrategyFactory.create_strategy("DLC")
+        kwargs = dict(
+            project_name="realdlc_twice",
+            project_directory=str(tmp_path / "proj"),
+            videos=[str(video)],
+            bodyparts=["greenLED", "redLED_C"],
+            numframes2pick=3,
+            sanitize=sanitize_filename,
+            experimenter="realdlc",
+            vid_group_id="grp_twice",
+        )
+
+        first = strategy.ensure_project(**kwargs)
+        second = strategy.ensure_project(**kwargs)
+
+        assert second == first
+        assert strategy.read_sidecar(second) == {"vid_group_id": "grp_twice"}
+
 
 class TestPruneSkeleton:
     """`prune_skeleton` keeps the edges a project's body parts support."""

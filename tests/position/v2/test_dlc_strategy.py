@@ -465,6 +465,19 @@ class TestOccupiedShuffleGuard:
         with pytest.raises(ValueError, match="shuffle=3"):
             self._run(strategy, tmp_path, config, {"shuffle": 1})
 
+    def test_the_message_offers_removing_the_folder(
+        self, tmp_path, skip_if_no_dlc
+    ):
+        """The third route, for a shuffle the parameters pin."""
+        strategy = self._strategy()
+        config = self._config(tmp_path)
+        folder = self._occupy(strategy, tmp_path, config, 1)
+
+        with pytest.raises(ValueError, match="remove") as err:
+            self._run(strategy, tmp_path, config, {"shuffle": 1})
+
+        assert str(folder) in str(err.value)
+
     def test_a_continuation_may_write_into_its_own_shuffle(
         self, tmp_path, skip_if_no_dlc
     ):
