@@ -586,47 +586,36 @@ def test_plot_metrics_rejects_non_matplotlib_backend(dj_conn):
 
 
 @pytest.mark.db_unit
-def test_curation_evaluation_plot_si_quality_metrics_uses_display_analyzer(
-    dj_conn, monkeypatch
+@pytest.mark.parametrize(
+    "view, expected_requests",
+    [
+        ("quality_metrics", [{"role": "display", "extra_extensions": {}}]),
+        ("template_metrics", None),
+    ],
+    ids=["quality", "template"],
+)
+def test_curation_evaluation_plot_si_metrics_uses_display_analyzer(
+    dj_conn, monkeypatch, view, expected_requests
 ):
-    """The SI-native quality view uses the curation display analyzer."""
+    """The SI-native quality and template-metric views use the curation
+    display analyzer."""
     import spikeinterface.widgets as sw
 
-    fake = _FakeAnalyzer(["quality_metrics"])
+    fake = _FakeAnalyzer([view])
     requests = []
     _patch_curation_analyzer(monkeypatch, fake, recorder=requests)
     _forbid_add_extensions(monkeypatch)
     captured = {}
     monkeypatch.setattr(
         sw,
-        "plot_quality_metrics",
-        lambda analyzer, **k: captured.update(analyzer=analyzer) or "QM",
+        f"plot_{view}",
+        lambda analyzer, **k: captured.update(analyzer=analyzer) or view,
     )
-    assert ssviz.plot_si_quality_metrics({"curation_id": 0}) == "QM"
-    assert captured["analyzer"] is fake
-    assert requests == [{"role": "display", "extra_extensions": {}}]
-
-
-@pytest.mark.db_unit
-def test_curation_evaluation_plot_si_template_metrics_uses_display_analyzer(
-    dj_conn, monkeypatch
-):
-    """The SI-native template-metric view uses the display analyzer only."""
-    import spikeinterface.widgets as sw
-
-    fake = _FakeAnalyzer(["template_metrics"])
-    requests = []
-    _patch_curation_analyzer(monkeypatch, fake, recorder=requests)
-    _forbid_add_extensions(monkeypatch)
-    captured = {}
-    monkeypatch.setattr(
-        sw,
-        "plot_template_metrics",
-        lambda analyzer, **k: captured.update(analyzer=analyzer) or "TM",
-    )
-    assert ssviz.plot_si_template_metrics({"curation_id": 0}) == "TM"
+    assert getattr(ssviz, f"plot_si_{view}")({"curation_id": 0}) == view
     assert captured["analyzer"] is fake
     assert requests[0]["role"] == "display"
+    if expected_requests is not None:
+        assert requests == expected_requests
 
 
 @pytest.mark.db_unit
