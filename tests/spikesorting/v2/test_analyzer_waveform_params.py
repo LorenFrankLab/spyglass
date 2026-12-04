@@ -24,6 +24,7 @@ from spyglass.spikesorting.v2._core.recipe_catalog import (
     HIPPOCAMPUS_PREPROC,
     waveform_params_for_preprocessing,
 )
+from tests.spikesorting.v2._ingest_helpers import foreign_key_checks_off
 from tests.spikesorting.v2._required_data import skip_unless_fixtures_required
 
 
@@ -59,7 +60,6 @@ def _planted_source_sort(
     single-recording and concat sources. ``trace_table``, when given, also
     gets a stub row.
     """
-    import datajoint as dj
 
     from spyglass.spikesorting.v2._core.selection_identity import (
         deterministic_id,
@@ -84,9 +84,7 @@ def _planted_source_sort(
         id_value,
         preprocessing_params_name=preproc_name,
     )
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         selection_table.insert1(row, allow_direct_insert=True)
         if trace_table is not None:
             trace_table.insert1(
@@ -102,19 +100,14 @@ def _planted_source_sort(
             },
             allow_direct_insert=True,
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
     try:
         yield sid
     finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             (SortingSelection & {"sorting_id": sid}).delete_quick()
             if trace_table is not None:
                 (trace_table & {id_attr: id_value}).delete_quick()
             (selection_table & {id_attr: id_value}).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
 
 
 # --------------------------------------------------------------------------- #

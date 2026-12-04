@@ -10,9 +10,74 @@ import filecmp
 import inspect
 import os
 import shutil
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
+
+
+@contextmanager
+def foreign_key_checks_off():
+    """Turn MySQL foreign-key checks off on ``dj.conn()`` for the block.
+
+    Lets a test plant or drop rows whose parents it never builds.
+    """
+    import datajoint as dj
+
+    conn = dj.conn()
+    conn.query("SET FOREIGN_KEY_CHECKS=0")
+    try:
+        yield
+    finally:
+        conn.query("SET FOREIGN_KEY_CHECKS=1")
+
+
+def _plant_fake_recording(recording_id, nwb_file_name, sampling_frequency):
+    """Insert a minimal ``Recording`` and ``RecordingSelection`` pair with FK
+    checks off.
+
+    Sets only the scalar fields the guards under test read, with no real
+    populate. Returns the ``recording_id``.
+    """
+    from spyglass.spikesorting.v2.recording import Recording, RecordingSelection
+
+    with foreign_key_checks_off():
+        RecordingSelection.insert1(
+            {
+                "recording_id": recording_id,
+                "nwb_file_name": nwb_file_name,
+                "sort_group_id": 0,
+                "interval_list_name": "raw data valid times",
+                "preprocessing_params_name": "default",
+                "team_name": "v2_a25_team",
+                "recording_input_hash": "0" * 64,
+            },
+            allow_direct_insert=True,
+        )
+        Recording.insert1(
+            {
+                "recording_id": recording_id,
+                "analysis_file_name": "a25_fake.nwb",
+                "electrical_series_path": "/fake/es",
+                "object_id": "a25-fake-object-id",
+                "n_channels": 4,
+                "sampling_frequency": sampling_frequency,
+                "duration_s": 60.0,
+                "n_samples": 1800000,
+                "content_hash": "0" * 64,
+            },
+            allow_direct_insert=True,
+        )
+    return recording_id
+
+
+def _drop_fake_recording(recording_id):
+    """Tear down a ``_plant_fake_recording`` pair (parts-first)."""
+    from spyglass.spikesorting.v2.recording import Recording, RecordingSelection
+
+    with foreign_key_checks_off():
+        (Recording & {"recording_id": recording_id}).delete_quick()
+        (RecordingSelection & {"recording_id": recording_id}).delete_quick()
 
 
 def copy_and_insert_nwb(
@@ -822,9 +887,7 @@ def _plant_concat_sorting_selection(sid):
     )
 
     SorterParameters.insert_default()
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         # dj.Table.insert bypasses SelectionMasterInsertGuard.
         dj.Table.insert(
             SortingSelection(),
@@ -837,8 +900,6 @@ def _plant_concat_sorting_selection(sid):
                 }
             ],
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
 
 def load_effective_recording(traces, **mask_kwargs):

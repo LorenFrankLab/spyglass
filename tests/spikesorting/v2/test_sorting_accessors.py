@@ -9,69 +9,14 @@ from spyglass.spikesorting.v2._core.recipe_catalog import (
     CORTEX_DISPLAY_WAVEFORMS,
 )
 from tests.spikesorting.v2._ingest_helpers import (
+    _drop_fake_recording,
     _plant_concat_sorting_selection,
+    _plant_fake_recording,
+    foreign_key_checks_off,
 )
 
 # populated_sorting uses the 'default' preprocessing recipe -> cortex display.
 _DISPLAY = CORTEX_DISPLAY_WAVEFORMS
-
-
-def _plant_fake_recording(recording_id, nwb_file_name, sampling_frequency):
-    """Insert a minimal ``Recording`` + ``RecordingSelection`` pair via the
-    FK-checks-off bypass (the right scalar fields for the guards under test,
-    no real populate). Returns the ``recording_id``.
-    """
-    import datajoint as dj
-
-    from spyglass.spikesorting.v2.recording import Recording, RecordingSelection
-
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
-        RecordingSelection.insert1(
-            {
-                "recording_id": recording_id,
-                "nwb_file_name": nwb_file_name,
-                "sort_group_id": 0,
-                "interval_list_name": "raw data valid times",
-                "preprocessing_params_name": "default",
-                "team_name": "v2_a25_team",
-                "recording_input_hash": "0" * 64,
-            },
-            allow_direct_insert=True,
-        )
-        Recording.insert1(
-            {
-                "recording_id": recording_id,
-                "analysis_file_name": "a25_fake.nwb",
-                "electrical_series_path": "/fake/es",
-                "object_id": "a25-fake-object-id",
-                "n_channels": 4,
-                "sampling_frequency": sampling_frequency,
-                "duration_s": 60.0,
-                "n_samples": 1800000,
-                "content_hash": "0" * 64,
-            },
-            allow_direct_insert=True,
-        )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
-    return recording_id
-
-
-def _drop_fake_recording(recording_id):
-    """Tear down a ``_plant_fake_recording`` pair (parts-first)."""
-    import datajoint as dj
-
-    from spyglass.spikesorting.v2.recording import Recording, RecordingSelection
-
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
-        (Recording & {"recording_id": recording_id}).delete_quick()
-        (RecordingSelection & {"recording_id": recording_id}).delete_quick()
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
 
 @pytest.mark.usefixtures("dj_conn")
@@ -140,7 +85,6 @@ def test_sorting_get_unit_brain_regions_concat_anchor_member_df(
     import datetime as dt
     import uuid
 
-    import datajoint as dj
     import pandas as pd
 
     from spyglass.spikesorting.v2.sorting import Sorting, SortingSelection
@@ -150,9 +94,7 @@ def test_sorting_get_unit_brain_regions_concat_anchor_member_df(
 
     sid = uuid.uuid4()
     _plant_concat_sorting_selection(sid)
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         Sorting.insert1(
             {
                 "sorting_id": sid,
@@ -169,8 +111,6 @@ def test_sorting_get_unit_brain_regions_concat_anchor_member_df(
         )
         unit_row = {**template_unit, "sorting_id": sid, "unit_id": 0}
         Sorting.Unit.insert1(unit_row, allow_direct_insert=True)
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     try:
         result = Sorting().get_unit_brain_regions(
@@ -182,12 +122,9 @@ def test_sorting_get_unit_brain_regions_concat_anchor_member_df(
         assert len(result) == 1, "anchor-member df should carry the one unit"
         assert (result["region_resolution"] == "anchor_member").all()
     finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             (Sorting.Unit & {"sorting_id": sid}).delete_quick()
             (Sorting & {"sorting_id": sid}).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
         (SortingSelection & {"sorting_id": sid}).delete(safemode=False)
 
 
@@ -224,8 +161,6 @@ def test_sorting_selection_rejects_cross_recording_artifact_detection_source():
     """
     import uuid
 
-    import datajoint as dj
-
     from spyglass.spikesorting.v2.artifact import (
         RecordingArtifactDetection,
         RecordingArtifactSelection,
@@ -242,9 +177,7 @@ def test_sorting_selection_rejects_cross_recording_artifact_detection_source():
         uuid.uuid4(), "session_cross_artifact_.nwb", 30000.0
     )
     artifact_detection_id = uuid.uuid4()
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         RecordingArtifactSelection.insert1(
             {
                 "artifact_detection_id": artifact_detection_id,
@@ -257,8 +190,6 @@ def test_sorting_selection_rejects_cross_recording_artifact_detection_source():
             {"artifact_detection_id": artifact_detection_id},
             allow_direct_insert=True,
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     try:
         SorterParameters.insert_default()
@@ -284,8 +215,7 @@ def test_sorting_selection_rejects_cross_recording_artifact_detection_source():
             == 0
         )
     finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             (SortingSelection & {"recording_id": rid_sort}).delete_quick()
             (
                 RecordingArtifactDetection
@@ -295,8 +225,6 @@ def test_sorting_selection_rejects_cross_recording_artifact_detection_source():
                 RecordingArtifactSelection
                 & {"artifact_detection_id": artifact_detection_id}
             ).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
         _drop_fake_recording(rid_sort)
         _drop_fake_recording(rid_artifact)
 
@@ -308,8 +236,6 @@ def test_get_sorting_zero_unit_returns_empty_numpysorting(populated_sorting):
     """
     import datetime as dt
     import uuid
-
-    import datajoint as dj
 
     from spyglass.spikesorting.v2.sorting import (
         SorterParameters,
@@ -331,9 +257,7 @@ def test_get_sorting_zero_unit_returns_empty_numpysorting(populated_sorting):
         },
         allow_direct_insert=True,
     )
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         Sorting.insert1(
             {
                 "sorting_id": sid,
@@ -348,19 +272,14 @@ def test_get_sorting_zero_unit_returns_empty_numpysorting(populated_sorting):
             },
             allow_direct_insert=True,
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     try:
         sorting = Sorting().get_sorting({"sorting_id": sid})
         assert len(sorting.unit_ids) == 0
         assert sorting.get_num_segments() == 1
     finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             (Sorting & {"sorting_id": sid}).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
         (SortingSelection & {"sorting_id": sid}).delete(safemode=False)
 
 

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.spikesorting.v2._ingest_helpers import foreign_key_checks_off
+
 _SMOKE = (
     Path(__file__).resolve().parent / "fixtures" / "mearec_polymer_smoke.nwb"
 )
@@ -485,9 +487,7 @@ def test_get_merge_id_distinguishes_unregistered_from_corrupt(dj_conn):
     # reachable via a raw insert bypassing insert_detection).
     art_id = uuid.uuid4()
     planted_merge_ids = []
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         for _ in range(2):
             mid = uuid.uuid4()
             planted_merge_ids.append(mid)
@@ -499,24 +499,19 @@ def test_get_merge_id_distinguishes_unregistered_from_corrupt(dj_conn):
                 ArtifactDetectionOutput.RecordingArtifactDetection(),
                 [{"merge_id": mid, "artifact_detection_id": art_id}],
             )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
     try:
         with pytest.raises(SchemaBypassError, match="corrupt duplicate"):
             ArtifactDetectionOutput.get_merge_id(
                 {"artifact_detection_id": art_id}
             )
     finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             (
                 ArtifactDetectionOutput.RecordingArtifactDetection
                 & {"artifact_detection_id": art_id}
             ).delete_quick()
             for mid in planted_merge_ids:
                 (ArtifactDetectionOutput & {"merge_id": mid}).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
 
 
 def test_get_merge_id_cross_part_duplicate_raises(dj_conn):
@@ -534,9 +529,7 @@ def test_get_merge_id_cross_part_duplicate_raises(dj_conn):
     art_id = uuid.uuid4()
     rec_mid = uuid.uuid4()
     shared_mid = uuid.uuid4()
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         # Same id in different source parts, each under its own master (raw
         # insert only).
         dj.Table.insert(
@@ -554,16 +547,13 @@ def test_get_merge_id_cross_part_duplicate_raises(dj_conn):
             ArtifactDetectionOutput.SharedArtifactDetection(),
             [{"merge_id": shared_mid, "artifact_detection_id": art_id}],
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
     try:
         with pytest.raises(SchemaBypassError, match="cross-part"):
             ArtifactDetectionOutput.get_merge_id(
                 {"artifact_detection_id": art_id}
             )
     finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             for part in (
                 ArtifactDetectionOutput.RecordingArtifactDetection,
                 ArtifactDetectionOutput.SharedArtifactDetection,
@@ -571,8 +561,6 @@ def test_get_merge_id_cross_part_duplicate_raises(dj_conn):
                 (part & {"artifact_detection_id": art_id}).delete_quick()
             for mid in (rec_mid, shared_mid):
                 (ArtifactDetectionOutput & {"merge_id": mid}).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
 
 
 @pytest.mark.parametrize(
@@ -596,12 +584,8 @@ def test_generic_merge_methods_resolve_each_part(dj_conn, part_name):
     source_cls = getattr(artifact, part_name)
     part = getattr(ArtifactDetectionOutput, part_name)
     key = {"artifact_detection_id": uuid.uuid4()}
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         dj.Table.insert(source_cls(), [key], allow_direct_insert=True)
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
     output = ArtifactDetectionOutput()
     try:
         ArtifactDetectionOutput.insert_detection(key)
@@ -622,15 +606,12 @@ def test_generic_merge_methods_resolve_each_part(dj_conn, part_name):
             merge_key
         ) == (key["artifact_detection_id"])
     finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             merge_ids = (part & key).fetch("merge_id")
             (part & key).delete_quick()
             for mid in merge_ids:
                 (output & {"merge_id": mid}).delete_quick()
             (source_cls & key).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
 
 
 def test_insert_selection_links_artifact_in_ambient_transaction(

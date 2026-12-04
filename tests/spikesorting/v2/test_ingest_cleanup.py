@@ -5,7 +5,10 @@ import uuid
 import numpy as np
 import pytest
 
-from tests.spikesorting.v2._ingest_helpers import _clean_session_v2
+from tests.spikesorting.v2._ingest_helpers import (
+    _clean_session_v2,
+    foreign_key_checks_off,
+)
 
 
 @pytest.fixture
@@ -60,8 +63,7 @@ def isolated_interval_owners(dj_conn):
     ]
 
     try:
-        dj_conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             for recording_id, session in zip(recordings, sessions):
                 RecordingSelection.insert1(
                     {
@@ -157,8 +159,6 @@ def isolated_interval_owners(dj_conn):
                     },
                 ]
             )
-        finally:
-            dj_conn.query("SET FOREIGN_KEY_CHECKS=1")
         yield {
             "target": sessions[0],
             "survivor": sessions[1],
@@ -171,8 +171,7 @@ def isolated_interval_owners(dj_conn):
         }
     finally:
         # Teardown does not use the helper under test.
-        dj_conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             for table in (
                 RecordingArtifactDetection.RemovedInterval,
                 SharedArtifactDetection.RemovedInterval,
@@ -188,8 +187,6 @@ def isolated_interval_owners(dj_conn):
             (Recording & recording_keys).delete_quick()
             (RecordingSelection & recording_keys).delete_quick()
             (IntervalList & interval_keys).delete_quick()
-        finally:
-            dj_conn.query("SET FOREIGN_KEY_CHECKS=1")
 
 
 @pytest.mark.database

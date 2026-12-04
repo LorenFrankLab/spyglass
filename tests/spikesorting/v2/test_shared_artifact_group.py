@@ -9,67 +9,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tests.spikesorting.v2._ingest_helpers import _synthetic_artifact_recording
-
-
-def _plant_fake_recording(recording_id, nwb_file_name, sampling_frequency):
-    """Insert a minimal ``Recording`` and ``RecordingSelection`` pair with FK
-    checks off.
-
-    Sets only the ``nwb_file_name`` and ``sampling_frequency`` the
-    create_group guards read. Returns the ``recording_id``.
-    """
-    import datajoint as dj
-
-    from spyglass.spikesorting.v2.recording import Recording, RecordingSelection
-
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
-        RecordingSelection.insert1(
-            {
-                "recording_id": recording_id,
-                "nwb_file_name": nwb_file_name,
-                "sort_group_id": 0,
-                "interval_list_name": "raw data valid times",
-                "preprocessing_params_name": "default",
-                "team_name": "v2_a25_team",
-                "recording_input_hash": "0" * 64,
-            },
-            allow_direct_insert=True,
-        )
-        Recording.insert1(
-            {
-                "recording_id": recording_id,
-                "analysis_file_name": "a25_fake.nwb",
-                "electrical_series_path": "/fake/es",
-                "object_id": "a25-fake-object-id",
-                "n_channels": 4,
-                "sampling_frequency": sampling_frequency,
-                "duration_s": 60.0,
-                "n_samples": 1800000,
-                "content_hash": "0" * 64,
-            },
-            allow_direct_insert=True,
-        )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
-    return recording_id
-
-
-def _drop_fake_recording(recording_id):
-    """Tear down a ``_plant_fake_recording`` pair (parts-first)."""
-    import datajoint as dj
-
-    from spyglass.spikesorting.v2.recording import Recording, RecordingSelection
-
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
-        (Recording & {"recording_id": recording_id}).delete_quick()
-        (RecordingSelection & {"recording_id": recording_id}).delete_quick()
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
+from tests.spikesorting.v2._ingest_helpers import (
+    _drop_fake_recording,
+    _plant_fake_recording,
+    _synthetic_artifact_recording,
+    foreign_key_checks_off,
+)
 
 
 class _FakeRecording:
@@ -270,8 +215,6 @@ def test_artifact_detection_delete_tolerates_already_gone_interval_list():
     """
     import uuid
 
-    import datajoint as dj
-
     from spyglass.common import IntervalList
     from spyglass.spikesorting.v2.artifact import (
         RecordingArtifactDetection,
@@ -286,9 +229,7 @@ def test_artifact_detection_delete_tolerates_already_gone_interval_list():
     aid = uuid.uuid4()
     params_name = "v2_a25_delete_params"
     ilist_name = artifact_detection_interval_list_name(aid)
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         RecordingArtifactSelection.insert1(
             {
                 "artifact_detection_id": aid,
@@ -316,13 +257,10 @@ def test_artifact_detection_delete_tolerates_already_gone_interval_list():
                 "interval_list_name": ilist_name,
             }
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     try:
         # Delete the IntervalList row out of band, keeping the ownership part.
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             (
                 IntervalList
                 & {
@@ -330,8 +268,6 @@ def test_artifact_detection_delete_tolerates_already_gone_interval_list():
                     "interval_list_name": ilist_name,
                 }
             ).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
 
         # Must not raise.
         (RecordingArtifactDetection & {"artifact_detection_id": aid}).delete(
@@ -342,16 +278,13 @@ def test_artifact_detection_delete_tolerates_already_gone_interval_list():
             == 0
         )
     finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             (
                 RecordingArtifactDetection & {"artifact_detection_id": aid}
             ).delete_quick()
             (
                 RecordingArtifactSelection & {"artifact_detection_id": aid}
             ).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
         _drop_fake_recording(rec_id)
 
 
@@ -362,8 +295,6 @@ def test_artifact_detection_delete_refuses_master_without_part_rows():
     ownership, and leaves the master in place."""
     import uuid
 
-    import datajoint as dj
-
     from spyglass.spikesorting.v2.artifact import (
         RecordingArtifactDetection,
         RecordingArtifactSelection,
@@ -372,9 +303,7 @@ def test_artifact_detection_delete_refuses_master_without_part_rows():
     nwb = "ownership_nopart_session_.nwb"
     rec_id = _plant_fake_recording(uuid.uuid4(), nwb, 30000.0)
     aid = uuid.uuid4()
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         RecordingArtifactSelection.insert1(
             {
                 "artifact_detection_id": aid,
@@ -386,8 +315,6 @@ def test_artifact_detection_delete_refuses_master_without_part_rows():
         RecordingArtifactDetection.insert1(
             {"artifact_detection_id": aid}, allow_direct_insert=True
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     try:
         with pytest.raises(ValueError, match="Refusing to guess"):
@@ -399,16 +326,13 @@ def test_artifact_detection_delete_refuses_master_without_part_rows():
             == 1
         )
     finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             (
                 RecordingArtifactDetection & {"artifact_detection_id": aid}
             ).delete_quick()
             (
                 RecordingArtifactSelection & {"artifact_detection_id": aid}
             ).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
         _drop_fake_recording(rec_id)
 
 
@@ -421,8 +345,6 @@ def test_shared_group_membership_is_fixed_and_frozen(monkeypatch):
     detection's inputs nor the coverage check.
     """
     import uuid
-
-    import datajoint as dj
 
     from spyglass.spikesorting.v2._storage.nwb import StoredTraces
     from spyglass.spikesorting.v2.artifact import (
@@ -458,71 +380,74 @@ def test_shared_group_membership_is_fixed_and_frozen(monkeypatch):
             f"/fake/{key['recording_id']}.nwb", "/fake/es", "0" * 64
         ),
     )
-    conn = dj.conn()
     art_pk = None
-    # The planted session has no Session row.
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
     try:
-        SharedArtifactGroup.create_group(
-            session,
-            group_key["shared_artifact_group_name"],
-            [{"recording_id": rid_a}, {"recording_id": rid_b}],
-        )
-        # The same members again is a no-op; other members are refused.
-        SharedArtifactGroup.create_group(
-            session,
-            group_key["shared_artifact_group_name"],
-            [{"recording_id": rid_b}, {"recording_id": rid_a}],
-        )
-        with pytest.raises(ValueError, match="exists with other members"):
+        # The planted session has no Session row.
+        with foreign_key_checks_off():
             SharedArtifactGroup.create_group(
                 session,
                 group_key["shared_artifact_group_name"],
-                [{"recording_id": rid} for rid in (rid_a, rid_b, rid_c)],
+                [{"recording_id": rid_a}, {"recording_id": rid_b}],
             )
-        with pytest.raises(UnsupportedDirectInsertError, match="create_group"):
+            # The same members again is a no-op; other members are refused.
+            SharedArtifactGroup.create_group(
+                session,
+                group_key["shared_artifact_group_name"],
+                [{"recording_id": rid_b}, {"recording_id": rid_a}],
+            )
+            with pytest.raises(ValueError, match="exists with other members"):
+                SharedArtifactGroup.create_group(
+                    session,
+                    group_key["shared_artifact_group_name"],
+                    [{"recording_id": rid} for rid in (rid_a, rid_b, rid_c)],
+                )
+            with pytest.raises(
+                UnsupportedDirectInsertError, match="create_group"
+            ):
+                SharedArtifactGroup.Member.insert1(
+                    {**group_key, "recording_id": rid_c}
+                )
+            with pytest.raises(
+                UnsupportedDirectInsertError, match="create_group"
+            ):
+                SharedArtifactGroup.insert1(
+                    {**group_key, "shared_artifact_group_name": "v2_other"}
+                )
+            with pytest.raises(ImmutableRowError):
+                SharedArtifactGroup().update1(group_key)
+
+            art_pk = SharedArtifactSelection.insert_selection(
+                {**group_key, "artifact_detection_params_name": "default"}
+            )
+            frozen = {str(rid_a), str(rid_b)}
+            assert {
+                str(r)
+                for r in (SharedArtifactSelection.Member & art_pk).fetch(
+                    "recording_id"
+                )
+            } == frozen
+
+            # A maintenance bypass adds a member after the selection.
             SharedArtifactGroup.Member.insert1(
-                {**group_key, "recording_id": rid_c}
+                {**group_key, "recording_id": rid_c}, allow_direct_insert=True
             )
-        with pytest.raises(UnsupportedDirectInsertError, match="create_group"):
-            SharedArtifactGroup.insert1(
-                {**group_key, "shared_artifact_group_name": "v2_other"}
-            )
-        with pytest.raises(ImmutableRowError):
-            SharedArtifactGroup().update1(group_key)
-
-        art_pk = SharedArtifactSelection.insert_selection(
-            {**group_key, "artifact_detection_params_name": "default"}
-        )
-        frozen = {str(rid_a), str(rid_b)}
-        assert {
-            str(r)
-            for r in (SharedArtifactSelection.Member & art_pk).fetch(
-                "recording_id"
-            )
-        } == frozen
-
-        # A maintenance bypass adds a member after the selection.
-        SharedArtifactGroup.Member.insert1(
-            {**group_key, "recording_id": rid_c}, allow_direct_insert=True
-        )
-        fetched = SharedArtifactDetection().make_fetch(art_pk)
-        assert set(fetched.member_recording_ids) == frozen
-        SharedArtifactDetection.insert1(art_pk, allow_direct_insert=True)
-        for rid in (rid_a, rid_b):
-            assert_artifact_detection_covers_recording(
-                recording_id=rid,
-                artifact_detection_id=art_pk["artifact_detection_id"],
-                caller="test",
-            )
-        with pytest.raises(ValueError, match="do not include"):
-            assert_artifact_detection_covers_recording(
-                recording_id=rid_c,
-                artifact_detection_id=art_pk["artifact_detection_id"],
-                caller="test",
-            )
+            fetched = SharedArtifactDetection().make_fetch(art_pk)
+            assert set(fetched.member_recording_ids) == frozen
+            SharedArtifactDetection.insert1(art_pk, allow_direct_insert=True)
+            for rid in (rid_a, rid_b):
+                assert_artifact_detection_covers_recording(
+                    recording_id=rid,
+                    artifact_detection_id=art_pk["artifact_detection_id"],
+                    caller="test",
+                )
+            with pytest.raises(ValueError, match="do not include"):
+                assert_artifact_detection_covers_recording(
+                    recording_id=rid_c,
+                    artifact_detection_id=art_pk["artifact_detection_id"],
+                    caller="test",
+                )
     finally:
-        try:
+        with foreign_key_checks_off():
             if art_pk is not None:
                 for table in (
                     SharedArtifactDetection,
@@ -532,8 +457,6 @@ def test_shared_group_membership_is_fixed_and_frozen(monkeypatch):
                     (table & art_pk).delete_quick()
             (SharedArtifactGroup.Member & group_key).delete_quick()
             (SharedArtifactGroup & group_key).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
         for rid in (rid_a, rid_b, rid_c):
             _drop_fake_recording(rid)
 

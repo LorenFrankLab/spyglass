@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from tests.spikesorting.v2._concat_helpers import select_unmasked_concat
+from tests.spikesorting.v2._ingest_helpers import foreign_key_checks_off
 from tests.spikesorting.v2._sorter_stub import plant_sorter
 
 logger = logging.getLogger(__name__)
@@ -925,9 +926,7 @@ def test_concat_with_artifact_id_revalidated_at_compute(dj_conn):
     art_id = uuid.uuid4()
     art_merge_id = uuid.uuid4()
     concat_id = uuid.uuid4()
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         from spyglass.spikesorting.v2.artifact import (
             RecordingArtifactDetection,
         )
@@ -963,15 +962,12 @@ def test_concat_with_artifact_id_revalidated_at_compute(dj_conn):
             },
             allow_direct_insert=True,
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     try:
         with pytest.raises(SchemaBypassError, match="concat source"):
             Sorting().make_fetch({"sorting_id": sid})
     finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             (SortingSelection & {"sorting_id": sid}).delete_quick()
             (
                 ArtifactDetectionOutput.RecordingArtifactDetection
@@ -983,8 +979,6 @@ def test_concat_with_artifact_id_revalidated_at_compute(dj_conn):
             (
                 RecordingArtifactDetection & {"artifact_detection_id": art_id}
             ).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
 
 
 # ---------- ConcatenatedRecording.make / get_recording -------------------

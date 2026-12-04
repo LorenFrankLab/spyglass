@@ -9,6 +9,7 @@ from spyglass.spikesorting.v2._core.observed_time import OBSERVATION_VERSION
 from spyglass.spikesorting.v2._core.recipe_catalog import (
     CORTEX_DISPLAY_WAVEFORMS,
 )
+from tests.spikesorting.v2._ingest_helpers import foreign_key_checks_off
 
 # The 'default' preprocessing recipe maps to the cortex display recipe,
 # which keys the analyzer cache folder.
@@ -334,8 +335,6 @@ def test_get_analyzer_zero_unit_raises_before_path_lookup():
     import datetime as dt
     import uuid
 
-    import datajoint as dj
-
     from spyglass.spikesorting.v2.exceptions import ZeroUnitAnalyzerError
     from spyglass.spikesorting.v2.sorting import (
         SorterParameters,
@@ -347,9 +346,7 @@ def test_get_analyzer_zero_unit_raises_before_path_lookup():
     sid = uuid.uuid4()
 
     # The guard never reads the file or the source, so their FKs are bypassed.
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         SortingSelection.insert1(
             {
                 "sorting_id": sid,
@@ -373,8 +370,6 @@ def test_get_analyzer_zero_unit_raises_before_path_lookup():
             },
             allow_direct_insert=True,
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     try:
         with pytest.raises(ZeroUnitAnalyzerError):
@@ -389,8 +384,6 @@ def test_zero_unit_sort_inventory_status_and_recompute_match():
     and its analyzer recompute is trivially matched."""
     import datetime as dt
     import uuid
-
-    import datajoint as dj
 
     from spyglass.spikesorting.v2.recompute import (
         SortingAnalyzerRecompute,
@@ -409,9 +402,7 @@ def test_zero_unit_sort_inventory_status_and_recompute_match():
     sid = uuid.uuid4()
     # No file or source is read for a zero-unit sort, so their FKs are
     # bypassed.
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         SortingSelection.insert1(
             {
                 "sorting_id": sid,
@@ -433,8 +424,6 @@ def test_zero_unit_sort_inventory_status_and_recompute_match():
             },
             allow_direct_insert=True,
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     key = {"sorting_id": sid, "waveform_params_name": _DISPLAY}
     try:
@@ -747,8 +736,6 @@ def _insert_bypassed_sorting_row(sid, *, n_units):
     import datetime as dt
     import uuid
 
-    import datajoint as dj
-
     from spyglass.spikesorting.v2.sorting import (
         AnalyzerWaveformParameters,
         SorterParameters,
@@ -758,9 +745,7 @@ def _insert_bypassed_sorting_row(sid, *, n_units):
 
     SorterParameters.insert_default()
     AnalyzerWaveformParameters.insert_default()
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         SortingSelection.insert1(
             {
                 "sorting_id": sid,
@@ -784,8 +769,6 @@ def _insert_bypassed_sorting_row(sid, *, n_units):
             },
             allow_direct_insert=True,
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
 
 def _insert_bypassed_root_curation(sid, *, parent_curation_id=-1):
@@ -845,13 +828,10 @@ def test_curation_health_report_is_scoped_to_sorting(dj_conn):
     try:
         for sid in sort_ids:
             _insert_bypassed_sorting_row(sid, n_units=1)
-            dj_conn.query("SET FOREIGN_KEY_CHECKS=0")
-            try:
+            with foreign_key_checks_off():
                 # An administrative bypass can leave a missing parent. Each
                 # sort gets an orphan so filtering must happen in the audit.
                 _insert_bypassed_root_curation(sid, parent_curation_id=99)
-            finally:
-                dj_conn.query("SET FOREIGN_KEY_CHECKS=1")
             strays[sid] = [
                 analyzer_path(sid, "unused_health_test_recipe"),
                 curation_analyzer_path(
@@ -982,8 +962,6 @@ def test_find_orphaned_analyzer_folders_retains_referenced_metric(dj_conn):
     import shutil
     import uuid
 
-    import datajoint as dj
-
     from spyglass.spikesorting.v2._storage.analyzer_cache import analyzer_path
     from spyglass.spikesorting.v2.metric_curation import (
         CurationEvaluationSelection,
@@ -1003,10 +981,8 @@ def test_find_orphaned_analyzer_folders_retains_referenced_metric(dj_conn):
 
     # The reference collector joins the selection to its CurationV2, so a
     # raw-namespace root curation must exist.
-    conn = dj.conn()
     ceid = uuid.uuid4()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         _insert_bypassed_root_curation(sid)
         CurationEvaluationSelection.insert1(
             {
@@ -1022,8 +998,6 @@ def test_find_orphaned_analyzer_folders_retains_referenced_metric(dj_conn):
             },
             allow_direct_insert=True,
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     try:
         report = Sorting.find_orphaned_analyzer_folders(dry_run=True)
@@ -1039,8 +1013,7 @@ def test_find_orphaned_analyzer_folders_retains_referenced_metric(dj_conn):
     finally:
         for folder in (display_folder, referenced, unreferenced):
             shutil.rmtree(folder, ignore_errors=True)
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             (
                 CurationEvaluationSelection & {"curation_evaluation_id": ceid}
             ).delete_quick()
@@ -1050,8 +1023,6 @@ def test_find_orphaned_analyzer_folders_retains_referenced_metric(dj_conn):
             (CurationV2 & {"sorting_id": sid}).delete_quick()
             (Sorting.Unit & {"sorting_id": sid}).delete_quick()
             (SortingSelection & {"sorting_id": sid}).delete(safemode=False)
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
 
 
 def test_analyzer_recompute_separates_recipes(dj_conn):
@@ -1063,8 +1034,6 @@ def test_analyzer_recompute_separates_recipes(dj_conn):
     - a skip-PC selection's metric recipe is not enumerated.
     """
     import uuid
-
-    import datajoint as dj
 
     from spyglass.spikesorting.v2 import recompute as rc
     from spyglass.spikesorting.v2.metric_curation import (
@@ -1080,9 +1049,7 @@ def test_analyzer_recompute_separates_recipes(dj_conn):
     _insert_bypassed_sorting_row(sid_pc, n_units=3)  # display = _DISPLAY
     _insert_bypassed_sorting_row(sid_skip, n_units=3)  # display = _DISPLAY
     ceid_pc, ceid_skip = uuid.uuid4(), uuid.uuid4()
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         CurationEvaluationSelection.insert1(
             {
                 "curation_evaluation_id": ceid_pc,
@@ -1111,8 +1078,6 @@ def test_analyzer_recompute_separates_recipes(dj_conn):
             },
             allow_direct_insert=True,
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     try:
         key_source = rc.SortingAnalyzerVersions().key_source
@@ -1134,8 +1099,7 @@ def test_analyzer_recompute_separates_recipes(dj_conn):
         }, pc_recipes
         assert skip_recipes == {_DISPLAY}, skip_recipes
     finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             (
                 CurationEvaluationSelection
                 & [
@@ -1147,8 +1111,6 @@ def test_analyzer_recompute_separates_recipes(dj_conn):
                 SortingSelection
                 & [{"sorting_id": sid_pc}, {"sorting_id": sid_skip}]
             ).delete(safemode=False)
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
 
 
 def test_find_orphaned_analyzer_folders_zero_unit_carveout(dj_conn):

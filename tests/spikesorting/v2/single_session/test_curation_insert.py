@@ -7,7 +7,10 @@ import uuid
 import pytest
 
 from tests.spikesorting.v2.single_session._helpers import _clear_curations
-from tests.spikesorting.v2._ingest_helpers import matched_unit_ids
+from tests.spikesorting.v2._ingest_helpers import (
+    foreign_key_checks_off,
+    matched_unit_ids,
+)
 from tests.spikesorting.v2._required_data import skip_unless_fixtures_required
 
 
@@ -910,8 +913,6 @@ def test_curation_get_unit_brain_regions_concat_raises():
     """
     import uuid
 
-    import datajoint as dj
-
     from spyglass.spikesorting.v2.curation import CurationV2
     from spyglass.spikesorting.v2.exceptions import (
         ConcatBrainRegionAmbiguousError,
@@ -923,9 +924,7 @@ def test_curation_get_unit_brain_regions_concat_raises():
 
     SorterParameters.insert_default()
     sid = uuid.uuid4()
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         SortingSelection.insert1(
             {
                 "sorting_id": sid,
@@ -935,8 +934,6 @@ def test_curation_get_unit_brain_regions_concat_raises():
             },
             allow_direct_insert=True,
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     try:
         with pytest.raises(ConcatBrainRegionAmbiguousError):
@@ -960,7 +957,6 @@ def test_curation_get_unit_brain_regions_concat_anchor_member_df(
     import datetime as dt
     import uuid
 
-    import datajoint as dj
     import pandas as pd
 
     from spyglass.spikesorting.v2.curation import CurationV2
@@ -978,9 +974,7 @@ def test_curation_get_unit_brain_regions_concat_anchor_member_df(
 
     SorterParameters.insert_default()
     sid = uuid.uuid4()
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         SortingSelection.insert1(
             {
                 "sorting_id": sid,
@@ -1021,8 +1015,6 @@ def test_curation_get_unit_brain_regions_concat_anchor_member_df(
             {**unit_fields, "sorting_id": sid, "curation_id": 0, "unit_id": 0},
             allow_direct_insert=True,
         )
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     try:
         result = CurationV2().get_unit_brain_regions(
@@ -1034,13 +1026,10 @@ def test_curation_get_unit_brain_regions_concat_anchor_member_df(
         assert len(result) == 1, "anchor-member df should carry the one unit"
         assert (result["region_resolution"] == "anchor_member").all()
     finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=0")
-        try:
+        with foreign_key_checks_off():
             (CurationV2.Unit & {"sorting_id": sid}).delete_quick()
             (CurationV2 & {"sorting_id": sid}).delete_quick()
             (Sorting & {"sorting_id": sid}).delete_quick()
-        finally:
-            conn.query("SET FOREIGN_KEY_CHECKS=1")
         (SortingSelection & {"sorting_id": sid}).delete(safemode=False)
 
 

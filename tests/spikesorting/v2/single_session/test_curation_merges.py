@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from tests.spikesorting.v2._ingest_helpers import _clean_session_v2
+from tests.spikesorting.v2._ingest_helpers import (
+    _clean_session_v2,
+    foreign_key_checks_off,
+)
 from tests.spikesorting.v2._sorter_stub import plant_sorter
 from tests.spikesorting.v2.single_session._helpers import (
     _clear_curations,
@@ -1061,7 +1064,6 @@ def test_insert_curation_rejects_merge_group_overlap(populated_sorting):
     The smoke sort has one unit, so a second ``Sorting.Unit`` row is
     planted; validation raises before any spike train is read.
     """
-    import datajoint as dj
 
     from spyglass.spikesorting.v2.curation import CurationV2
     from spyglass.spikesorting.v2.sorting import Sorting
@@ -1075,12 +1077,8 @@ def test_insert_curation_rejects_merge_group_overlap(populated_sorting):
     # ``u0 + 1`` could collide with an existing unit id.
     u1 = max(existing) + 1
     planted = {**real_unit, "unit_id": u1}
-    conn = dj.conn()
-    conn.query("SET FOREIGN_KEY_CHECKS=0")
-    try:
+    with foreign_key_checks_off():
         Sorting.Unit.insert1(planted, allow_direct_insert=True)
-    finally:
-        conn.query("SET FOREIGN_KEY_CHECKS=1")
 
     try:
         # u0 (and u1) appear in both groups -> overlap.
