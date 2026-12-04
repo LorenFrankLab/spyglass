@@ -283,17 +283,45 @@ def test_v2_tables_inherit_spyglass_mixin_first():
     assert exceptions == _MIXIN_FIRST_EXCEPTIONS
 
 
+def _calls_super(func, name: str) -> bool:
+    """Whether ``func`` calls ``super().<name>``, so it shadows nothing."""
+    import inspect
+    import textwrap
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(func)))
+    return any(
+        isinstance(node, ast.Attribute)
+        and node.attr == name
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "super"
+        for node in ast.walk(tree)
+    )
+
+
 def test_mixins_after_spyglass_mixin_define_nothing_it_defines():
-    """The mixins placed after ``SpyglassMixin`` are not shadowed by it."""
+    """The mixins placed after ``SpyglassMixin`` are not shadowed by it.
+
+    A name every ``SpyglassMixin`` definition passes on with ``super()``
+    (``BaseMixin.insert``) reaches the later mixin, so it may repeat it.
+    """
     from spyglass.utils.dj_mixin import SpyglassMixin
 
+    definitions = {}
+    for cls in SpyglassMixin.__mro__:
+        if cls is object:
+            continue
+        for name, value in vars(cls).items():
+            if not name.startswith("__"):
+                definitions.setdefault(name, []).append(value)
     spyglass_names = {
         name
-        for cls in SpyglassMixin.__mro__
-        if cls is not object
-        for name in vars(cls)
-        if not name.startswith("__")
+        for name, values in definitions.items()
+        if not all(
+            callable(value) and _calls_super(value, name) for value in values
+        )
     }
+    assert "insert" in definitions and "insert" not in spyglass_names
     sources = {
         "_core/table_integrity.py": (
             "SelectionMasterInsertGuard",
