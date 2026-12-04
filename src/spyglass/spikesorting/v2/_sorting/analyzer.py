@@ -193,8 +193,14 @@ def ensure_review_template_percentiles(analyzer) -> None:
     if isinstance(shading, (int, float)):
         shading = (shading, 100 - shading)
     templates = analyzer.get_extension("templates")
+    stored = set(templates.data)
+    # Each saving call rewrites every template array, so save once.
     for percentile in shading:
-        templates.get_templates(operator="percentile", percentile=percentile)
+        templates.get_templates(
+            operator="percentile", percentile=percentile, save=False
+        )
+    if set(templates.data) != stored and not analyzer.is_read_only():
+        templates.save()
 
 
 class _AnalyzerSparsityInputsError(RuntimeError):

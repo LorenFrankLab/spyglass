@@ -376,6 +376,47 @@ def test_display_build_stores_review_template_percentiles(complete_analyzer):
     assert _folder_digest(original.folder) == digest
 
 
+def test_review_template_percentiles_are_saved_once(tmp_path, monkeypatch):
+    """Every shading percentile reaches disk with one save, and a repeat
+    call saves nothing."""
+    import inspect
+
+    import spikeinterface.widgets as sw
+
+    from spyglass.spikesorting.v2._sorting.analyzer import (
+        ensure_review_template_percentiles,
+    )
+
+    recording, sorting = si.generate_ground_truth_recording(
+        durations=[5.0], num_channels=4, num_units=3, seed=0
+    )
+    folder = tmp_path / "review.analyzer"
+    analyzer = si.create_sorting_analyzer(
+        sorting, recording, format="binary_folder", folder=folder, sparse=False
+    )
+    analyzer.compute(["random_spikes", "waveforms", "templates"])
+    templates = analyzer.get_extension("templates")
+    saves = []
+    save = templates.save
+    monkeypatch.setattr(templates, "save", lambda: saves.append(save()))
+
+    ensure_review_template_percentiles(analyzer)
+    ensure_review_template_percentiles(analyzer)
+
+    assert len(saves) == 1
+    shading = (
+        inspect.signature(sw.UnitWaveformsWidget.__init__)
+        .parameters["templates_percentile_shading"]
+        .default
+    )
+    stored = si.load_sorting_analyzer(folder).get_extension("templates")
+    for percentile in shading:
+        np.testing.assert_array_equal(
+            stored.data[f"percentile_{percentile}"],
+            templates.data[f"percentile_{percentile}"],
+        )
+
+
 def _transient_load_options(tmp_path, monkeypatch, load_error, restore=None):
     """A present cache folder whose load raises ``load_error``."""
     from contextlib import nullcontext
