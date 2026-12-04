@@ -56,6 +56,13 @@ info.connection.query(
     + 'COMMENT "For shared-store identity" AFTER `datajoint_user_name`, '
     + "ADD UNIQUE INDEX (`github_user_name`)"
 )
+
+# Add the dirty-install columns to UserEnvironment, and make env nullable.
+# Until this runs, recompute can reuse an environment already on record but
+# cannot log a new one, and no install is flagged as dirty or stale.
+from spyglass.common.common_user import UserEnvironment
+
+UserEnvironment().alter()
 ```
 
 ```python
@@ -368,6 +375,13 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     for a new `kachery-legacy` extra #1686
 - Add `digest_file` to return several digests of a file's raw bytes in one read
     #1686
+- Optimize `RestrGraph` generation during export #1673
+- Export logs an unrestricted fetch of a shared table as keys. #1673
+- Export a key whose value holds `%`. #1673
+- Warn users on dirty installs #1601
+- `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
+    logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
+    each row carries its own recompute selections. #1601
 - Add `spyglass.utils.numerical` validators for integer and finite numeric
     arguments #1727
 - Add `ImmutableParamsLookup` and `FactoryOnlyMaster` mixins in
@@ -386,9 +400,7 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     - Fix `Interval.subtract` applying an interval that spans several base
         intervals to the first one only #1730
     - Parse pip versions with a PEP 440 local label (e.g. `torch==2.5.1+cpu`)
-        in `UserEnvironment`; one such line disabled recompute for the env #1713
-    - `UserEnvironment.insert_current_env` returns the id it inserted, not the
-        requested id another environment already holds #1713
+        in `CondaEnvCache`; one such line disabled recompute for the env #1713
 
 - Decoding
 
