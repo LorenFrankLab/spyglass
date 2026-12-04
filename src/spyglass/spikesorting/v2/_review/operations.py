@@ -322,154 +322,9 @@ def _run_action(*, review_id, root, request, state, report):
             raise ValueError(
                 "The served bundle does not belong to this review."
             )
-        action = request["action"]
-        if action in {"preview", "commit"}:
-            changes = review.preview_import()
-            if action == "preview":
-                report(
-                    "Review the saved changes before committing.",
-                    preview={
-                        "annotations_hash": changes.annotations_hash,
-                        "summary": changes.summary(),
-                        "changed_units": changes.changed_units().to_dict(
-                            orient="records"
-                        ),
-                        "has_changes": changes.has_changes,
-                        "has_merges": bool(changes.merge_groups),
-                        "conflicts": [
-                            {
-                                "merged_unit_id": conflict.merged_unit_id,
-                                "contributors": {
-                                    str(unit): list(labels)
-                                    for unit, labels in conflict.contributor_labels.items()
-                                },
-                                "choices": list(
-                                    conflict.resolution_choices(
-                                        review.profile.label_options
-                                    )
-                                ),
-                            }
-                            for conflict in changes.label_conflicts
-                        ],
-                    },
-                )
-            else:
-                if changes.annotations_hash != request.get("annotations_hash"):
-                    raise ValueError(
-                        "Saved draft changed after preview. Preview the current draft before committing."
-                    )
-
-                def committed(child):
-                    identity = _curation_identity(child)
-                    write_json(
-                        root / RESULT_FILE,
-                        {
-                            "curation": identity,
-                            "annotations_hash": changes.annotations_hash,
-                            "needs_merge_verification": bool(
-                                changes.merge_groups
-                            ),
-                            "pending": True,
-                        },
-                    )
-                    report(
-                        (
-                            "Curation committed. Reevaluating merged units…"
-                            if changes.merge_groups
-                            else "Curation committed."
-                        ),
-                        committed_curation=identity,
-                    )
-
-                report("Saving the curation…")
-                receipt = changes.commit(
-                    conflict_resolutions={
-                        int(unit): tuple(labels)
-                        for unit, labels in request.get(
-                            "conflict_resolutions", {}
-                        ).items()
-                    },
-                    confirm_no_changes=bool(
-                        request.get("confirm_no_changes", False)
-                    ),
-                    on_commit=committed,
-                )
-                result = {
-                    "curation": _curation_identity(receipt.curation),
-                    "annotations_hash": changes.annotations_hash,
-                    "needs_merge_verification": receipt.needs_merge_verification,
-                    "pending": False,
-                }
-                if receipt.needs_merge_verification:
-                    report("Preparing the merged-unit verification review…")
-                    child_review = receipt.continue_review()
-                    focus = list(changes.merged_unit_ids())
-                    result["verification_review_id"] = str(
-                        child_review.review_id
-                    )
-                    write_json(
-                        Path(child_review.uri) / ORIGIN_FILE,
-                        {"review_id": str(review.review_id)},
-                    )
-                    state["destination"] = {
-                        "bundle": child_review.uri,
-                        "review_id": str(child_review.review_id),
-                        "focus_unit_ids": focus,
-                    }
-                write_json(root / RESULT_FILE, result)
-                report(
-                    (
-                        "Inspect the reevaluated merged units and record their review."
-                        if receipt.needs_merge_verification
-                        else "Review complete. This curation is ready for analysis."
-                    ),
-                    result=result,
-                )
-        elif action == "parent":
-            origin = read_json(root / ORIGIN_FILE)
-            if origin:
-                parent_review = FigPackReview.resume(origin["review_id"])
-            else:
-                parent = review.parent.parent
-                if parent is None:
-                    raise ValueError(
-                        "This is the root curation; there is no earlier parent to review."
-                    )
-                parent_review = parent.start_review(
-                    review.profile,
-                    metric_waveform_params_name=(
-                        review.evaluation._metric_waveform_params_name()
-                    ),
-                    display_options=review.display_options,
-                )
-            state["destination"] = {
-                "bundle": parent_review.uri,
-                "review_id": str(parent_review.review_id),
-            }
-            report(
-                "Reviewing the earlier branch; undo its draft merge to create a replacement."
-            )
-        elif action == "inspect":
-            report("Preparing selected-unit inspection…")
-            # The browser sends unit ids as strings in newer FigPack releases.
-            units = [
-                parse_curation_unit_id(unit)
-                for unit in request.get("unit_ids", [])
-            ]
-            time_range = request.get("time_range")
-            view = review.inspect_units(
-                units,
-                time_range=time_range,
-                include_traces=bool(
-                    time_range and time_range[1] - time_range[0] <= 10
-                ),
-            )
-            destination = root / "inspection" / state["operation_id"]
-            view.save(str(destination), title="Selected-unit inspection")
-            state["destination"] = {"bundle": str(destination)}
-            report(
-                "Selected-unit inspection is ready; the curation draft is unchanged."
-            )
+        run = _ACTIONS.get(request["action"])
+        if run is not None:
+            run(review, root=root, request=request, state=state, report=report)
         report(state.get("message", "Complete"), status="complete")
     # Retain the scientific receipt even when a worker's operation fails.
     except Exception as exc:  # noqa: BLE001
@@ -479,6 +334,162 @@ def _run_action(*, review_id, root, request, state, report):
             else ""
         )
         report(f"{type(exc).__name__}: {exc}{recovery}", status="failed")
+
+
+def _preview(review, *, root, request, state, report):
+    """Report the saved draft's changes and label conflicts."""
+    changes = review.preview_import()
+    report(
+        "Review the saved changes before committing.",
+        preview={
+            "annotations_hash": changes.annotations_hash,
+            "summary": changes.summary(),
+            "changed_units": changes.changed_units().to_dict(orient="records"),
+            "has_changes": changes.has_changes,
+            "has_merges": bool(changes.merge_groups),
+            "conflicts": [
+                {
+                    "merged_unit_id": conflict.merged_unit_id,
+                    "contributors": {
+                        str(unit): list(labels)
+                        for unit, labels in conflict.contributor_labels.items()
+                    },
+                    "choices": list(
+                        conflict.resolution_choices(
+                            review.profile.label_options
+                        )
+                    ),
+                }
+                for conflict in changes.label_conflicts
+            ],
+        },
+    )
+
+
+def _commit(review, *, root, request, state, report):
+    """Commit the previewed draft; open merged-unit verification if needed."""
+    changes = review.preview_import()
+    if changes.annotations_hash != request.get("annotations_hash"):
+        raise ValueError(
+            "Saved draft changed after preview. Preview the current draft before committing."
+        )
+
+    def committed(child):
+        identity = _curation_identity(child)
+        write_json(
+            root / RESULT_FILE,
+            {
+                "curation": identity,
+                "annotations_hash": changes.annotations_hash,
+                "needs_merge_verification": bool(changes.merge_groups),
+                "pending": True,
+            },
+        )
+        report(
+            (
+                "Curation committed. Reevaluating merged units…"
+                if changes.merge_groups
+                else "Curation committed."
+            ),
+            committed_curation=identity,
+        )
+
+    report("Saving the curation…")
+    receipt = changes.commit(
+        conflict_resolutions={
+            int(unit): tuple(labels)
+            for unit, labels in request.get("conflict_resolutions", {}).items()
+        },
+        confirm_no_changes=bool(request.get("confirm_no_changes", False)),
+        on_commit=committed,
+    )
+    result = {
+        "curation": _curation_identity(receipt.curation),
+        "annotations_hash": changes.annotations_hash,
+        "needs_merge_verification": receipt.needs_merge_verification,
+        "pending": False,
+    }
+    if receipt.needs_merge_verification:
+        report("Preparing the merged-unit verification review…")
+        child_review = receipt.continue_review()
+        focus = list(changes.merged_unit_ids())
+        result["verification_review_id"] = str(child_review.review_id)
+        write_json(
+            Path(child_review.uri) / ORIGIN_FILE,
+            {"review_id": str(review.review_id)},
+        )
+        state["destination"] = {
+            "bundle": child_review.uri,
+            "review_id": str(child_review.review_id),
+            "focus_unit_ids": focus,
+        }
+    write_json(root / RESULT_FILE, result)
+    report(
+        (
+            "Inspect the reevaluated merged units and record their review."
+            if receipt.needs_merge_verification
+            else "Review complete. This curation is ready for analysis."
+        ),
+        result=result,
+    )
+
+
+def _parent(review, *, root, request, state, report):
+    """Open the review this one verifies, or the parent curation's review."""
+    from spyglass.spikesorting.v2.review_api import FigPackReview
+
+    origin = read_json(root / ORIGIN_FILE)
+    if origin:
+        parent_review = FigPackReview.resume(origin["review_id"])
+    else:
+        parent = review.parent.parent
+        if parent is None:
+            raise ValueError(
+                "This is the root curation; there is no earlier parent to review."
+            )
+        parent_review = parent.start_review(
+            review.profile,
+            metric_waveform_params_name=(
+                review.evaluation._metric_waveform_params_name()
+            ),
+            display_options=review.display_options,
+        )
+    state["destination"] = {
+        "bundle": parent_review.uri,
+        "review_id": str(parent_review.review_id),
+    }
+    report(
+        "Reviewing the earlier branch; undo its draft merge to create a replacement."
+    )
+
+
+def _inspect(review, *, root, request, state, report):
+    """Save an inspection view of the selected units; the draft is unchanged."""
+    report("Preparing selected-unit inspection…")
+    # The browser sends unit ids as strings in newer FigPack releases.
+    units = [
+        parse_curation_unit_id(unit) for unit in request.get("unit_ids", [])
+    ]
+    time_range = request.get("time_range")
+    view = review.inspect_units(
+        units,
+        time_range=time_range,
+        include_traces=bool(time_range and time_range[1] - time_range[0] <= 10),
+    )
+    destination = root / "inspection" / state["operation_id"]
+    view.save(str(destination), title="Selected-unit inspection")
+    state["destination"] = {"bundle": str(destination)}
+    report(
+        "Selected-unit inspection is ready; the curation draft is unchanged."
+    )
+
+
+_ACTIONS = {
+    "preview": _preview,
+    "commit": _commit,
+    "parent": _parent,
+    "inspect": _inspect,
+}
 
 
 def committed_review_result(review):
