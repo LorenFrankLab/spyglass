@@ -408,26 +408,6 @@ def test_merge_dispatch_lenient_on_non_v2_keys_in_default_path(dj_conn):
         )
 
 
-def test_get_restricted_merge_ids_default_sources_includes_v2():
-    """When ``sources`` is unspecified, v2 is among the resolved sources.
-
-    The default is ``None``, resolved at call time so v0/v1-only
-    deployments do not require v2.
-    """
-    from spyglass.spikesorting.spikesorting_merge import (
-        SpikeSortingOutput,
-        _available_merge_sources,
-    )
-
-    sig = inspect.signature(SpikeSortingOutput.get_restricted_merge_ids)
-    assert sig.parameters["sources"].default is None
-
-    resolved = _available_merge_sources()
-    assert "v0" in resolved
-    assert "v1" in resolved
-    assert "v2" in resolved
-
-
 # ---------- Tri-part dispatch + make_compute purity ------------------------
 
 

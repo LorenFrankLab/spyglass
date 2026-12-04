@@ -1628,24 +1628,20 @@ v2 assumes a trusted compute operator; the user-facing rules are in the
 How code outside `spyglass.spikesorting.v2` supports v2 sources while v0/v1 keep
 working.
 
-### Optional v2 layer in `SpikeSortingOutput`
+### v2 parts of `SpikeSortingOutput`
 
 `spikesorting_merge.py`:
 
-- `CurationV2` and `ConcatMemberCurationV2` are imported in `try`/`except`, so
-    environments without the v2 dependencies still load the merge table. Their
-    part tables are declared only when the import succeeds, because DataJoint
-    needs the foreign-key target at declaration time.
-- The probe (`_import_v2_part`) logs any v2 import failure and never raises, so
-    v0/v1 keep working: an `ImportError` (a missing or incompatible package) at
-    WARNING, any other error with its traceback at ERROR. The error is kept in
-    `_v2_import_error`; `_raise_v2_unavailable` raises a `RuntimeError` chained
-    to it when a v2-only helper is called, so users see the real cause.
+- `CurationV2` and `ConcatMemberCurationV2` are imported directly, and their
+    part tables are always declared. Any environment that can import the merge
+    table has the `spikesorting` extra, and v2 imports there. Declaring the
+    parts creates the v2 schemas, so after an upgrade an admin imports
+    `spyglass.spikesorting.spikesorting_merge` once before users ingest:
+    `dj_user` cannot create tables in shared schemas.
 - `SpikeSortingOutput.get_observation_intervals` imports the private
     `v2._storage.observation_io` to read a v2 sort's stored observation
     intervals.
-- `_available_merge_sources()` lists `"v2"` only when it imported, so
-    `get_restricted_merge_ids()` with default sources works without v2. With
+- `get_restricted_merge_ids()` defaults to the v0, v1 and v2 sources. With
     default sources the v2 resolver ignores keys meant for v0/v1; an explicit
     `sources` list keeps it strict so typos raise.
 

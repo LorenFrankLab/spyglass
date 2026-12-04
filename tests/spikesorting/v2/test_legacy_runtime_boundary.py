@@ -145,23 +145,6 @@ def test_sorter_runtime_resolution():
     )
 
 
-def test_default_merge_sources_skip_v2_when_unavailable(dj_conn, monkeypatch):
-    """``get_restricted_merge_ids`` must not force v2 in a v0/v1-only env.
-
-    The default resolves to the available sources; an explicit list is
-    honored verbatim. (``dj_conn``: importing the merge module declares its
-    schema.)
-    """
-    from spyglass.spikesorting import spikesorting_merge as m
-
-    monkeypatch.setattr(m, "CurationV2", None)
-    monkeypatch.setattr(m, "ConcatMemberCurationV2", None)
-    assert m._available_merge_sources() == ["v0", "v1"]
-
-    monkeypatch.setattr(m, "CurationV2", object())
-    assert m._available_merge_sources() == ["v0", "v1", "v2"]
-
-
 def test_v2_artifact_restriction_warns_when_unresolved(dj_conn, monkeypatch):
     """``restrict_by_artifact=True`` with a non-artifact interval name and
     no ``artifact_detection_id`` warns that v2 results are NOT artifact-restricted,

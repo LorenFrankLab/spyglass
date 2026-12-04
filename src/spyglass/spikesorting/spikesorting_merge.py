@@ -1,5 +1,4 @@
 import uuid
-from importlib import import_module
 from typing import Union
 
 import datajoint as dj
@@ -17,6 +16,10 @@ from spyglass.spikesorting.v1 import (
     SpikeSortingRecordingSelection,
     SpikeSortingSelection,
 )
+from spyglass.spikesorting.v2.concat_member_curation import (
+    ConcatMemberCurationV2,
+)
+from spyglass.spikesorting.v2.curation import CurationV2
 from spyglass.utils.dj_merge_tables import _Merge
 from spyglass.utils.dj_mixin import SpyglassMixin
 from spyglass.utils.logging import logger
@@ -24,100 +27,6 @@ from spyglass.utils.spikesorting import (
     firing_rate_over_observed_runs,
     observed_spike_indicator,
 )
-
-
-# v2 parts are declared only if v2 imports. NWB ingestion declares this table
-# for v0/v1 users too, so a v2 import failure is logged, never raised.
-def _import_v2_part(module: str, name: str, unavailable: str):
-    """Return ``(class_or_None, import_error_or_None)`` for a v2 part target.
-
-    An ``ImportError`` (missing or incompatible package) logs a warning; any
-    other error logs its traceback at ERROR level.
-    """
-    try:
-        return getattr(import_module(module), name), None
-    except ImportError as err:
-        logger.warning(
-            f"{unavailable}; SpikeSortingOutput will be declared without its "
-            f"{name} part in this process. Captured cause: "
-            f"{type(err).__name__}: {err}"
-        )
-        return None, err
-    except Exception as err:  # noqa: BLE001
-        logger.exception(
-            f"{unavailable}: importing {module} raised "
-            f"{type(err).__name__}: {err}. This is likely a v2 bug or a "
-            "schema declaration/permission problem; v0/v1 are unaffected. "
-            f"SpikeSortingOutput will be declared without its {name} part in "
-            "this process."
-        )
-        return None, err
-
-
-def _probe_v2_curation() -> "tuple[Union[type, None], Union[Exception, None]]":
-    """Import the v2 ``CurationV2`` part-table target for this merge table."""
-    return _import_v2_part(
-        "spyglass.spikesorting.v2.curation",
-        "CurationV2",
-        "spikesorting v2 is unavailable",
-    )
-
-
-CurationV2, _v2_import_error = _probe_v2_curation()
-
-
-def _probe_v2_concat_member_curation() -> (
-    "tuple[Union[type, None], Union[Exception, None]]"
-):
-    """Import the optional per-member concat curation merge target."""
-    return _import_v2_part(
-        "spyglass.spikesorting.v2.concat_member_curation",
-        "ConcatMemberCurationV2",
-        "spikesorting v2 concat-member outputs are unavailable",
-    )
-
-
-ConcatMemberCurationV2, _v2_member_import_error = (
-    _probe_v2_concat_member_curation()
-)
-
-
-def _raise_v2_unavailable(caller: str) -> None:
-    """Raise ``RuntimeError`` naming the original v2 import error.
-
-    Reports the caller, the cause's type and message, and a hint for that
-    kind of failure, chained to the cause.
-    """
-    cause = _v2_import_error
-    if cause is None:
-        detail = ""
-    elif isinstance(cause, ImportError):
-        detail = (
-            f" Original import error: {type(cause).__name__}: {cause}. To "
-            "use v2, install the spikesorting extras (spikeinterface 0.104)."
-        )
-    else:
-        detail = (
-            f" Original import error: {type(cause).__name__}: {cause}. This "
-            "is likely a v2 bug or a schema declaration/permission problem; "
-            "run `import spyglass.spikesorting.v2.curation` to see the full "
-            "traceback."
-        )
-    raise RuntimeError(
-        f"{caller}: spyglass.spikesorting.v2 is not importable in this "
-        f"environment.{detail}"
-    ) from cause
-
-
-def _available_merge_sources() -> list:
-    """Default ``sources`` for ``get_restricted_merge_ids``.
-
-    Includes ``"v2"`` only when v2 imported.
-    """
-    sources = ["v0", "v1"]
-    if CurationV2 is not None:
-        sources.append("v2")
-    return sources
 
 
 def _warn_single_and_member_overlap(single, members) -> None:
@@ -190,11 +99,9 @@ source_class_dict = {
     "CuratedSpikeSorting": CuratedSpikeSorting,
     "ImportedSpikeSorting": ImportedSpikeSorting,
     "CurationV1": CurationV1,
+    "CurationV2": CurationV2,
+    "ConcatMemberCurationV2": ConcatMemberCurationV2,
 }
-if CurationV2 is not None:
-    source_class_dict["CurationV2"] = CurationV2
-if ConcatMemberCurationV2 is not None:
-    source_class_dict["ConcatMemberCurationV2"] = ConcatMemberCurationV2
 
 # Part names by pipeline. v2 and v0/v1 sorting the same session yield
 # overlapping units; ImportedSpikeSorting belongs to neither.
@@ -236,23 +143,19 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         -> CuratedSpikeSorting
         """
 
-    if CurationV2 is not None:
+    class CurationV2(SpyglassMixin, dj.Part):  # noqa: F811
+        definition = """
+        -> master
+        ---
+        -> CurationV2
+        """
 
-        class CurationV2(SpyglassMixin, dj.Part):  # noqa: F811
-            definition = """
-            -> master
-            ---
-            -> CurationV2
-            """
-
-    if ConcatMemberCurationV2 is not None:
-
-        class ConcatMemberCurationV2(SpyglassMixin, dj.Part):  # noqa: F811
-            definition = """
-            -> master
-            ---
-            -> ConcatMemberCurationV2
-            """
+    class ConcatMemberCurationV2(SpyglassMixin, dj.Part):  # noqa: F811
+        definition = """
+        -> master
+        ---
+        -> ConcatMemberCurationV2
+        """
 
     def _get_restricted_merge_ids_v2(
         self,
@@ -270,11 +173,6 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         member outputs only. With ``strict=False`` an unknown key returns no
         rows instead of raising.
         """
-        if CurationV2 is None:
-            _raise_v2_unavailable(
-                "SpikeSortingOutput._get_restricted_merge_ids_v2"
-            )
-
         member_only = "member_index" in key
         curation_table = CurationV2.resolve_restriction(
             {k: v for k, v in key.items() if k != "member_index"},
@@ -311,14 +209,13 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         if not member_only:
             joined = SpikeSortingOutput.CurationV2 * curation_table.proj()
             single_ids = list(joined.fetch("merge_id", as_dict=as_dict))
-        if ConcatMemberCurationV2 is not None:
-            members = ConcatMemberCurationV2.resolve_restriction(
-                key, restrict_by_artifact=restrict_by_artifact, strict=strict
-            )
-            member_joined = (
-                SpikeSortingOutput.ConcatMemberCurationV2 * members.proj()
-            )
-            member_ids = list(member_joined.fetch("merge_id", as_dict=as_dict))
+        members = ConcatMemberCurationV2.resolve_restriction(
+            key, restrict_by_artifact=restrict_by_artifact, strict=strict
+        )
+        member_joined = (
+            SpikeSortingOutput.ConcatMemberCurationV2 * members.proj()
+        )
+        member_ids = list(member_joined.fetch("merge_id", as_dict=as_dict))
         if single_ids and member_ids:
             _warn_single_and_member_overlap(joined, member_joined)
         return single_ids + member_ids
@@ -385,10 +282,8 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         key : dict
             restriction for any stage of the spikesorting pipeline
         sources : list, optional
-            list of sources to restrict to. Defaults to every available
-            source (``"v2"`` only when v2 imported), and warns when both
-            v2 and v0/v1 outputs match. Requesting ``"v2"`` when it did not
-            import raises.
+            list of sources to restrict to. Defaults to ``["v0", "v1",
+            "v2"]``, and warns when both v2 and v0/v1 outputs match.
         restrict_by_artifact : bool, optional
             whether to restrict by artifact rather than original interval name.
             Relevant to v1 pipeline, by default True
@@ -408,7 +303,7 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         # keep v2 strict so typos raise.
         v2_strict = sources is not None
         if sources is None:
-            sources = _available_merge_sources()
+            sources = ["v0", "v1", "v2"]
 
         merge_ids = []
 
@@ -436,10 +331,6 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
             )
 
         if "v2" in sources:
-            if CurationV2 is None:
-                _raise_v2_unavailable(
-                    "SpikeSortingOutput.get_restricted_merge_ids"
-                )
             n_legacy = len(merge_ids)
             merge_ids.extend(
                 self._get_restricted_merge_ids_v2(
@@ -526,14 +417,13 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
                 *fields, as_dict=True
             )
         }
-        if ConcatMemberCurationV2 is not None:
-            member_rows = (
-                cls.ConcatMemberCurationV2 * merges_applied & restriction
-            ).fetch(*fields, "member_index", as_dict=True)
-            sources.update(
-                (row["merge_id"], ("ConcatMemberCurationV2", row))
-                for row in member_rows
-            )
+        member_rows = (
+            cls.ConcatMemberCurationV2 * merges_applied & restriction
+        ).fetch(*fields, "member_index", as_dict=True)
+        sources.update(
+            (row["merge_id"], ("ConcatMemberCurationV2", row))
+            for row in member_rows
+        )
         for mid in merge_ids:
             if mid is None:
                 continue
@@ -589,8 +479,6 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         if nwb_file_name is not None:
             cls._assert_merge_ids_match_session(merge_ids, nwb_file_name)
         cls._assert_one_sorting_pipeline(merge_ids)
-        if CurationV2 is None:
-            return
         source_to_merges: dict = {}
         for (
             mid,
@@ -668,8 +556,6 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         cannot enforce the session. Other sources lack a uniform session FK
         and are not checked.
         """
-        if ConcatMemberCurationV2 is None:
-            return
         requested = [{"merge_id": mid} for mid in merge_ids if mid is not None]
         if not requested:
             return
@@ -696,8 +582,6 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         curation. Warning counterpart of ``assert_decoding_merge_ids_ok``.
         Takes the merge_ids ``fetch_nwb`` actually returned.
         """
-        if CurationV2 is None:
-            return
         for (
             mid,
             source_name,
