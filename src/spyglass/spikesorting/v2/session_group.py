@@ -607,6 +607,9 @@ class ConcatenatedRecording(
             member_kept_intervals,
             observation_intervals,
         )
+        from spyglass.spikesorting.v2._recording.restriction import (
+            _LazyRecordingTimestamps,
+        )
         from spyglass.spikesorting.v2._storage.span_intervals import (
             span_interval_tables,
         )
@@ -652,6 +655,10 @@ class ConcatenatedRecording(
         analysis_file_name, object_id, content_hash = write_nwb_artifact(
             concatenated,
             anchor_nwb_file_name,
+            # Streams the clock in write buffers instead of a full vector.
+            timestamps_override=_LazyRecordingTimestamps(
+                concatenated, 0, concat_n_samples
+            ),
             filtering_description=(
                 f"Concatenated {len(masked_recordings)} member recording(s) "
                 f"(preprocessing_params={preprocessing_params_name!r}); "

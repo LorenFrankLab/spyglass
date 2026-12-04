@@ -317,6 +317,44 @@ def test_build_concatenated_recording_returns_members_traces_unchanged():
     )
 
 
+@pytest.mark.unit
+def test_concat_lazy_timestamps_stream_matches_get_times():
+    """The concat artifact's lazily streamed timestamps equal the stitched
+    recording's ``get_times()`` exactly; member clocks and t_starts drop."""
+    import spikeinterface as si
+
+    from spyglass.spikesorting.v2._recording.restriction import (
+        _LazyRecordingTimestamps,
+    )
+    from spyglass.spikesorting.v2._storage.iterators import (
+        TimestampsDataChunkIterator,
+    )
+
+    fs = 30_000.0
+    rec_a = si.NumpyRecording(
+        [np.zeros((301, 2), dtype=np.float32)],
+        sampling_frequency=fs,
+        t_starts=[123.4],
+    )
+    rec_b = si.NumpyRecording(
+        [np.zeros((200, 2), dtype=np.float32)], sampling_frequency=fs
+    )
+    rec_b.set_times(900.0 + np.arange(200) / fs + 1e-7)
+    concat = build_concatenated_recording([rec_a, rec_b])
+    n_samples = concat.get_num_samples()
+
+    streamed = np.full(n_samples, np.nan)
+    for chunk in TimestampsDataChunkIterator(
+        _LazyRecordingTimestamps(concat, 0, n_samples),
+        buffer_shape=(64,),
+        chunk_shape=(8,),
+    ):
+        streamed[chunk.selection] = chunk.data
+
+    assert np.array_equal(streamed, concat.get_times())
+    assert streamed[0] == 0.0
+
+
 # ---------- assert_concat_compatible ---------------------------------------
 
 
