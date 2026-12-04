@@ -149,9 +149,38 @@ def test_factory_master_update1(tables, guards):
     assert note.fetch1("note") == "changed"
 
 
+def _passes_on(cls, name):
+    """Whether ``cls.name`` is a ``SpyglassMixin`` method calling ``super()``.
+
+    Such a method (``BaseMixin.insert``) runs first and then reaches the
+    next definition, so it shadows nothing.
+    """
+    import ast
+    import inspect
+    import textwrap
+
+    from spyglass.utils import SpyglassMixin
+
+    func = vars(cls).get(name)
+    if cls not in SpyglassMixin.__mro__ or not callable(func):
+        return False
+    tree = ast.parse(textwrap.dedent(inspect.getsource(func)))
+    return any(
+        isinstance(node, ast.Attribute)
+        and node.attr == name
+        and isinstance(node.value, ast.Call)
+        and getattr(node.value.func, "id", None) == "super"
+        for node in ast.walk(tree)
+    )
+
+
 def _resolver(cls, name):
-    """Return the class in ``cls``'s MRO whose own ``name`` is used."""
-    return next(base for base in cls.__mro__ if name in vars(base))
+    """Return the class in ``cls``'s MRO whose own ``name`` decides the call."""
+    return next(
+        base
+        for base in cls.__mro__
+        if name in vars(base) and not _passes_on(base, name)
+    )
 
 
 def test_guards_define_nothing_spyglass_mixin_defines(guards):
@@ -163,7 +192,7 @@ def test_guards_define_nothing_spyglass_mixin_defines(guards):
         for cls in SpyglassMixin.__mro__
         if cls is not object
         for name in vars(cls)
-        if not name.startswith("__")
+        if not name.startswith("__") and not _passes_on(cls, name)
     }
     for guard in (
         guards._IdentityMasterGuard,
