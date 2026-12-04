@@ -9,7 +9,6 @@ import json
 from collections.abc import Callable, Hashable, Mapping
 from typing import TYPE_CHECKING
 
-from spyglass.utils.numerical import integer_scalar
 from spyglass.spikesorting.v2._core.parameter_identity import (
     parameter_fingerprint,
 )
@@ -50,15 +49,6 @@ def json_values_equal(a, b, *, strict_bool: bool) -> bool:
             for x, y in zip(a, b)
         )
     return a == b
-
-
-def lossless_int(value, what: str) -> int:
-    """Convert a caller-supplied identifier to ``int`` without changing it.
-
-    For user-facing ids. Accepts Python and NumPy integers; rejects booleans,
-    fractions, strings and values outside int64.
-    """
-    return integer_scalar(value, name=what)
 
 
 def _validate_params(model_cls: type[BaseModel], payload: dict) -> dict:

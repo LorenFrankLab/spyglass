@@ -10,7 +10,7 @@ from spyglass.spikesorting.v2._curation.transforms import (
     normalize_label_state,
     validate_labels,
 )
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 from spyglass.spikesorting.v2._core.enums import CurationSource
 from spyglass.utils import logger
 
@@ -89,7 +89,7 @@ def normalize_curation_inputs(
                 'list, e.g. {unit_id: ["mua"]}.'
             )
     labels = {
-        lossless_int(uid, "label unit_id"): list(lbls)
+        integer_scalar(uid, name="label unit_id"): list(lbls)
         for uid, lbls in labels.items()
     }
 

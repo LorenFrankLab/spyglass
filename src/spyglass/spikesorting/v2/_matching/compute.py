@@ -13,7 +13,7 @@ from pathlib import Path
 
 from spyglass.spikesorting.v2._matching.inputs import _input_label
 from spyglass.spikesorting.v2._core.job_config import _resolved_job_kwargs
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 from spyglass.spikesorting.v2._matching.graph import (
     canonicalize_match_pairs,
     count_recording_spikes,
@@ -146,7 +146,7 @@ def extract_and_match(
                     "Matcher input preparation must preserve the frozen curation identity and date."
                 )
             excluded = [
-                lossless_int(unit, "excluded_unit_id")
+                integer_scalar(unit, name="excluded_unit_id")
                 for unit in prepared.excluded_unit_ids
             ]
             if not set(excluded).issubset(plan["matchable_unit_ids"]):

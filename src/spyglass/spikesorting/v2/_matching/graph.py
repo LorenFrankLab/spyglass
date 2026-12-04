@@ -14,7 +14,7 @@ import numpy as np
 
 from spyglass.utils.identity import sha256_json
 from spyglass.spikesorting.v2._matching.coverage import validate_source_coverage
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 from spyglass.spikesorting.v2._recording.concat import (
     split_spike_frames_by_spans,
 )
@@ -348,14 +348,18 @@ def canonicalize_match_pairs(
     for pair in pairs:
         side_a = (
             str(pair.session_a_sorting_id),
-            lossless_int(pair.session_a_curation_id, "session_a_curation_id"),
+            integer_scalar(
+                pair.session_a_curation_id, name="session_a_curation_id"
+            ),
         )
         side_b = (
             str(pair.session_b_sorting_id),
-            lossless_int(pair.session_b_curation_id, "session_b_curation_id"),
+            integer_scalar(
+                pair.session_b_curation_id, name="session_b_curation_id"
+            ),
         )
-        unit_a = lossless_int(pair.unit_a_id, "unit_a_id")
-        unit_b = lossless_int(pair.unit_b_id, "unit_b_id")
+        unit_a = integer_scalar(pair.unit_a_id, name="unit_a_id")
+        unit_b = integer_scalar(pair.unit_b_id, name="unit_b_id")
         for side, unit in ((side_a, unit_a), (side_b, unit_b)):
             if side not in input_index_by_curation:
                 raise ValueError(

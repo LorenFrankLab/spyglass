@@ -13,9 +13,9 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Mapping
 
+from spyglass.utils.numerical import integer_scalar
 from spyglass.spikesorting.v2._core.lookup_validation import (
     _jsonable_blob,
-    lossless_int,
 )
 from spyglass.utils.identity import sha256_json
 
@@ -71,7 +71,7 @@ def validate_unit_selection_snapshot(data: Mapping[str, Any]) -> dict:
             ) from exc
         if payload[key] != canonical:
             raise ValueError(f"Unit selection snapshot {key} is not canonical.")
-    if lossless_int(payload["curation_id"], "curation_id") < 0:
+    if integer_scalar(payload["curation_id"], name="curation_id") < 0:
         raise ValueError(
             "Unit selection snapshot curation_id must be nonnegative."
         )
@@ -97,7 +97,7 @@ def validate_unit_selection_snapshot(data: Mapping[str, Any]) -> dict:
     included = payload["included_unit_ids"]
     if not isinstance(included, list):
         raise ValueError("included_unit_ids must be a list of integers.")
-    included = [lossless_int(value, "unit_id") for value in included]
+    included = [integer_scalar(value, name="unit_id") for value in included]
     if included != sorted(set(included)):
         raise ValueError("included_unit_ids must be sorted and unique.")
 

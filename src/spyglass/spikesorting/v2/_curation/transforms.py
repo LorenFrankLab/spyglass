@@ -11,7 +11,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Literal
 
 from spyglass.spikesorting.v2._core.enums import CurationLabel
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 
 ManualMergeAction = Literal["preview", "commit"]
 
@@ -86,7 +86,7 @@ def _normalize_manual_labels(labels) -> dict[int, list[str]]:
 
     normalized: dict[int, list[str]] = {}
     for unit_id, unit_labels in labels.items():
-        unit_id = lossless_int(unit_id, "unit_id")
+        unit_id = integer_scalar(unit_id, name="unit_id")
         if unit_labels is None:
             normalized[unit_id] = []
             continue
@@ -120,7 +120,7 @@ def _normalize_manual_merge_groups(merge_groups) -> list[list[int]]:
                 f"got a {type(group).__name__} group."
             )
         normalized.append(
-            [lossless_int(unit_id, "unit_id") for unit_id in group]
+            [integer_scalar(unit_id, name="unit_id") for unit_id in group]
         )
     return normalized
 
@@ -461,7 +461,7 @@ def build_curated_unit_rows(
     by_id = {int(row["unit_id"]): row for row in sorting_units}
 
     normalized_groups: list[list[int]] = [
-        [lossless_int(u, "merge group unit_id") for u in g]
+        [integer_scalar(u, name="merge group unit_id") for u in g]
         for g in merge_groups
     ]
     # Before the zero-unit return, so merge groups on an empty sort raise.

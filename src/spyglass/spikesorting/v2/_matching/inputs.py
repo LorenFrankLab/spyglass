@@ -11,7 +11,7 @@ import uuid
 
 import numpy as np
 
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 from spyglass.spikesorting.v2._artifacts.readers import (
     read_recording_artifact_valid_times,
 )
@@ -518,7 +518,7 @@ def _normalize_input_curations(curations) -> list[tuple]:
     return [
         (
             uuid.UUID(str(curation["sorting_id"])),
-            lossless_int(curation["curation_id"], "curation_id"),
+            integer_scalar(curation["curation_id"], name="curation_id"),
         )
         for curation in curations
     ]
@@ -1016,9 +1016,11 @@ def normalize_curation_choices(curation_choices) -> dict[int, tuple]:
     A fractional or boolean id is rejected, not truncated.
     """
     return {
-        lossless_int(idx, "member_index"): (
+        integer_scalar(idx, name="member_index"): (
             choice["sorting_id"],
-            lossless_int(choice["curation_id"], f"member {idx} curation_id"),
+            integer_scalar(
+                choice["curation_id"], name=f"member {idx} curation_id"
+            ),
         )
         for idx, choice in curation_choices.items()
     }

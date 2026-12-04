@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 
 from spyglass.spikesorting.v2._core.enums import CurationLabel
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 from spyglass.utils.identity import sha256_json
 
 #: Install hint surfaced when the optional FigPack packages are missing.
@@ -265,7 +265,7 @@ def parse_curation_unit_id(value) -> int:
     """Decode integer strings from JSON without truncating numeric unit IDs."""
     if isinstance(value, str):
         return int(value)
-    return lossless_int(value, "unit_id")
+    return integer_scalar(value, name="unit_id")
 
 
 def curation_annotations_to_labels_and_merges(

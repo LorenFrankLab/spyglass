@@ -16,7 +16,7 @@ from uuid import UUID
 
 import pandas as pd
 
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 
 if TYPE_CHECKING:
     from spyglass.spikesorting.v2._matching.preflight import (
@@ -272,7 +272,7 @@ def _reviewed_pin(row) -> tuple[str, int, str]:
         raise ValueError("a sorting, curation ID, or generation pin is missing")
     return (
         str(row["sorting_id"]),
-        lossless_int(row["curation_id"], "curation_id"),
+        integer_scalar(row["curation_id"], name="curation_id"),
         str(UUID(str(row["curation_uuid"]))),
     )
 
@@ -292,7 +292,7 @@ def unit_match_plan_structure_errors(plan) -> list[str]:
                 raise ValueError("its requested curation is unresolved")
             pin = _reviewed_pin(row)
             index = (
-                lossless_int(row["member_index"], "member_index")
+                integer_scalar(row["member_index"], name="member_index")
                 if isinstance(plan, UnitMatchPlan)
                 else None
             )
@@ -306,7 +306,7 @@ def unit_match_plan_structure_errors(plan) -> list[str]:
     try:
         pinned = (
             [
-                (lossless_int(index, "member_index"), _reviewed_pin(pin))
+                (integer_scalar(index, name="member_index"), _reviewed_pin(pin))
                 for index, pin in plan.curation_choices.items()
             ]
             if isinstance(plan, UnitMatchPlan)
@@ -533,8 +533,8 @@ def _resolve_member(
         if raw is not None:
             chosen = {
                 "sorting_id": raw["sorting_id"],
-                "curation_id": lossless_int(
-                    raw["curation_id"], f"member {idx} curation_id"
+                "curation_id": integer_scalar(
+                    raw["curation_id"], name=f"member {idx} curation_id"
                 ),
             }
     return _pin_one(
@@ -598,7 +598,9 @@ def build_unit_match_plan(
     if manual_curation_choices is not None:
         # True and 1.0 hash equal to 1 and would select member 1.
         manual_curation_choices = {
-            lossless_int(key, "manual_curation_choices member index"): value
+            integer_scalar(
+                key, name="manual_curation_choices member index"
+            ): value
             for key, value in manual_curation_choices.items()
         }
     curation_choices: dict[int, dict[str, Any]] = {}
@@ -699,8 +701,8 @@ def build_unit_match_input_plan(
     manual = None
     if manual_curation_choices is not None:
         manual = {
-            str(sorting_id): lossless_int(
-                curation_id, f"sorting {sorting_id} curation_id"
+            str(sorting_id): integer_scalar(
+                curation_id, name=f"sorting {sorting_id} curation_id"
             )
             for sorting_id, curation_id in manual_curation_choices.items()
         }

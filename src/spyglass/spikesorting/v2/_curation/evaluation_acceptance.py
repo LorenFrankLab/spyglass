@@ -7,7 +7,7 @@ functions.
 
 from __future__ import annotations
 
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 
 
 def evaluated_curation_key(key) -> dict:
@@ -58,7 +58,7 @@ def resolve_accepted_merges(
         ]
     if merge_groups is not None:
         return [
-            [lossless_int(u, "merge group unit_id") for u in group]
+            [integer_scalar(u, name="merge group unit_id") for u in group]
             for group in merge_groups
         ]
     return []

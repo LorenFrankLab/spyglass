@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 
 _EPOCH_COLUMNS = (
     "nwb_file_name",
@@ -256,7 +256,7 @@ def describe_epochs(nwb_file_name: str, sort_group_id: int | None = None):
         its ``SortGroupV2`` rows.
     """
     selected_sort_group = (
-        lossless_int(sort_group_id, "sort_group_id")
+        integer_scalar(sort_group_id, name="sort_group_id")
         if sort_group_id is not None
         else None
     )

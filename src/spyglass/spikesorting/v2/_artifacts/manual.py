@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 import numpy as np
 
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 from spyglass.spikesorting.v2._core.signal_math import (
     normalize_manual_exclusions,
     subtract_intervals,
@@ -34,7 +34,7 @@ def resolve_manual_exclusions(value, *, concat=False):
     for index, times in value.items():
         intervals = normalize_manual_exclusions(times)
         if intervals:
-            result[lossless_int(index, "member_index")] = intervals
+            result[integer_scalar(index, name="member_index")] = intervals
     return result
 
 

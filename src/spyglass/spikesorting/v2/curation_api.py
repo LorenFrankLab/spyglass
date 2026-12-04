@@ -24,7 +24,7 @@ from spyglass.spikesorting.v2._curation.transforms import (
     normalize_label_state,
     validate_merge_groups,
 )
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 from spyglass.spikesorting.v2._recording.unit_metadata import (
     get_spike_sorting_v2_merge_ids as get_spike_sorting_v2_merge_ids,
 )
@@ -64,7 +64,7 @@ def _normalize_merge_groups(groups) -> list[list[int]]:
                 f"{group!r} ({type(group).__name__})."
             )
         normalized.append(
-            [lossless_int(unit_id, "unit id") for unit_id in group]
+            [integer_scalar(unit_id, name="unit id") for unit_id in group]
         )
     if not normalized:
         raise ValueError("merge groups must contain at least one group.")
@@ -210,7 +210,9 @@ class CurationRef:
 
         dj_key = {
             "sorting_id": key["sorting_id"],
-            "curation_id": lossless_int(key["curation_id"], "curation_id"),
+            "curation_id": integer_scalar(
+                key["curation_id"], name="curation_id"
+            ),
         }
         rows = (CurationV2 & dj_key).fetch("curation_uuid")
         if len(rows) != 1:

@@ -28,7 +28,7 @@ from spyglass.spikesorting.v2._review.annotations import (
     curation_annotations_to_labels_and_merges,
     unpack_display_config,
 )
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 from spyglass.spikesorting.v2._review.profile import ReviewDisplayOptions
 from spyglass.spikesorting.v2.curation_api import (
     CurationRef,
@@ -440,7 +440,7 @@ class FigPackReview:
         table["committed_labels"] = [
             ", ".join(labels.get(int(unit), ())) for unit in table.index
         ]
-        ids = [lossless_int(unit, "unit_id") for unit in unit_ids]
+        ids = [integer_scalar(unit, name="unit_id") for unit in unit_ids]
         if not ids:
             raise ValueError("Select at least one unit to inspect.")
         timeline = (
@@ -1332,7 +1332,7 @@ def _commit_change_set(
         )
 
     provided = {
-        lossless_int(unit_id, "conflict resolution unit_id"): tuple(
+        integer_scalar(unit_id, name="conflict resolution unit_id"): tuple(
             map(str, values)
         )
         for unit_id, values in (conflict_resolutions or {}).items()

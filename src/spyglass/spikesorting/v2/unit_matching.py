@@ -57,9 +57,9 @@ from spyglass.spikesorting.v2._core.table_integrity import (
 )
 from spyglass.utils import SpyglassMixin, SpyglassMixinPart, logger
 from spyglass.utils.mixins.populate import StagedOutputs
+from spyglass.utils.numerical import integer_scalar
 from spyglass.spikesorting.v2._core.lookup_validation import (
     _insert_row_to_dict,
-    lossless_int,
     validate_lookup_rows,
 )
 from spyglass.spikesorting.v2._core.table_integrity import (
@@ -816,8 +816,8 @@ class UnitMatch(StagedOutputCleanupMixin, SpyglassMixin, dj.Computed):
                 )
             try:
                 identifiers = {
-                    name: lossless_int(
-                        row[name], f"UnitMatch.Pair.insert: {name}"
+                    name: integer_scalar(
+                        row[name], name=f"UnitMatch.Pair.insert: {name}"
                     )
                     for name in (
                         "session_a_curation_id",

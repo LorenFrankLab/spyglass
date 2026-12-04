@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Mapping
 from typing import NamedTuple
 
-from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
+from spyglass.utils.numerical import integer_scalar
 from spyglass.spikesorting.v2._core.selection_identity import deterministic_id
 from spyglass.spikesorting.v2._recording.concat import (
     member_recording_selection_key,
@@ -235,7 +235,7 @@ def plan_concat_selection(
         )
 
     artifacts = {
-        lossless_int(index, "member_index"): (
+        integer_scalar(index, name="member_index"): (
             None if value is None else uuid.UUID(str(value))
         )
         for index, value in artifact_detection_ids.items()
