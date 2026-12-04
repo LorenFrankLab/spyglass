@@ -15,8 +15,8 @@ How `spyglass.spikesorting.v2` is organized, and why.
 - **Supported:** the names below, imported from the paths shown, and the public
     (no leading underscore) methods of the listed tables.
 - **Internal:** underscore packages (`spyglass.spikesorting.v2._*`) and their
-    submodules. No stability guarantee. `docs/src/api/make_pages.py` leaves them
-    out of the API reference.
+    submodules. No stability guarantee. The API reference renders them too, so
+    the computation can be read there; only the names below are stable.
 - A helper a public module imports for its own use is not API unless listed
     here. Neither are the `*Fetched` / `*Computed` classes, which carry data
     between a table's `make_fetch`, `make_compute`, and `make_insert`.
