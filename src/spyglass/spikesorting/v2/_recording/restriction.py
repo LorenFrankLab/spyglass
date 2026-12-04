@@ -339,8 +339,11 @@ def intended_save_intervals(
     from spyglass.utils.interval import Interval
 
     return (
-        Interval(sort_valid_times)
-        .intersect(Interval(raw_valid_times), min_length=min_segment_length)
+        Interval(sort_valid_times, warn=False)
+        .intersect(
+            Interval(raw_valid_times, warn=False),
+            min_length=min_segment_length,
+        )
         .times
     )
 
