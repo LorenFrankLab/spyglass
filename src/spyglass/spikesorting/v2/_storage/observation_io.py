@@ -80,23 +80,34 @@ def observation_metrics_from_nwb(path, recording, *, bin_duration_s):
     ), observation_fingerprint(intervals)
 
 
-def selection_observations(merge_id, unit_ids):
-    """Freeze v2 output availability without reading the NWB spike trains."""
+def selection_observations(merge_id, unit_ids, *, obs_intervals=None):
+    """Freeze v2 output availability without reading the NWB spike trains.
+
+    ``obs_intervals`` (``{unit_id: (n, 2) array}``), when the caller already
+    fetched the merge's Units table, replaces reading it from the NWB.
+    """
     from spyglass.common import AnalysisNwbfile
     from spyglass.spikesorting.spikesorting_merge import SpikeSortingOutput
 
     if not unit_ids:
         return {"masks": [], "unit_mask_ids": {}}
-    parent = SpikeSortingOutput.merge_get_parent({"merge_id": merge_id})
-    path = AnalysisNwbfile.get_abs_path(parent.fetch1("analysis_file_name"))
     wanted = set(unit_ids)
-    with NWBHDF5IO(path, "r", load_namespaces=True) as io:
-        units = io.read().units
+    if obs_intervals is not None:
         intervals = {
-            int(unit): units["obs_intervals"][index]
-            for index, unit in enumerate(units.id[:])
+            int(unit): unit_intervals
+            for unit, unit_intervals in obs_intervals.items()
             if unit in wanted
         }
+    else:
+        parent = SpikeSortingOutput.merge_get_parent({"merge_id": merge_id})
+        path = AnalysisNwbfile.get_abs_path(parent.fetch1("analysis_file_name"))
+        with NWBHDF5IO(path, "r", load_namespaces=True) as io:
+            units = io.read().units
+            intervals = {
+                int(unit): units["obs_intervals"][index]
+                for index, unit in enumerate(units.id[:])
+                if unit in wanted
+            }
     recording = SpikeSortingOutput.get_recording({"merge_id": merge_id})
     return canonical_unit_intervals(recording, intervals)
 

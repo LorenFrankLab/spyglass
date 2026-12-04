@@ -679,6 +679,19 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
             "unit_id": ...}``. ``unit_id`` is the NWB id, which may be
             sparse.
         """
+        return self._spike_times_by_unit(key)[:2]
+
+    def _spike_times_by_unit(self, key):
+        """``get_spike_times_by_unit`` plus each merge's Units obs_intervals.
+
+        Returns
+        -------
+        list of np.ndarray
+        list of dict
+        dict
+            ``{str(merge_id): {unit_id: (n_intervals, 2) array}}`` for each
+            merge whose Units table stores ``obs_intervals``.
+        """
         from spyglass.spikesorting.analysis.v1.group import _get_nwb_unit_ids
 
         # Warn on the merge_ids fetch_nwb resolved, so warnings match the
@@ -688,7 +701,7 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         )
         type(self)._warn_preview_merge_ids(merge_ids)
         self._warn_multi_source_merge_ids(merge_ids)
-        spike_times, unit_ids = [], []
+        spike_times, unit_ids, obs_intervals = [], [], {}
         try:
             for nwb_file, merge_id in zip(nwb_files, merge_ids):
                 # V1 uses 'object_id', V0 uses 'units'
@@ -699,14 +712,19 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
                 if "spike_times" not in units:
                     continue
                 spike_times.extend(units["spike_times"].to_list())
+                nwb_unit_ids = _get_nwb_unit_ids(nwb_file, file_loc)
                 unit_ids.extend(
                     {"spikesorting_merge_id": merge_id, "unit_id": unit_id}
-                    for unit_id in _get_nwb_unit_ids(nwb_file, file_loc)
+                    for unit_id in nwb_unit_ids
                 )
+                if "obs_intervals" in units:
+                    obs_intervals[str(merge_id)] = dict(
+                        zip(nwb_unit_ids, units["obs_intervals"])
+                    )
         finally:
             # Same restriction the fetch used (see _Merge.close_nwb)
             self.close_nwb(key)
-        return spike_times, unit_ids
+        return spike_times, unit_ids, obs_intervals
 
     def get_spike_times(self, key):
         """Get spike times for the group"""
@@ -724,7 +742,9 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         return dict(zip(map(str, fetched), sources))
 
     @classmethod
-    def get_observation_intervals(cls, key, *, unit_ids=None):
+    def get_observation_intervals(
+        cls, key, *, unit_ids=None, obs_intervals=None
+    ):
         """Common time every returned unit was observed over, in seconds.
 
         Intersects the observed spans of the selected units. Sources outside
@@ -738,6 +758,9 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         unit_ids : list of dict, optional
             Identities from ``get_spike_times_by_unit``, to avoid a second
             fetch.
+        obs_intervals : dict, optional
+            The Units ``obs_intervals`` fetched with ``unit_ids``, keyed by
+            ``str(merge_id)`` then unit id, so the Units NWB is not reread.
 
         Returns
         -------
@@ -750,7 +773,8 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         )
 
         if unit_ids is None:
-            _, unit_ids = (cls & key).get_spike_times_by_unit(key)
+            _, unit_ids, obs_intervals = (cls & key)._spike_times_by_unit(key)
+        obs_intervals = obs_intervals or {}
         members = {}
         for identity in unit_ids:
             merge_id = identity["spikesorting_merge_id"]
@@ -766,7 +790,7 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
             if sources.get(name) in OBSERVED_INTERVAL_SOURCES:
                 try:
                     observation = _observation_io.selection_observations(
-                        merge_id, ids
+                        merge_id, ids, obs_intervals=obs_intervals.get(name)
                     )
                 # Broad: any missing file should name the merge.
                 except Exception as err:  # noqa: BLE001
@@ -824,8 +848,12 @@ class SpikeSortingOutput(_Merge, SpyglassMixin):
         np.ndarray of bool, optional
             if return_validity is True, True where every unit was observed
         """
-        spike_times, unit_ids = (cls & key).get_spike_times_by_unit(key)
-        observation = cls.get_observation_intervals(key, unit_ids=unit_ids)
+        spike_times, unit_ids, obs_intervals = (cls & key)._spike_times_by_unit(
+            key
+        )
+        observation = cls.get_observation_intervals(
+            key, unit_ids=unit_ids, obs_intervals=obs_intervals
+        )
         spike_indicator, valid = observed_spike_indicator(
             spike_times, time, observation
         )

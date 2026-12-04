@@ -85,6 +85,58 @@ def test_merge_spike_times_by_unit_keeps_identities(
     }
 
 
+def test_merge_indicator_reuses_fetched_obs_intervals(
+    merge_table, monkeypatch, silence_merge_warnings
+):
+    """The Units ``obs_intervals`` fetched with the trains reach
+    ``selection_observations``, so the Units NWB is not read again."""
+    from spyglass.spikesorting.v2._storage import (
+        observation_io as _observation_io,
+    )
+
+    intervals = {
+        1: np.array([[0.0, 3.0], [4.0, 10.0]]),
+        3: np.array([[0, 9.0]]),
+    }
+    units = pd.DataFrame(
+        {
+            "spike_times": [np.array([1.0]), np.array([5.0])],
+            "obs_intervals": list(intervals.values()),
+        },
+        index=list(intervals),
+    )
+    monkeypatch.setattr(
+        merge_table,
+        "fetch_nwb",
+        lambda self, key, **kwargs: ([{"object_id": units}], ["v2-a"]),
+    )
+    monkeypatch.setattr(
+        merge_table,
+        "_merge_source_map",
+        staticmethod(lambda merge_ids: {"v2-a": "CurationV2"}),
+    )
+    seen = []
+
+    def fake_selection_observations(merge_id, requested, *, obs_intervals):
+        seen.append((merge_id, sorted(requested), obs_intervals))
+        return {
+            "masks": [[[0.0, 9.0]]],
+            "unit_mask_ids": {str(unit_id): 0 for unit_id in requested},
+        }
+
+    monkeypatch.setattr(
+        _observation_io, "selection_observations", fake_selection_observations
+    )
+
+    merge_table.get_spike_indicator({}, np.arange(10.0))
+
+    [(merge_id, requested, passed)] = seen
+    assert (merge_id, requested) == ("v2-a", [1, 3])
+    assert passed.keys() == intervals.keys()
+    for unit_id, expected in intervals.items():
+        np.testing.assert_array_equal(passed[unit_id], expected)
+
+
 def test_merge_get_spike_times_returns_bare_trains(
     merge_table, monkeypatch, silence_merge_warnings
 ):
@@ -132,8 +184,8 @@ def plant_members(merge_table, monkeypatch):
                 )
         monkeypatch.setattr(
             merge_table,
-            "get_spike_times_by_unit",
-            lambda self, key: (spike_times, unit_ids),
+            "_spike_times_by_unit",
+            lambda self, key: (spike_times, unit_ids, {}),
         )
         monkeypatch.setattr(
             merge_table,
@@ -148,7 +200,9 @@ def plant_members(merge_table, monkeypatch):
 
         calls = []
 
-        def fake_selection_observations(merge_id, requested):
+        def fake_selection_observations(
+            merge_id, requested, *, obs_intervals=None
+        ):
             calls.append((merge_id, sorted(requested)))
             intervals = observed[merge_id]
             if intervals is None:
@@ -349,7 +403,7 @@ def test_merge_observation_failure_names_the_merge(
 
     plant_members([_v2("v2-a", [[0, 3], [4, 10]], {1: [1.0]})])
 
-    def unreadable(merge_id, requested):
+    def unreadable(merge_id, requested, *, obs_intervals=None):
         raise FileNotFoundError("recording folder is gone")
 
     monkeypatch.setattr(_observation_io, "selection_observations", unreadable)

@@ -184,6 +184,28 @@ def test_consumer_api_shape_contract(populated_sorting, method_name):
 
 @pytest.mark.slow
 @pytest.mark.integration
+def test_fetched_obs_intervals_match_units_nwb_read(populated_sorting):
+    """Observations built from the fetched Units ``obs_intervals`` equal the
+    ones read back from the curated Units NWB."""
+    from spyglass.spikesorting.spikesorting_merge import SpikeSortingOutput
+    from spyglass.spikesorting.v2._storage.observation_io import (
+        selection_observations,
+    )
+
+    _, merge_id = _make_v2_root_curation(populated_sorting)
+    _, unit_ids, obs_intervals = SpikeSortingOutput()._spike_times_by_unit(
+        {"merge_id": merge_id}
+    )
+    ids = [identity["unit_id"] for identity in unit_ids]
+    assert ids, "fixture must yield at least one unit"
+
+    assert selection_observations(
+        merge_id, ids, obs_intervals=obs_intervals[str(merge_id)]
+    ) == selection_observations(merge_id, ids)
+
+
+@pytest.mark.slow
+@pytest.mark.integration
 def test_consumer_spike_indicator_count_alignment(populated_sorting):
     """Per-unit ``get_spike_indicator`` column sums equal each unit's
     in-window ``get_spike_times`` count.
