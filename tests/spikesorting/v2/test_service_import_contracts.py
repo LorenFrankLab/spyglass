@@ -10,6 +10,7 @@ contracts are re-exported beside ``run_v2_pipeline``.
 from __future__ import annotations
 
 import ast
+import json
 import subprocess
 import sys
 import textwrap
@@ -67,69 +68,111 @@ def test_worker_classes_live_in_db_free_modules():
     assert owners <= set(_WORKER_MODULES), sorted(owners - set(_WORKER_MODULES))
 
 
+# Imports each module after purging spyglass ones, so every spyglass import
+# reruns as in a cold import. DB-layer imports only come from spyglass code.
+_COLD_IMPORT_PROBE = textwrap.dedent("""
+    import importlib
+    import importlib.abc
+    import json
+    import sys
+    import traceback
+
+    report_path, *modnames = sys.argv[1:]
+    schema_mods = {
+        "spyglass.spikesorting.v2.artifact_output",
+        "spyglass.spikesorting.v2.artifact",
+        "spyglass.spikesorting.v2.concat_member_curation",
+        "spyglass.spikesorting.v2.figpack_curation",
+        "spyglass.spikesorting.v2.metric_curation",
+        "spyglass.spikesorting.v2.motion",
+        "spyglass.spikesorting.v2.pipeline_preset",
+        "spyglass.spikesorting.v2.recompute",
+        "spyglass.spikesorting.v2.review_profile",
+        "spyglass.spikesorting.v2.session_group",
+        "spyglass.spikesorting.v2.sorting",
+        "spyglass.spikesorting.v2.recording",
+        "spyglass.spikesorting.v2.curation",
+        "spyglass.spikesorting.v2.unit_matching",
+    }
+    attempted = []
+
+    def is_db_layer(name):
+        return name.startswith("spyglass.common") or name in schema_mods
+
+    class RejectSchemaImports(importlib.abc.MetaPathFinder):
+        def find_spec(self, fullname, path=None, target=None):
+            if is_db_layer(fullname):
+                attempted.append(fullname)
+                raise ImportError("Forbidden DB-layer import: " + fullname)
+
+    # Fail before schema activation can connect to a developer's database.
+    # Keep attempts as well so catching ImportError cannot hide a violation.
+    sys.meta_path.insert(0, RejectSchemaImports())
+    report = {}
+    for modname in modnames:
+        for name in [
+            n for n in sys.modules if n == "spyglass" or n.startswith("spyglass.")
+        ]:
+            del sys.modules[name]
+        attempted.clear()
+        try:
+            importlib.import_module(modname)
+            error = None
+        except Exception:
+            error = traceback.format_exc()
+        report[modname] = {
+            "attempted": sorted(set(attempted)),
+            "leaked": sorted(n for n in sys.modules if is_db_layer(n)),
+            "error": error,
+        }
+    with open(report_path, "w") as report_file:
+        json.dump(report, report_file)
+    """)
+
+
+@pytest.fixture(scope="module")
+def cold_import_report(tmp_path_factory):
+    """Per-module DB-layer imports of ``_DB_FREE_MODULES``, one interpreter."""
+    report_path = tmp_path_factory.mktemp("cold_import") / "report.json"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _COLD_IMPORT_PROBE,
+            str(report_path),
+            *_DB_FREE_MODULES,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        f"cold-import probe failed\nstdout={result.stdout}\n"
+        f"stderr={result.stderr}"
+    )
+    return json.loads(report_path.read_text())
+
+
 @pytest.mark.parametrize("modname", _DB_FREE_MODULES)
-def test_service_module_imports_without_db_layer(modname):
+def test_service_module_imports_without_db_layer(modname, cold_import_report):
     """Each listed module imports with no DB-layer dependency.
 
     Schema modules connect at import, so a worker that imported one would
     open its own connection. Checked by cold import in a subprocess.
     """
-    probe = textwrap.dedent(f"""
-        import importlib.abc
-        import sys
-
-        schema_mods = {{
-            "spyglass.spikesorting.v2.artifact_output",
-            "spyglass.spikesorting.v2.artifact",
-            "spyglass.spikesorting.v2.concat_member_curation",
-            "spyglass.spikesorting.v2.figpack_curation",
-            "spyglass.spikesorting.v2.metric_curation",
-            "spyglass.spikesorting.v2.motion",
-            "spyglass.spikesorting.v2.pipeline_preset",
-            "spyglass.spikesorting.v2.recompute",
-            "spyglass.spikesorting.v2.review_profile",
-            "spyglass.spikesorting.v2.session_group",
-            "spyglass.spikesorting.v2.sorting",
-            "spyglass.spikesorting.v2.recording",
-            "spyglass.spikesorting.v2.curation",
-            "spyglass.spikesorting.v2.unit_matching",
-        }}
-        attempted = []
-
-        class RejectSchemaImports(importlib.abc.MetaPathFinder):
-            def find_spec(self, fullname, path=None, target=None):
-                if fullname.startswith("spyglass.common") or fullname in schema_mods:
-                    attempted.append(fullname)
-                    raise ImportError("Forbidden DB-layer import: " + fullname)
-
-        # Fail before schema activation can connect to a developer's database.
-        # Keep attempts as well so catching ImportError cannot hide a violation.
-        sys.meta_path.insert(0, RejectSchemaImports())
-        import {modname}  # noqa: F401
-
-        leaked = sorted(
-            m
-            for m in sys.modules
-            if m.startswith("spyglass.common") or m in schema_mods
-        )
-        assert not leaked, "cold-import pulled in DB-layer modules: " + repr(
-            leaked
-        )
-        assert not attempted, "cold-import attempted DB-layer imports: " + repr(
-            attempted
-        )
-        """)
-    result = subprocess.run(
-        [sys.executable, "-c", probe],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
+    report = cold_import_report[modname]
+    assert not report["attempted"], (
+        f"{modname} cold-import attempted DB-layer imports: "
+        f"{report['attempted']!r}\n{report['error']}"
     )
-    assert result.returncode == 0, (
-        f"{modname} must import without a DB dependency\n"
-        f"stdout={result.stdout}\nstderr={result.stderr}"
+    assert not report["leaked"], (
+        f"{modname} cold-import pulled in DB-layer modules: "
+        f"{report['leaked']!r}"
     )
+    assert (
+        report["error"] is None
+    ), f"{modname} must import without a DB dependency\n{report['error']}"
 
 
 def test_pipeline_type_contracts_are_reexported_from_facade():
