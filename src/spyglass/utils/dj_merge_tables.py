@@ -757,14 +757,20 @@ class Merge(ExportMixin, dj.Manual):
         parts_all = cls.parts(as_objects=True)
         # A restriction that assigns a source selects that part alone. Match
         # the whole `source`="X" pattern, which a mere mention of `source`
-        # does not satisfy. Skip a subquery: its SQL can hold the pattern
-        # inside NOT, OR or a nested query, and it already selects merge_ids.
+        # does not satisfy. Only for a dict, a string, or an AndList of
+        # them. A list, a Not or a subquery is rewritten for each part by
+        # _restriction_for_names, which reads `source` from each dict.
         source_pattern = f'`{RESERVED_SECONDARY_KEY}`="'
+        conjuncts = (
+            restriction
+            if isinstance(restriction, dj.condition.AndList)
+            else [restriction]
+        )
         if (
             not return_empties
             and isinstance(restr_str, str)
             and source_pattern in restr_str
-            and not isinstance(restriction, dj.expression.QueryExpression)
+            and all(isinstance(item, (dict, str)) for item in conjuncts)
         ):
             source_name = restr_str.split(source_pattern)[1].split('"')[0]
             parts_all = [  # Only look at source part table

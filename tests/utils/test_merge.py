@@ -1,5 +1,7 @@
 from uuid import UUID
 
+from spyglass.utils.dj_merge_tables import RESERVED_PRIMARY_KEY
+
 import datajoint as dj
 import numpy as np
 import pytest
@@ -1271,6 +1273,76 @@ def test_merge_fetch_key_only_returns_merge_keys(merge_repro):
         "merge_fetch('KEY') reaches the union directly, bypassing fetch's "
         "master-only shortcut, so it needs the same KEY rebuild."
     )
+
+
+# ------------- source with a part column, in composites (item 29) ----------
+
+
+def test_source_and_part_field_in_or_list(merge_repro):
+    """Each dict of an OrList selects its own source's rows."""
+    M = merge_repro["MergeRepro"]()
+    both = [{"source": "SourceA", "a_id": 1}, {"source": "SourceB", "b_id": 1}]
+    assert len(M & both) == 2, (
+        'The shortcut reads the first `source`="X" in the compiled SQL and '
+        "looks at that part alone, so the other source's matching row is "
+        "lost."
+    )
+
+
+def test_source_and_part_field_or_list_order_agnostic(merge_repro):
+    """The OrList selects the same rows whichever source is written first."""
+    M = merge_repro["MergeRepro"]()
+    a_first = [
+        {"source": "SourceA", "a_id": 1},
+        {"source": "SourceB", "b_id": 1},
+    ]
+    b_first = list(reversed(a_first))
+    assert set((M & a_first).fetch(RESERVED_PRIMARY_KEY)) == set(
+        (M & b_first).fetch(RESERVED_PRIMARY_KEY)
+    ), (
+        "Reversing the list changed which rows came back, so the result "
+        "depends on which source appears first in the compiled SQL. Both "
+        "orderings return one row before the fix, so a count alone cannot "
+        "see this."
+    )
+
+
+def test_source_and_part_field_negated(merge_repro):
+    """Not() over a source-and-column dict is the set complement."""
+    M = merge_repro["MergeRepro"]()
+    restriction = {"source": "SourceA", "a_id": 1}
+    assert len(M & restriction) + len(M - restriction) == len(M), (
+        "The complement dropped the other source's rows, because the "
+        "shortcut narrowed to SourceA before the Not was applied."
+    )
+
+
+def test_source_and_part_field_in_andlist(merge_repro):
+    """AndList of a negated source and a part column reaches the other part."""
+    M = merge_repro["MergeRepro"]()
+    restriction = dj.AndList([dj.Not({"source": "SourceA"}), {"b_id": 1}])
+    assert len(M & restriction) == 1, (
+        "Excluding SourceA and asking for a SourceB column returned nothing; "
+        "the shortcut kept SourceA, which has no b_id."
+    )
+
+
+def test_merge_get_parent_negated_source(merge_repro):
+    """The deprecated path reaches the remaining source's parent."""
+    M = merge_repro["MergeRepro"]()
+    parents = M.merge_get_parent(
+        dj.Not({"source": "SourceA"}), multi_source=True
+    )
+    names = [p.full_table_name for p in parents]
+    assert (
+        len(names) == 1 and "source_b" in names[0]
+    ), f"Got {names}; excluding SourceA must leave SourceB's parent."
+
+
+def test_source_and_part_field_single_dict(merge_repro):
+    """Control: one dict naming a source and its own column is unchanged."""
+    M = merge_repro["MergeRepro"]()
+    assert len(M & {"source": "SourceA", "a_id": 1}) == 1
 
 
 # ------------- the merged query's heading (item 26) -------------------------
