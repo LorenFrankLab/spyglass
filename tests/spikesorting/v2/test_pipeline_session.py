@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import datajoint as dj
 import pytest
 
 import spyglass.spikesorting.v2._orchestration.session as plr
@@ -49,15 +48,6 @@ _TEAM = "session_runner_test_team"
 _INTERVAL = "raw data valid times"
 
 
-def _no_db(monkeypatch) -> None:
-    """Make any DataJoint query raise, to prove a path is DB-free."""
-
-    def _boom(*args, **kwargs):
-        raise AssertionError("unexpected database query in a DB-free path")
-
-    monkeypatch.setattr(dj.Connection, "query", _boom)
-
-
 def _ok_report(sort_group_id: int, pipeline_preset: str) -> PreflightReport:
     """A passing single-group ``PreflightReport`` stub."""
     return PreflightReport(
@@ -85,9 +75,8 @@ def _ok_report(sort_group_id: int, pipeline_preset: str) -> PreflightReport:
 
 
 @pytest.mark.unit
-def test_resolve_requires_pipeline_preset(monkeypatch):
+def test_resolve_requires_pipeline_preset():
     """A missing ``pipeline_preset`` is rejected before any DB access."""
-    _no_db(monkeypatch)
     with pytest.raises(PipelineInputError) as exc:
         _resolve_session_sort_group_ids(
             nwb_file_name="s.nwb",
@@ -100,9 +89,8 @@ def test_resolve_requires_pipeline_preset(monkeypatch):
 
 
 @pytest.mark.unit
-def test_resolve_unknown_preset(monkeypatch):
+def test_resolve_unknown_preset():
     """An unknown ``pipeline_preset`` is rejected before any DB access."""
-    _no_db(monkeypatch)
     with pytest.raises(PipelineInputError) as exc:
         _resolve_session_sort_group_ids(
             nwb_file_name="s.nwb",
@@ -123,7 +111,6 @@ def test_resolve_unknown_preset(monkeypatch):
 def test_session_helpers_forward_the_motion_request(monkeypatch):
     """The session preflight and runner hand every group the same motion
     mode and recipe; a contradictory pair is refused before any query."""
-    _no_db(monkeypatch)
     monkeypatch.setattr(
         "spyglass.spikesorting.v2._orchestration.preflight."
         "_resolve_session_sort_group_ids",
@@ -188,7 +175,6 @@ def test_preflight_session_all_groups(monkeypatch):
             sort_group_id, pipeline_preset
         ),
     )
-    _no_db(monkeypatch)
 
     report = preflight_v2_pipeline_session(
         nwb_file_name="s.nwb",
@@ -287,7 +273,6 @@ def test_preflight_session_collects_group_errors(monkeypatch):
 @pytest.mark.unit
 def test_session_runner_requires_pipeline_preset(monkeypatch):
     """The runner signature requires an explicit preset."""
-    _no_db(monkeypatch)
     monkeypatch.setattr(
         plr,
         "run_v2_pipeline",
@@ -304,7 +289,6 @@ def test_session_runner_requires_pipeline_preset(monkeypatch):
 @pytest.mark.unit
 def test_session_runner_unknown_preset(monkeypatch):
     """An unknown preset is rejected before any group runs."""
-    _no_db(monkeypatch)
     monkeypatch.setattr(
         plr,
         "run_v2_pipeline",

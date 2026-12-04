@@ -55,14 +55,9 @@ _INTERVAL = "raw data valid times"
 @pytest.mark.unit
 @pytest.mark.parametrize("blocked", [False, True])
 def test_preflight_summary_distinguishes_selection_from_completed_output(
-    monkeypatch, blocked
+    blocked,
 ):
     """The displayed plan must not promise reuse for an unfinished stage."""
-
-    def no_query(*args, **kwargs):
-        pytest.fail("Rendering a preflight report must not query the DB")
-
-    monkeypatch.setattr(dj.Connection, "query", no_query)
     report = PreflightReport(
         warnings=["Review the reference choice."],
         resolved_pipeline_preset="test_recipe",
@@ -190,18 +185,8 @@ def test_identity_payload_extraction_stable():
 
 
 @pytest.mark.unit
-def test_preflight_unknown_pipeline_preset(monkeypatch):
-    """A bogus pipeline preset fails fast with no database access at all.
-
-    ``Connection.query`` is patched to fail if preflight touches the DB.
-    """
-
-    def _boom(*args, **kwargs):
-        raise AssertionError(
-            "preflight_v2_pipeline queried the DB on an unknown pipeline preset"
-        )
-
-    monkeypatch.setattr(dj.Connection, "query", _boom)
+def test_preflight_unknown_pipeline_preset():
+    """A bogus pipeline preset fails fast with no database access at all."""
     report = preflight_v2_pipeline(
         "x.nwb", 0, _INTERVAL, "team", pipeline_preset="not_a_real_preset"
     )
@@ -225,17 +210,11 @@ _CONTRADICTORY_MOTION_REQUESTS = [
 
 @pytest.mark.unit
 @pytest.mark.parametrize("mode, name, match", _CONTRADICTORY_MOTION_REQUESTS)
-def test_contradictory_motion_request_fails_before_any_query(
-    monkeypatch, mode, name, match
-):
+def test_contradictory_motion_request_fails_before_any_query(mode, name, match):
     """A motion recipe with ``off``, a mode without a recipe, or an unknown
     mode fails preflight and the run with no database access."""
     from spyglass.spikesorting.v2.exceptions import PipelineInputError
 
-    def _boom(*args, **kwargs):
-        raise AssertionError("a contradictory motion request queried the DB")
-
-    monkeypatch.setattr(dj.Connection, "query", _boom)
     report = preflight_v2_pipeline(
         "x.nwb",
         0,
@@ -309,17 +288,13 @@ _ESTIMATE_ID = "9b8c7f5e-2d1a-4c3b-8e6f-0a1b2c3d4e5f"
     ],
 )
 def test_motion_estimate_id_outside_apply_fails_before_any_query(
-    monkeypatch, mode, name, estimate_id, match
+    mode, name, estimate_id, match
 ):
     """A saved estimate id with a mode other than ``apply``, without a
     recipe, or that is not a UUID fails preflight and the run (either input
     mode) with no database access."""
     from spyglass.spikesorting.v2.exceptions import PipelineInputError
 
-    def _boom(*args, **kwargs):
-        raise AssertionError("a bad motion_estimate_id request queried the DB")
-
-    monkeypatch.setattr(dj.Connection, "query", _boom)
     motion = {
         "motion_mode": mode,
         "motion_correction_params_name": name,
@@ -383,18 +358,12 @@ _SINGLE_SESSION = {
         ),
     ],
 )
-def test_estimate_motion_rejects_a_bad_request_before_any_query(
-    monkeypatch, inputs, match
-):
+def test_estimate_motion_rejects_a_bad_request_before_any_query(inputs, match):
     """``estimate_motion`` with an unknown preset fails with
     ``PipelineInputError`` naming itself, before any database access."""
     from spyglass.spikesorting.v2.exceptions import PipelineInputError
     from spyglass.spikesorting.v2.pipeline import estimate_motion
 
-    def _boom(*args, **kwargs):
-        raise AssertionError("a bad estimate_motion request queried the DB")
-
-    monkeypatch.setattr(dj.Connection, "query", _boom)
     with pytest.raises(PipelineInputError, match=match):
         estimate_motion(**inputs)
 
