@@ -1820,13 +1820,16 @@ class Merge(ExportMixin, dj.Manual):
         Returns
         -------
         str or None
-            The merged preview string, or None when the view is empty.
+            The merged preview string. A restriction matching no row still
+            gives the columns, as a plain table does. None only when the
+            table declares no parts.
         """
         query = self._merge_repr(
             restriction=self._resolve_top_restriction(),
             include_empties=include_empties,
+            empty_fallback=True,
         )
-        if query is None:
+        if query is None:  # no parts declared at all
             return None
         return query.preview()
 
@@ -1866,8 +1869,9 @@ class Merge(ExportMixin, dj.Manual):
         query = self._merge_repr(
             restriction=self._resolve_top_restriction(),
             include_empties=False,
+            empty_fallback=True,
         )
-        if query is None:
+        if query is None:  # no parts declared at all
             return "<i>&lt;empty&gt;</i>"
         return repr_html(query)
 
@@ -1886,14 +1890,15 @@ class Merge(ExportMixin, dj.Manual):
         Returns
         -------
         IPython.core.display.HTML
-            The merged view as HTML; an empty-state placeholder when no rows
-            match.
+            The merged view as HTML. A restriction matching no row still
+            gives the columns, as a plain table does.
         """
         query = self._merge_repr(
             restriction=self._resolve_top_restriction(),
             include_empties=include_empties,
+            empty_fallback=True,
         )
-        if query is None:
+        if query is None:  # no parts declared at all
             return HTML("<i>&lt;empty&gt;</i>")
         return HTML(repr_html(query))
 

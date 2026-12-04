@@ -1275,6 +1275,45 @@ def test_merge_fetch_key_only_returns_merge_keys(merge_repro):
     )
 
 
+# ------------- an empty display still has a heading -------------------------
+
+
+def test_view_no_match_has_heading(merge_repro):
+    """view() on a no-match restriction shows the columns, as a plain table."""
+    M = merge_repro["MergeRepro"]()
+    out = (M & {"b_id": 99}).view()
+    assert out is not None, (
+        "view() returned None. A plain table has a heading whatever its row "
+        "count, so its preview() prints the column names and Total: 0."
+    )
+    assert RESERVED_PRIMARY_KEY in out, f"Got {out!r}."
+
+
+def test_html_no_match_has_heading(merge_repro):
+    """html() on a no-match restriction shows the columns, not a marker."""
+    M = merge_repro["MergeRepro"]()
+    out = (M & {"b_id": 99}).html().data
+    assert "empty" not in out.lower(), (
+        f"Got {out!r:.80}. An empty-state marker replaces the heading a "
+        "plain table would still show."
+    )
+    assert RESERVED_PRIMARY_KEY in out, f"Got {out!r:.120}."
+
+
+def test_repr_no_match_has_heading(merge_repro):
+    """repr() of a no-match restriction reads the merged view, not the master.
+
+    The master alone has merge_id, so a part column is what tells the two
+    apart: __repr__ falls back to the master's repr when view() gives None.
+    """
+    M = merge_repro["MergeRepro"]()
+    out = repr(M & {"b_id": 99})
+    assert "b_id" in out, (
+        f"Got {out!r:.120}. Only the master's columns are shown, so view() "
+        "returned None and __repr__ fell back to it."
+    )
+
+
 # ------------- one query build for an empty fetch ---------------------------
 
 

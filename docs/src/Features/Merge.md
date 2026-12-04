@@ -258,8 +258,9 @@ rejects them.
 MergeTable().super_view()
 ```
 
-When the restriction matches no part, `view()` returns `None` and `html()`
-returns an empty marker.
+A restriction matching no row still shows the columns, as a plain table does.
+`view()` and `html()` return `None` and an empty marker only when the table
+declares no parts at all.
 
 ### Selecting part and parent tables
 
