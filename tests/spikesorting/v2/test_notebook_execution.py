@@ -17,6 +17,10 @@ from pydantic import BaseModel, ConfigDict
 
 from tests.spikesorting.v2._ingest_helpers import copy_and_insert_nwb
 from tests.spikesorting.v2._sorter_stub import plant_sorter
+from tests.spikesorting.v2._unitmatch_helpers import (
+    restore_matcher_registry,
+    snapshot_matcher_registry,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _NOTEBOOKS = _REPO_ROOT / "notebooks"
@@ -370,7 +374,6 @@ def test_cross_session_notebook_runs(dj_conn, smoke_nwb):
     """
     import importlib.util
 
-    from spyglass.spikesorting.v2 import matcher_protocol as mp
     from spyglass.spikesorting.v2.matcher_protocol import register_matcher
     from spyglass.spikesorting.v2.recording import SortGroupV2
     from spyglass.spikesorting.v2.unit_matching import MatcherParameters
@@ -418,10 +421,7 @@ def test_cross_session_notebook_runs(dj_conn, smoke_nwb):
     registry = None
     try:
         if unitmatch_available:
-            registry = (
-                dict(mp._MATCHER_REGISTRY),
-                dict(mp._SCHEMA_REGISTRY),
-            )
+            registry = snapshot_matcher_registry()
             register_matcher(_NotebookFixtureMatcher(), _NotebookMatcherParams)
             MatcherParameters().insert1(
                 {
@@ -440,10 +440,7 @@ def test_cross_session_notebook_runs(dj_conn, smoke_nwb):
             (
                 MatcherParameters & {"matcher_params_name": matcher_params_name}
             ).super_delete(warn=False)
-            mp._MATCHER_REGISTRY.clear()
-            mp._MATCHER_REGISTRY.update(registry[0])
-            mp._SCHEMA_REGISTRY.clear()
-            mp._SCHEMA_REGISTRY.update(registry[1])
+            restore_matcher_registry(registry)
 
     assert len(namespace["concat_summary"]["member_recording_ids"]) == 2
     member_merge_ids = namespace["concat_summary"]["member_merge_ids"]

@@ -6,24 +6,22 @@ from pathlib import Path
 
 import pytest
 
+from tests.spikesorting.v2._unitmatch_helpers import (
+    restore_matcher_registry,
+    snapshot_matcher_registry,
+)
+
 
 @pytest.fixture
 def clean_registry():
     """Snapshot and restore the module-global matcher registry per test."""
     from spyglass.spikesorting.v2 import matcher_protocol as mp
 
-    saved_matchers = dict(mp._MATCHER_REGISTRY)
-    saved_schemas = dict(mp._SCHEMA_REGISTRY)
-    saved_preparers = dict(mp._PREPARER_REGISTRY)
+    saved = snapshot_matcher_registry()
     try:
         yield mp
     finally:
-        mp._MATCHER_REGISTRY.clear()
-        mp._MATCHER_REGISTRY.update(saved_matchers)
-        mp._SCHEMA_REGISTRY.clear()
-        mp._SCHEMA_REGISTRY.update(saved_schemas)
-        mp._PREPARER_REGISTRY.clear()
-        mp._PREPARER_REGISTRY.update(saved_preparers)
+        restore_matcher_registry(saved)
 
 
 def _dummy_matcher(mp, name="dummy"):

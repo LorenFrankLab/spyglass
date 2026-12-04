@@ -19,6 +19,9 @@ from tests.spikesorting.v2._unitmatch_helpers import (
 from tests.spikesorting.v2._unitmatch_helpers import (
     restore_matcher_registry as _restore_matcher_registry,
 )
+from tests.spikesorting.v2._unitmatch_helpers import (
+    snapshot_matcher_registry as _snapshot_matcher_registry,
+)
 from tests.spikesorting.v2._sorter_stub import fixed_sorter, plant_sorter
 from tests.spikesorting.v2._ingest_helpers import matched_unit_ids
 
@@ -864,7 +867,6 @@ def test_matcher_parameters_duplicate_content_is_matcher_scoped(dj_conn):
     another matcher are allowed, under the same matcher rejected."""
     from pydantic import BaseModel, ConfigDict
 
-    from spyglass.spikesorting.v2 import matcher_protocol as mp
     from spyglass.spikesorting.v2._params.matcher import UnitMatchParamsSchema
     from spyglass.spikesorting.v2.exceptions import (
         DuplicateParameterContentError,
@@ -886,9 +888,7 @@ def test_matcher_parameters_duplicate_content_is_matcher_scoped(dj_conn):
     class _OtherSchema(BaseModel):
         model_config = ConfigDict(extra="allow")
 
-    saved_m = dict(mp._MATCHER_REGISTRY)
-    saved_s = dict(mp._SCHEMA_REGISTRY)
-    saved_preparers = dict(mp._PREPARER_REGISTRY)
+    saved = _snapshot_matcher_registry()
     register_matcher(_OtherMatcher(), _OtherSchema)
     try:
         # Same params, DIFFERENT matcher -> not a duplicate.
@@ -915,12 +915,7 @@ def test_matcher_parameters_duplicate_content_is_matcher_scoped(dj_conn):
         (
             MatcherParameters & {"matcher_params_name": "other_same_params"}
         ).super_delete(warn=False)
-        mp._MATCHER_REGISTRY.clear()
-        mp._MATCHER_REGISTRY.update(saved_m)
-        mp._SCHEMA_REGISTRY.clear()
-        mp._SCHEMA_REGISTRY.update(saved_s)
-        mp._PREPARER_REGISTRY.clear()
-        mp._PREPARER_REGISTRY.update(saved_preparers)
+        _restore_matcher_registry(saved)
 
 
 @pytest.mark.slow
@@ -1928,29 +1923,12 @@ def test_make_runs_full_matcher_table_path(
     ``UnitMatch.populate()`` that writes ``Pair`` rows and the NWB pairs
     table, and ``TrackedUnit`` groups the matched pair. Needs no UnitMatchPy.
     """
-    from pydantic import BaseModel, ConfigDict, Field
-
-    from spyglass.spikesorting.v2 import matcher_protocol as mp
-    from spyglass.spikesorting.v2.matcher_protocol import (
-        MatchPair,
-        PreparedMatcherInput,
-        SessionMatcherInput,
-        register_matcher,
-    )
     from spyglass.spikesorting.v2.unit_matching import (
         MatcherParameters,
         TrackedUnit,
         UnitMatch,
         UnitMatchSelection,
     )
-
-    class _FixtureMatcherParams(BaseModel):
-        """Params schema for the test-only ``fixture_pairer`` matcher."""
-
-        model_config = ConfigDict(extra="forbid")
-        probability: float = 0.99
-        pairs: list = Field(default_factory=list)
-        schema_version: int = 1
 
     grp = two_session_curated_group
     matchable_a = matched_unit_ids(grp["choices"][0])
@@ -1960,66 +1938,14 @@ def test_make_runs_full_matcher_table_path(
     ), "planted units must be matchable"
     unit_a, unit_b = int(matchable_a[0]), int(matchable_b[0])
 
-    class _FixturePairer:
-        """Emits the (unit_a, unit_b) pairs listed in ``params``."""
-
-        name = "fixture_pairer"
-
-        def match(self, session_inputs, params):
-            left = session_inputs[0].curation_key
-            right = session_inputs[1].curation_key
-            return [
-                MatchPair(
-                    session_a_sorting_id=str(left["sorting_id"]),
-                    session_a_curation_id=int(left["curation_id"]),
-                    unit_a_id=int(pair_a),
-                    session_b_sorting_id=str(right["sorting_id"]),
-                    session_b_curation_id=int(right["curation_id"]),
-                    unit_b_id=int(pair_b),
-                    match_probability=float(params.get("probability", 0.99)),
-                )
-                for pair_a, pair_b in params.get("pairs", [])
-            ]
-
-    # The fixture matcher reads pairs from params, not bundles.
-    def _noop_extract(session_dir, recording, sorting, **kwargs):
-        Path(session_dir).mkdir(parents=True, exist_ok=True)
-        return []
-
-    saved_matchers = dict(mp._MATCHER_REGISTRY)
-    saved_schemas = dict(mp._SCHEMA_REGISTRY)
-    saved_preparers = dict(mp._PREPARER_REGISTRY)
-
-    class FixtureInputPreparer:
-        def prepare(self, source, directory, params, job_kwargs):
-            _noop_extract(directory, source.recording, source.sorting)
-            return PreparedMatcherInput(
-                SessionMatcherInput(
-                    curation_key=dict(source.curation_key),
-                    bundle_dir=directory,
-                    geometry_path=directory / "channel_positions.npy",
-                    recording_date=source.recording_date,
-                )
-            )
-
-    register_matcher(
-        _FixturePairer(),
-        _FixtureMatcherParams,
-        input_preparer=FixtureInputPreparer(),
+    saved = _install_fixture_pairer(
+        monkeypatch,
+        matcher_name="fixture_pairer",
+        matcher_params_name="fixture_pairer_params",
+        pairs=[[unit_a, unit_b]],
     )
     selection_pk = None
     try:
-        MatcherParameters().insert1(
-            {
-                "matcher_params_name": "fixture_pairer_params",
-                "matcher": "fixture_pairer",
-                "matcher_params": {
-                    "pairs": [[unit_a, unit_b]],
-                    "probability": 0.99,
-                },
-            },
-            skip_duplicates=True,
-        )
         selection_pk = UnitMatchSelection.insert_selection(
             grp["owner"],
             grp["group_name"],
@@ -2077,12 +2003,7 @@ def test_make_runs_full_matcher_table_path(
         (
             MatcherParameters & {"matcher_params_name": "fixture_pairer_params"}
         ).super_delete(warn=False)
-        mp._MATCHER_REGISTRY.clear()
-        mp._MATCHER_REGISTRY.update(saved_matchers)
-        mp._SCHEMA_REGISTRY.clear()
-        mp._SCHEMA_REGISTRY.update(saved_schemas)
-        mp._PREPARER_REGISTRY.clear()
-        mp._PREPARER_REGISTRY.update(saved_preparers)
+        _restore_matcher_registry(saved)
 
 
 @pytest.mark.slow
@@ -3308,15 +3229,6 @@ def test_run_v2_unit_match_full_chain(two_session_curated_group, monkeypatch):
 
     Uses a one-pair fixture matcher, so UnitMatchPy is not needed.
     """
-    from pydantic import BaseModel, ConfigDict, Field
-
-    from spyglass.spikesorting.v2 import matcher_protocol as mp
-    from spyglass.spikesorting.v2.matcher_protocol import (
-        MatchPair,
-        PreparedMatcherInput,
-        SessionMatcherInput,
-        register_matcher,
-    )
     from spyglass.spikesorting.v2.pipeline import (
         describe_unit_match_choices,
         plan_v2_unit_match,
@@ -3349,72 +3261,15 @@ def test_run_v2_unit_match_full_chain(two_session_curated_group, monkeypatch):
     ), "planted units must be matchable"
     unit_a, unit_b = int(matchable_a[0]), int(matchable_b[0])
 
-    class _FixtureMatcherParams(BaseModel):
-        model_config = ConfigDict(extra="forbid")
-        tracked_unit_threshold: float = 0.5
-        probability: float = 0.99
-        pairs: list = Field(default_factory=list)
-        schema_version: int = 1
-
-    class _FixturePairer:
-        name = "fixture_pairer"
-
-        def match(self, session_inputs, params):
-            left = session_inputs[0].curation_key
-            right = session_inputs[1].curation_key
-            return [
-                MatchPair(
-                    session_a_sorting_id=str(left["sorting_id"]),
-                    session_a_curation_id=int(left["curation_id"]),
-                    unit_a_id=int(pair_a),
-                    session_b_sorting_id=str(right["sorting_id"]),
-                    session_b_curation_id=int(right["curation_id"]),
-                    unit_b_id=int(pair_b),
-                    match_probability=float(params.get("probability", 0.99)),
-                )
-                for pair_a, pair_b in params.get("pairs", [])
-            ]
-
-    def _noop_extract(session_dir, recording, sorting, **kwargs):
-        Path(session_dir).mkdir(parents=True, exist_ok=True)
-        return []
-
-    saved_matchers = dict(mp._MATCHER_REGISTRY)
-    saved_schemas = dict(mp._SCHEMA_REGISTRY)
-    saved_preparers = dict(mp._PREPARER_REGISTRY)
-
-    class FixtureInputPreparer:
-        def prepare(self, source, directory, params, job_kwargs):
-            _noop_extract(directory, source.recording, source.sorting)
-            return PreparedMatcherInput(
-                SessionMatcherInput(
-                    curation_key=dict(source.curation_key),
-                    bundle_dir=directory,
-                    geometry_path=directory / "channel_positions.npy",
-                    recording_date=source.recording_date,
-                )
-            )
-
-    register_matcher(
-        _FixturePairer(),
-        _FixtureMatcherParams,
-        input_preparer=FixtureInputPreparer(),
-    )
     matcher_name = "fixture_pairer_run_params"
+    saved = _install_fixture_pairer(
+        monkeypatch,
+        matcher_name="fixture_pairer",
+        matcher_params_name=matcher_name,
+        pairs=[[unit_a, unit_b]],
+    )
     selection_pk = None
     try:
-        MatcherParameters().insert1(
-            {
-                "matcher_params_name": matcher_name,
-                "matcher": "fixture_pairer",
-                "matcher_params": {
-                    "pairs": [[unit_a, unit_b]],
-                    "probability": 0.99,
-                },
-            },
-            skip_duplicates=True,
-        )
-
         # Plan, then run the plan (each member has exactly one root).
         plan = plan_v2_unit_match(
             grp["owner"],
@@ -3514,12 +3369,7 @@ def test_run_v2_unit_match_full_chain(two_session_curated_group, monkeypatch):
         (
             MatcherParameters & {"matcher_params_name": matcher_name}
         ).super_delete(warn=False)
-        mp._MATCHER_REGISTRY.clear()
-        mp._MATCHER_REGISTRY.update(saved_matchers)
-        mp._SCHEMA_REGISTRY.clear()
-        mp._SCHEMA_REGISTRY.update(saved_schemas)
-        mp._PREPARER_REGISTRY.clear()
-        mp._PREPARER_REGISTRY.update(saved_preparers)
+        _restore_matcher_registry(saved)
 
 
 @pytest.mark.slow

@@ -106,7 +106,6 @@ def install_fixture_pairer(
     """
     from pydantic import BaseModel, ConfigDict, Field
 
-    from spyglass.spikesorting.v2 import matcher_protocol as mp
     from spyglass.spikesorting.v2._matching.waveforms import (
         WaveformInputPreparer,
     )
@@ -188,11 +187,7 @@ def install_fixture_pairer(
     if not read_bundles:
         monkeypatch.setattr(preparer, "extract", _noop_extract)
 
-    saved = (
-        dict(mp._MATCHER_REGISTRY),
-        dict(mp._SCHEMA_REGISTRY),
-        dict(mp._PREPARER_REGISTRY),
-    )
+    saved = snapshot_matcher_registry()
     try:
         register_matcher(
             _FixturePairer(), _FixtureMatcherParams, input_preparer=preparer
@@ -209,6 +204,20 @@ def install_fixture_pairer(
         restore_matcher_registry(saved)
         raise
     return saved
+
+
+def snapshot_matcher_registry():
+    """Copy the matcher, schema and preparer registries.
+
+    Pass the result to :func:`restore_matcher_registry`.
+    """
+    from spyglass.spikesorting.v2 import matcher_protocol as mp
+
+    return (
+        dict(mp._MATCHER_REGISTRY),
+        dict(mp._SCHEMA_REGISTRY),
+        dict(mp._PREPARER_REGISTRY),
+    )
 
 
 def restore_matcher_registry(saved_registry) -> None:
