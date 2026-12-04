@@ -228,6 +228,7 @@
       "overrides": {
         "test_detect_bad_channels_drops_none_and_pins_method": "unit",
         "test_detect_bad_channels_flags_dead_channel": "unit",
+        "test_persist_quality_bad_reads_flags_once": "unit",
         "test_shank_groups_partitions_and_orders": "unit",
         "test_shank_groups_raises_on_null_probe_shank": "unit"
       }

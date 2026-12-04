@@ -129,9 +129,23 @@ def _persist_quality_bad(nwb_file_name: str, report: list[dict]) -> int:
     n_written = 0
     if pks:
         with Electrode.connection.transaction:
+            flags = {
+                (
+                    str(row["electrode_group_name"]),
+                    int(row["electrode_id"]),
+                ): row["bad_channel"]
+                for row in (Electrode & pks).fetch(
+                    "electrode_group_name",
+                    "electrode_id",
+                    "bad_channel",
+                    as_dict=True,
+                )
+            }
             for pk in pks:
-                if (Electrode & pk).fetch1("bad_channel") != "True":
+                key = (str(pk["electrode_group_name"]), pk["electrode_id"])
+                if flags.get(key) != "True":
                     Electrode.update1({**pk, "bad_channel": "True"})
+                    flags[key] = "True"
                     n_written += 1
     return n_written
 

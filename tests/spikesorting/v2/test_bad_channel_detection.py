@@ -124,6 +124,61 @@ def test_shank_groups_raises_on_null_probe_shank():
         _shank_groups(rows, "x.nwb")
 
 
+def test_persist_quality_bad_reads_flags_once(monkeypatch):
+    """One flag query; each unflagged dead/noise row is updated once, and
+    flagged, repeated and ``out`` rows are not."""
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from spyglass.spikesorting.v2.bad_channels import _persist_quality_bad
+
+    flags = {("A", 0): "False", ("A", 1): "True", ("A", 2): "False"}
+    queries, updates = [], []
+
+    class Electrode:
+        connection = SimpleNamespace(transaction=nullcontext())
+
+        def __and__(self, keys):
+            queries.append(keys)
+            return SimpleNamespace(
+                fetch=lambda *attrs, as_dict: [
+                    {
+                        "electrode_group_name": key["electrode_group_name"],
+                        "electrode_id": key["electrode_id"],
+                        "bad_channel": flags[
+                            (key["electrode_group_name"], key["electrode_id"])
+                        ],
+                    }
+                    for key in keys
+                ]
+            )
+
+        def update1(self, row):
+            updates.append(row["electrode_id"])
+            flags[(row["electrode_group_name"], row["electrode_id"])] = "True"
+
+    monkeypatch.setitem(
+        sys.modules,
+        "spyglass.common.common_ephys",
+        SimpleNamespace(Electrode=Electrode()),
+    )
+    report = [
+        {"electrode_group_name": "A", "electrode_id": eid, "label": label}
+        for eid, label in [
+            (0, "dead"),
+            (1, "noise"),
+            (2, "noise"),
+            (0, "dead"),
+            (3, "out"),
+        ]
+    ]
+
+    assert _persist_quality_bad("x.nwb", report) == 2
+    assert len(queries) == 1
+    assert updates == [0, 2]
+
+
 # --------------------------------------------------------------------------- #
 # Integration tier (DB): suggest_bad_channels on the smoke fixture.
 # --------------------------------------------------------------------------- #
