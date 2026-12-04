@@ -34,7 +34,9 @@ class DlcConfig:
         """Read the config from *project_dir* (defers to ``read_yaml``)."""
         from spyglass.position.utils.dlc_io import read_yaml
 
-        _, cfg = read_yaml(Path(project_dir))
+        # Spyglass writes a sidecar beside the config, and `read_yaml`
+        # requires its glob to match exactly one file.
+        _, cfg = read_yaml(Path(project_dir), filename="config")
         return cls(project_dir, cfg)
 
     def write(self) -> str:
@@ -62,6 +64,27 @@ class DlcConfig:
     def set_bodyparts(self, bodyparts: Iterable[str]) -> "DlcConfig":
         """Replace the ``bodyparts`` list."""
         self.config["bodyparts"] = list(bodyparts)
+        return self
+
+    def prune_skeleton(self) -> "DlcConfig":
+        """Drop ``skeleton`` edges naming a body part absent from ``bodyparts``.
+
+        A new DLC project ships placeholder edges over DLC's own example
+        parts, all of which are absent, so they all go. A project whose
+        skeleton was edited by hand keeps the edges that still describe its
+        body parts.
+        """
+        declared = set(self.config.get("bodyparts") or [])
+        kept = []
+        for edge in self.config.get("skeleton") or []:
+            if (
+                isinstance(edge, (list, tuple))
+                and len(edge) == 2
+                and all(isinstance(end, str) for end in edge)
+                and set(edge) <= declared
+            ):
+                kept.append(list(edge))
+        self.config["skeleton"] = kept
         return self
 
     def keep_videos(self, names: Iterable[str]) -> "DlcConfig":
