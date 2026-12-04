@@ -19,7 +19,7 @@ from tests.spikesorting.v2._unitmatch_helpers import (
 from tests.spikesorting.v2._unitmatch_helpers import (
     restore_matcher_registry as _restore_matcher_registry,
 )
-from tests.spikesorting.v2._sorter_stub import plant_sorter
+from tests.spikesorting.v2._sorter_stub import fixed_sorter, plant_sorter
 from tests.spikesorting.v2._ingest_helpers import matched_unit_ids
 
 
@@ -1061,7 +1061,6 @@ def _plant_sort_on_first_member(grp, sorter_params_name, samples_by_unit):
     ``(sort_key, sorted_unit_ids)``; the caller owns teardown.
     """
     import numpy as np
-    import spikeinterface as si
 
     from spyglass.spikesorting.v2.sorting import (
         SorterParameters,
@@ -1095,22 +1094,6 @@ def _plant_sort_on_first_member(grp, sorter_params_name, samples_by_unit):
         ]
     )
 
-    def _plant(
-        sorter,
-        sorter_params,
-        recording,
-        sorting_id,
-        *,
-        job_kwargs=None,
-        execution_params=None,
-        statistics_spans=None,
-    ):
-        return si.NumpySorting.from_samples_and_labels(
-            samples_list=[samples],
-            labels_list=[labels],
-            sampling_frequency=recording.get_sampling_frequency(),
-        )
-
     sort_key = SortingSelection.insert_selection(
         {
             "recording_id": rec_id,
@@ -1120,7 +1103,7 @@ def _plant_sort_on_first_member(grp, sorter_params_name, samples_by_unit):
     )
     mp = pytest.MonkeyPatch()
     try:
-        plant_sorter(mp, _plant)
+        plant_sorter(mp, fixed_sorter(samples, labels))
         if not (Sorting & sort_key):
             Sorting.populate(sort_key, reserve_jobs=False)
     finally:

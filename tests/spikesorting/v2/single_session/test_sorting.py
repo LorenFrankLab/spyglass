@@ -593,7 +593,6 @@ def test_changed_second_fetch_leaves_no_staged_sort_outputs(
     all go, and no canonical analyzer may be published.
     """
     import numpy as np
-    import spikeinterface as si
     from datajoint.errors import DataJointError
 
     from spyglass.common.common_lab import LabTeam
@@ -612,6 +611,7 @@ def test_changed_second_fetch_leaves_no_staged_sort_outputs(
         SortGroupV2,
     )
     from spyglass.spikesorting.v2.sorting import Sorting, SortingSelection
+    from tests.spikesorting.v2._sorter_stub import fixed_sorter
     from tests.spikesorting.v2._tripart_helpers import (
         assert_no_staged_analysis_files,
         change_second_fetch,
@@ -660,16 +660,9 @@ def test_changed_second_fetch_leaves_no_staged_sort_outputs(
     canonical = analyzer_path(sort_pk["sorting_id"], _DISPLAY)
     assert not canonical.exists()
 
-    def _plant(sorter, sorter_params, recording, sorting_id, **kwargs):
-        # A known two-unit sorting stands in for the sorter run.
-        frames = np.arange(1_000, 40_000, 1_500, dtype=np.int64)
-        return si.NumpySorting.from_samples_and_labels(
-            samples_list=[frames],
-            labels_list=[np.arange(len(frames)) % 2],
-            sampling_frequency=recording.get_sampling_frequency(),
-        )
-
-    plant_sorter(monkeypatch, _plant)
+    # A known two-unit sorting stands in for the sorter run.
+    frames = np.arange(1_000, 40_000, 1_500, dtype=np.int64)
+    plant_sorter(monkeypatch, fixed_sorter(frames, np.arange(len(frames)) % 2))
     created = record_created_analysis_files(monkeypatch)
     change_second_fetch(monkeypatch, Sorting)
     try:

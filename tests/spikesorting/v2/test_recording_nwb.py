@@ -1220,8 +1220,6 @@ def test_fractional_sampling_rate_is_stored_exactly(
     """
     from datetime import datetime, timezone
 
-    import spikeinterface as si
-
     from spyglass.common import Nwbfile, Raw
     from spyglass.spikesorting.v2._storage.nwb import read_raw_recording
     from spyglass.spikesorting.v2.recording import Recording, RecordingSelection
@@ -1231,7 +1229,10 @@ def test_fractional_sampling_rate_is_stored_exactly(
         configure_v2_run_inputs,
         synthesize_minirec_nwb,
     )
-    from tests.spikesorting.v2._sorter_stub import plant_sorter
+    from tests.spikesorting.v2._sorter_stub import (
+        fixed_sorter,
+        plant_sorter,
+    )
 
     src = synthesize_minirec_nwb(
         tmp_path / "fractional_rate.nwb",
@@ -1244,13 +1245,6 @@ def test_fractional_sampling_rate_is_stored_exactly(
     nwb_file_name = copy_and_insert_nwb(src, dest_name="fractional_rate.nwb")
     session = {"nwb_file_name": nwb_file_name}
     frames = np.array([1000, 20000, 40000], dtype=np.int64)
-
-    def _plant(sorter, sorter_params, recording, sorting_id, **_):
-        return si.NumpySorting.from_samples_and_labels(
-            samples_list=[frames],
-            labels_list=[np.zeros(frames.size, dtype=np.int32)],
-            sampling_frequency=recording.get_sampling_frequency(),
-        )
 
     try:
         run = configure_v2_run_inputs(nwb_file_name, "v2_fractional_rate")
@@ -1277,7 +1271,10 @@ def test_fractional_sampling_rate_is_stored_exactly(
                 "sorter_params_name": "franklab_30khz_ms5_2026_06",
             }
         )
-        plant_sorter(monkeypatch, _plant)
+        plant_sorter(
+            monkeypatch,
+            fixed_sorter(frames, np.zeros(frames.size, dtype=np.int32)),
+        )
         Sorting.populate(sort_pk, reserve_jobs=False)
         sorting = Sorting().get_sorting(sort_pk)
         assert sorting.get_sampling_frequency() == fs

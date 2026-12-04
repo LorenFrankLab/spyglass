@@ -18,7 +18,7 @@ import pytest
 
 from tests.spikesorting.v2._concat_helpers import select_unmasked_concat
 from tests.spikesorting.v2._ingest_helpers import foreign_key_checks_off
-from tests.spikesorting.v2._sorter_stub import plant_sorter
+from tests.spikesorting.v2._sorter_stub import fixed_sorter, plant_sorter
 
 logger = logging.getLogger(__name__)
 
@@ -2297,7 +2297,6 @@ def test_concat_applied_merge_through_curation_and_evaluation(
     data-dependent.
     """
     import numpy as np
-    import spikeinterface as si
 
     from spyglass.spikesorting.spikesorting_merge import SpikeSortingOutput
     from spyglass.spikesorting.v2.curation import CurationV2
@@ -2326,24 +2325,8 @@ def test_concat_applied_merge_through_curation_and_evaluation(
         skip_duplicates=True,
         allow_duplicate_params=True,
     )
-
-    def _plant(
-        sorter,
-        sorter_params,
-        recording,
-        sorting_id,
-        *,
-        job_kwargs=None,
-        execution_params=None,
-        statistics_spans=None,
-    ):
-        samples = np.array([500, 1000, 1500, 600, 1100, 1600], dtype=np.int64)
-        labels = np.array([0, 0, 0, 1, 1, 1], dtype=np.int32)
-        return si.NumpySorting.from_samples_and_labels(
-            samples_list=[samples],
-            labels_list=[labels],
-            sampling_frequency=recording.get_sampling_frequency(),
-        )
+    samples = np.array([500, 1000, 1500, 600, 1100, 1600], dtype=np.int64)
+    labels = np.array([0, 0, 0, 1, 1, 1], dtype=np.int32)
 
     sort_pk = SortingSelection.insert_selection(
         {
@@ -2365,7 +2348,7 @@ def test_concat_applied_merge_through_curation_and_evaluation(
 
     mp = pytest.MonkeyPatch()
     try:
-        plant_sorter(mp, _plant)
+        plant_sorter(mp, fixed_sorter(samples, labels))
         if not (Sorting & sort_pk):
             Sorting.populate(sort_pk, reserve_jobs=False)
     finally:

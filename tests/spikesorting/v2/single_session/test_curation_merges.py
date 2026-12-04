@@ -8,7 +8,7 @@ from tests.spikesorting.v2._ingest_helpers import (
     _clean_session_v2,
     foreign_key_checks_off,
 )
-from tests.spikesorting.v2._sorter_stub import plant_sorter
+from tests.spikesorting.v2._sorter_stub import fixed_sorter, plant_sorter
 from tests.spikesorting.v2.single_session._helpers import (
     _clear_curations,
     fixture_nwb_path,
@@ -629,7 +629,6 @@ def test_applied_and_lazy_merge_ids_match_for_out_of_order_groups(
     import uuid
 
     import numpy as np
-    import spikeinterface as si
 
     from spyglass.common.common_interval import IntervalList
     from spyglass.common.common_lab import LabTeam
@@ -666,30 +665,14 @@ def test_applied_and_lazy_merge_ids_match_for_out_of_order_groups(
         3: np.array([400, 1000]),
     }
 
-    def _planted_four_unit_sorter(
-        sorter,
-        sorter_params,
-        recording,
-        sorting_id,
-        *,
-        job_kwargs=None,
-        execution_params=None,
-        statistics_spans=None,
-    ):
-        samples = np.concatenate([planted[u] for u in (0, 1, 2, 3)]).astype(
-            np.int64
-        )
-        labels = np.concatenate(
-            [np.full(len(planted[u]), u) for u in (0, 1, 2, 3)]
-        ).astype(np.int32)
-        order = np.argsort(samples)
-        return si.NumpySorting.from_samples_and_labels(
-            samples_list=[samples[order]],
-            labels_list=[labels[order]],
-            sampling_frequency=recording.get_sampling_frequency(),
-        )
-
-    plant_sorter(monkeypatch, _planted_four_unit_sorter)
+    samples = np.concatenate([planted[u] for u in (0, 1, 2, 3)]).astype(
+        np.int64
+    )
+    labels = np.concatenate(
+        [np.full(len(planted[u]), u) for u in (0, 1, 2, 3)]
+    ).astype(np.int32)
+    order = np.argsort(samples)
+    plant_sorter(monkeypatch, fixed_sorter(samples[order], labels[order]))
 
     raw_times = (
         IntervalList
@@ -791,7 +774,6 @@ def test_v2_sorting_nwb_excludes_parent_units(
 
     import numpy as np
     import pynwb
-    import spikeinterface as si
 
     from spyglass.common import AnalysisNwbfile
     from spyglass.common.common_lab import LabTeam
@@ -839,23 +821,13 @@ def test_v2_sorting_nwb_excludes_parent_units(
     )
 
     # v2 ids {0, 1} are disjoint from the parent ids.
-    def _planted_two_unit_sorter(
-        sorter,
-        sorter_params,
-        recording,
-        sorting_id,
-        *,
-        job_kwargs=None,
-        execution_params=None,
-        statistics_spans=None,
-    ):
-        samples = np.array([200, 400, 600, 800], dtype=np.int64)
-        labels = np.array([0, 1, 0, 1], dtype=np.int32)
-        return si.NumpySorting.from_samples_and_labels(
-            [samples], [labels], recording.get_sampling_frequency()
-        )
-
-    plant_sorter(monkeypatch, _planted_two_unit_sorter)
+    plant_sorter(
+        monkeypatch,
+        fixed_sorter(
+            np.array([200, 400, 600, 800], dtype=np.int64),
+            np.array([0, 1, 0, 1], dtype=np.int32),
+        ),
+    )
 
     rec_pk = RecordingSelection.insert_selection(
         {

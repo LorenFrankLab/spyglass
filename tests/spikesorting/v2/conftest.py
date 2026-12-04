@@ -24,7 +24,7 @@ from tests.spikesorting.v2._motion_db_helpers import (
     drop_motion_selections,
     session_start_s,
 )
-from tests.spikesorting.v2._sorter_stub import plant_sorter
+from tests.spikesorting.v2._sorter_stub import fixed_sorter, plant_sorter
 from tests.spikesorting.v2._test_tiers import (
     EXTERNAL_DATA_FIXTURES,
     SUITE_PATH,
@@ -583,7 +583,6 @@ def planted_two_unit_sort(dj_conn, smoke_nwb):
         pytest.skip(f"Fixture {_PREVIEW_FIXTURE_PATH.name} not found.")
 
     import numpy as np
-    import spikeinterface as si
 
     from spyglass.common.common_lab import LabTeam
     from spyglass.spikesorting.v2 import initialize_v2_defaults
@@ -640,30 +639,15 @@ def planted_two_unit_sort(dj_conn, smoke_nwb):
     )
     (Sorting & sort_pk).super_delete(warn=False)
 
-    def _plant(
-        sorter,
-        sorter_params,
-        recording,
-        sorting_id,
-        *,
-        job_kwargs=None,
-        execution_params=None,
-        statistics_spans=None,
-    ):
-        samples = np.array(
-            [500, 1500, 2500, 3500, 4500, 600, 1600, 2600, 3600, 4600],
-            dtype=np.int64,
-        )
-        labels = np.array([0, 0, 0, 0, 0, 1, 1, 1, 1, 1], dtype=np.int32)
-        return si.NumpySorting.from_samples_and_labels(
-            samples_list=[samples],
-            labels_list=[labels],
-            sampling_frequency=recording.get_sampling_frequency(),
-        )
+    samples = np.array(
+        [500, 1500, 2500, 3500, 4500, 600, 1600, 2600, 3600, 4600],
+        dtype=np.int64,
+    )
+    labels = np.array([0, 0, 0, 0, 0, 1, 1, 1, 1, 1], dtype=np.int32)
 
     mp = pytest.MonkeyPatch()
     try:
-        plant_sorter(mp, _plant)
+        plant_sorter(mp, fixed_sorter(samples, labels))
         Sorting.populate(sort_pk, reserve_jobs=False)
     finally:
         mp.undo()
@@ -694,7 +678,6 @@ def planted_three_unit_sort(dj_conn, smoke_nwb):
         pytest.skip(f"Fixture {_PREVIEW_FIXTURE_PATH.name} not found.")
 
     import numpy as np
-    import spikeinterface as si
 
     from spyglass.common.common_lab import LabTeam
     from spyglass.spikesorting.v2 import initialize_v2_defaults
@@ -751,43 +734,28 @@ def planted_three_unit_sort(dj_conn, smoke_nwb):
     )
     (Sorting & sort_pk).super_delete(warn=False)
 
-    def _plant(
-        sorter,
-        sorter_params,
-        recording,
-        sorting_id,
-        *,
-        job_kwargs=None,
-        execution_params=None,
-        statistics_spans=None,
-    ):
-        samples = np.array(
-            [
-                500,
-                1500,
-                2500,
-                3500,  # unit 0
-                700,
-                1700,
-                2700,
-                3700,  # unit 1
-                900,
-                1900,
-                2900,
-                3900,  # unit 2
-            ],
-            dtype=np.int64,
-        )
-        labels = np.array([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2], dtype=np.int32)
-        return si.NumpySorting.from_samples_and_labels(
-            samples_list=[samples],
-            labels_list=[labels],
-            sampling_frequency=recording.get_sampling_frequency(),
-        )
+    samples = np.array(
+        [
+            500,
+            1500,
+            2500,
+            3500,  # unit 0
+            700,
+            1700,
+            2700,
+            3700,  # unit 1
+            900,
+            1900,
+            2900,
+            3900,  # unit 2
+        ],
+        dtype=np.int64,
+    )
+    labels = np.array([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2], dtype=np.int32)
 
     mp = pytest.MonkeyPatch()
     try:
-        plant_sorter(mp, _plant)
+        plant_sorter(mp, fixed_sorter(samples, labels))
         Sorting.populate(sort_pk, reserve_jobs=False)
     finally:
         mp.undo()

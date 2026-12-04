@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from tests.spikesorting.v2._ingest_helpers import copy_and_insert_nwb
-from tests.spikesorting.v2._sorter_stub import plant_sorter
+from tests.spikesorting.v2._sorter_stub import fixed_sorter, plant_sorter
 
 _FIXTURE_PATH = (
     Path(__file__).resolve().parent / "fixtures" / "mearec_polymer_smoke.nwb"
@@ -35,36 +35,14 @@ _B_UNIT_FRAMES = {
 
 def _make_plant(unit_frames: dict[int, list[int]]):
     """Build a ``plant_sorter`` stand-in that returns a fixed NumpySorting."""
-
-    def _plant(
-        sorter,
-        sorter_params,
-        recording,
-        sorting_id,
-        *,
-        job_kwargs=None,
-        execution_params=None,
-        statistics_spans=None,
-    ):
-        import spikeinterface as si
-
-        samples = np.concatenate(
-            [np.asarray(f, dtype=np.int64) for f in unit_frames.values()]
-        )
-        labels = np.concatenate(
-            [
-                np.full(len(f), uid, dtype=np.int32)
-                for uid, f in unit_frames.items()
-            ]
-        )
-        order = np.argsort(samples)
-        return si.NumpySorting.from_samples_and_labels(
-            samples_list=[samples[order]],
-            labels_list=[labels[order]],
-            sampling_frequency=recording.get_sampling_frequency(),
-        )
-
-    return _plant
+    samples = np.concatenate(
+        [np.asarray(f, dtype=np.int64) for f in unit_frames.values()]
+    )
+    labels = np.concatenate(
+        [np.full(len(f), uid, dtype=np.int32) for uid, f in unit_frames.items()]
+    )
+    order = np.argsort(samples)
+    return fixed_sorter(samples[order], labels[order])
 
 
 def _build_sort_on_group(sort_group_id, plant, nwb_file_name):

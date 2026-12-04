@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from tests.spikesorting.v2._ingest_helpers import _clean_session_v2
-from tests.spikesorting.v2._sorter_stub import plant_sorter
+from tests.spikesorting.v2._sorter_stub import fixed_sorter, plant_sorter
 
 # ---------- Boundary-spike round-trip (clip decision gate) -----------------
 
@@ -1054,26 +1054,12 @@ def test_disjoint_multi_gap_readback_and_artifact(
     # Sanity: one frame in each chunk.
     assert 50 < k1 and k1 + 10 < k2 and k2 + 10 < times.size
 
-    def _planted_run_sorter(
-        sorter,
-        sorter_params,
-        recording,
-        sorting_id,
-        *,
-        job_kwargs=None,
-        execution_params=None,
-        statistics_spans=None,
-    ):
-        import spikeinterface as si
-
-        labels = np.zeros(planted_frames.size, dtype=np.int32)
-        return si.NumpySorting.from_samples_and_labels(
-            samples_list=[planted_frames],
-            labels_list=[labels],
-            sampling_frequency=recording.get_sampling_frequency(),
-        )
-
-    plant_sorter(monkeypatch, _planted_run_sorter)
+    plant_sorter(
+        monkeypatch,
+        fixed_sorter(
+            planted_frames, np.zeros(planted_frames.size, dtype=np.int32)
+        ),
+    )
     Sorting.populate(sort_pk, reserve_jobs=False)
     si_sorting = Sorting().get_sorting(sort_pk)
     frames = np.sort(np.asarray(si_sorting.get_unit_spike_train(unit_id=0)))

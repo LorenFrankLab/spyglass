@@ -22,29 +22,14 @@ from tests.spikesorting.v2._motion_db_helpers import (
     session_start_s,
     sorter_key,
 )
-from tests.spikesorting.v2._sorter_stub import plant_sorter
+from tests.spikesorting.v2._sorter_stub import fixed_sorter, plant_sorter
 
 pytestmark = [pytest.mark.slow, pytest.mark.integration]
 
-
-def _plant(
-    sorter,
-    sorter_params,
-    recording,
-    sorting_id,
-    *,
-    job_kwargs=None,
-    execution_params=None,
-    statistics_spans=None,
-):
-    import spikeinterface as si
-
-    samples = np.array([500, 1500, 2500, 3500, 4500], dtype=np.int64)
-    return si.NumpySorting.from_samples_and_labels(
-        samples_list=[samples],
-        labels_list=[np.zeros(samples.size, dtype=np.int32)],
-        sampling_frequency=recording.get_sampling_frequency(),
-    )
+_plant = fixed_sorter(
+    np.array([500, 1500, 2500, 3500, 4500], dtype=np.int64),
+    np.zeros(5, dtype=np.int32),
+)
 
 
 def _populate_sorts(sort_keys) -> None:

@@ -5,14 +5,13 @@ from __future__ import annotations
 import pytest
 
 from tests.spikesorting.v2._concat_helpers import select_unmasked_concat
-from tests.spikesorting.v2._sorter_stub import plant_sorter
+from tests.spikesorting.v2._sorter_stub import fixed_sorter, plant_sorter
 
 
 @pytest.fixture(scope="module")
 def concat_member_curation(chronic_2_session_minirec):
     """Build a deterministic applied-merge curation spanning two members."""
     import numpy as np
-    import spikeinterface as si
 
     from spyglass.spikesorting.v2.concat_member_curation import (
         ConcatMemberCurationV2,
@@ -70,26 +69,10 @@ def concat_member_curation(chronic_2_session_minirec):
         allow_duplicate_params=True,
     )
 
-    def _plant(
-        sorter,
-        sorter_params,
-        recording,
-        sorting_id,
-        *,
-        job_kwargs=None,
-        execution_params=None,
-        statistics_spans=None,
-    ):
-        del sorter, sorter_params, sorting_id, job_kwargs, execution_params
-        frames = np.asarray(
-            [100, 200, first_end + 100, first_end + 200], dtype=np.int64
-        )
-        labels = np.asarray([0, 1, 0, 1], dtype=np.int32)
-        return si.NumpySorting.from_samples_and_labels(
-            samples_list=[frames],
-            labels_list=[labels],
-            sampling_frequency=recording.get_sampling_frequency(),
-        )
+    frames = np.asarray(
+        [100, 200, first_end + 100, first_end + 200], dtype=np.int64
+    )
+    labels = np.asarray([0, 1, 0, 1], dtype=np.int32)
 
     sorting_key = SortingSelection.insert_selection(
         {
@@ -100,7 +83,7 @@ def concat_member_curation(chronic_2_session_minirec):
     )
     patch = pytest.MonkeyPatch()
     try:
-        plant_sorter(patch, _plant)
+        plant_sorter(patch, fixed_sorter(frames, labels))
         Sorting.populate(sorting_key, reserve_jobs=False)
     finally:
         patch.undo()
@@ -336,7 +319,6 @@ def test_session_lookup_warns_when_single_and_member_sort_one_sort_group(
     yields both outputs for a session key; the lookup warns once, naming the
     session and sort group. A session or key matching one kind is silent."""
     import numpy as np
-    import spikeinterface as si
 
     from spyglass.spikesorting import spikesorting_merge as m
     from spyglass.spikesorting.v2.curation import CurationV2
@@ -365,12 +347,10 @@ def test_session_lookup_warns_when_single_and_member_sort_one_sort_group(
         }
     )
 
-    def _plant(sorter, sorter_params, recording, sorting_id, **kwargs):
-        return si.NumpySorting.from_samples_and_labels(
-            samples_list=[np.asarray([100, 200], dtype=np.int64)],
-            labels_list=[np.asarray([0, 1], dtype=np.int32)],
-            sampling_frequency=recording.get_sampling_frequency(),
-        )
+    _plant = fixed_sorter(
+        np.asarray([100, 200], dtype=np.int64),
+        np.asarray([0, 1], dtype=np.int32),
+    )
 
     def overlap_warnings(key):
         captured = []

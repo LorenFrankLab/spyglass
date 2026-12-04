@@ -49,6 +49,34 @@ def plant_sorter(
     monkeypatch.setattr(Sorting, "_run_sorter", staticmethod(run_sorter))
 
 
+def fixed_sorter(samples, labels) -> Callable[..., Any]:
+    """Return a sorter stand-in that reports the same spikes on every call.
+
+    Parameters
+    ----------
+    samples : numpy.ndarray of int, shape (n_spikes,)
+        Spike frames into the recording the stand-in receives.
+    labels : numpy.ndarray of int, shape (n_spikes,)
+        Unit id of each spike.
+
+    Returns
+    -------
+    Callable[..., spikeinterface.core.BaseSorting]
+        A stand-in for :func:`plant_sorter`.
+    """
+
+    def run_sorter(*, recording, **_):
+        import spikeinterface as si
+
+        return si.NumpySorting.from_samples_and_labels(
+            samples_list=[samples],
+            labels_list=[labels],
+            sampling_frequency=recording.get_sampling_frequency(),
+        )
+
+    return run_sorter
+
+
 def active_sorter() -> Callable[..., Any]:
     """Return the sorter step ``Sorting.populate`` currently calls.
 

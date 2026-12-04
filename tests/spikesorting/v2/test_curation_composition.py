@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from tests.spikesorting.v2._ingest_helpers import clear_curations_for
+from tests.spikesorting.v2._sorter_stub import fixed_sorter
 
 
 @pytest.fixture(scope="module")
@@ -822,29 +823,14 @@ def test_concurrent_curations_of_one_sort(planted_three_unit_sort):
         clear_curations_for(sort_pk)
 
 
-def _plant_three_units(
-    sorter,
-    sorter_params,
-    recording,
-    sorting_id,
-    *,
-    job_kwargs=None,
-    execution_params=None,
-    statistics_spans=None,
-):
-    """The ``planted_three_unit_sort`` fixture's sorter output."""
-    import spikeinterface as si
-
-    samples = np.array(
+# The ``planted_three_unit_sort`` fixture's sorter output.
+_plant_three_units = fixed_sorter(
+    np.array(
         [500, 1500, 2500, 3500, 700, 1700, 2700, 3700, 900, 1900, 2900, 3900],
         dtype=np.int64,
-    )
-    labels = np.repeat(np.arange(3, dtype=np.int32), 4)
-    return si.NumpySorting.from_samples_and_labels(
-        samples_list=[samples],
-        labels_list=[labels],
-        sampling_frequency=recording.get_sampling_frequency(),
-    )
+    ),
+    np.repeat(np.arange(3, dtype=np.int32), 4),
+)
 
 
 @pytest.mark.slow
