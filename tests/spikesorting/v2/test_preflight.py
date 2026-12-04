@@ -1469,6 +1469,33 @@ def test_preflight_auto_curate_flags_missing_metric_row(
 
 
 @pytest.mark.database
+def test_preflight_auto_curate_flags_a_non_metric_waveform_recipe(
+    preflight_inputs, monkeypatch
+):
+    """A mapped metric recipe that is not whitened fails preflight, as
+    ``CurationEvaluationSelection.insert_selection`` would after the sort."""
+    from spyglass.spikesorting.v2._core import recipe_catalog
+
+    real = recipe_catalog.waveform_params_for_preprocessing
+
+    def display_recipe_for_both(preprocessing_params_name):
+        display, _ = real(preprocessing_params_name)
+        return display, display
+
+    monkeypatch.setattr(
+        recipe_catalog,
+        "waveform_params_for_preprocessing",
+        display_recipe_for_both,
+    )
+    report = preflight_v2_pipeline(**preflight_inputs, auto_curate=True)
+    (check,) = [
+        c for c in report.checks if c.name == "metric_waveform_params_exist"
+    ]
+    assert not check.ok
+    assert "not a whitened metric recipe" in check.fix
+
+
+@pytest.mark.database
 def test_preflight_is_read_only(preflight_inputs, monkeypatch):
     """Preflight inserts nothing: every Selection/Lookup count is unchanged."""
     from spyglass.common.common_lab import LabTeam
