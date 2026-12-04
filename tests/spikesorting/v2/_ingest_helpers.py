@@ -419,6 +419,54 @@ def synthetic_recording(traces, fs, gain=1.0, times=None):
     return rec
 
 
+class TimeVectorRecording:
+    """Stand-in for an SI recording with an explicit time vector.
+
+    Implements the SI calls ``SharedArtifactGroup.create_group`` uses
+    (``get_time_info``, ``sample_index_to_time``, ``get_num_samples``), so the
+    real fingerprint path runs.
+
+    Parameters
+    ----------
+    times : array-like of float, shape (n_samples,)
+        Timestamps (s).
+    fs : float
+        Sampling rate (Hz).
+    dtype : str
+        Trace dtype ``get_dtype`` reports.
+    """
+
+    def __init__(self, times, fs=30000.0, dtype="float32"):
+        self._times = np.asarray(times, dtype=np.float64)
+        self._fs = float(fs)
+        self._dtype = dtype
+
+    def get_num_samples(self, segment_index=None):
+        return len(self._times)
+
+    def get_sampling_frequency(self):
+        return self._fs
+
+    def get_dtype(self):
+        return self._dtype
+
+    def get_num_segments(self):
+        return 1
+
+    def get_times(self, segment_index=None):
+        return self._times
+
+    def get_time_info(self, segment_index=None):
+        return {
+            "sampling_frequency": self._fs,
+            "t_start": float(self._times[0]),
+            "time_vector": self._times,
+        }
+
+    def sample_index_to_time(self, sample_ind, segment_index=None):
+        return self._times[sample_ind]
+
+
 def _synthetic_artifact_recording(offsets=None):
     """8-channel, 3 s @ 30 kHz recording with three planted artifact bursts.
 

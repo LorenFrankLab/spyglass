@@ -206,48 +206,15 @@ def test_shared_artifact_group_insert_rejects_mismatched_dtypes(
     rid_a = populated_recording["recording_id"]
     rid_b = second_rec_pk["recording_id"]
 
-    class _FakeRec:
-        """SI stub with shared timestamps and a given dtype.
+    from tests.spikesorting.v2._ingest_helpers import TimeVectorRecording
 
-        Models the SI methods ``create_group`` calls.
-        """
-
-        def __init__(self, n_samples, dtype_str, fs=30000.0):
-            self._n = n_samples
-            self._dtype = dtype_str
-            self._fs = float(fs)
-            self._times = np.arange(n_samples, dtype=np.float64) / self._fs
-
-        def get_num_samples(self, segment_index=None):
-            return self._n
-
-        def get_sampling_frequency(self):
-            return self._fs
-
-        def get_dtype(self):
-            return self._dtype
-
-        def get_num_segments(self):
-            return 1
-
-        def get_times(self, segment_index=None):
-            return self._times
-
-        def get_time_info(self, segment_index=None):
-            return {
-                "sampling_frequency": self._fs,
-                "t_start": float(self._times[0]),
-                "time_vector": self._times,
-            }
-
-        def sample_index_to_time(self, sample_ind, segment_index=None):
-            return self._times[sample_ind]
+    times = np.arange(30000, dtype=np.float64) / 30000.0
 
     def _fake_get_recording(self, key):
-        # Same n_samples, so only the dtype check can raise.
+        # Same timestamps, so only the dtype check can raise.
         if str(key["recording_id"]) == str(rid_a):
-            return _FakeRec(n_samples=30000, dtype_str="float32")
-        return _FakeRec(n_samples=30000, dtype_str="int16")
+            return TimeVectorRecording(times, dtype="float32")
+        return TimeVectorRecording(times, dtype="int16")
 
     monkeypatch.setattr(Recording, "get_recording", _fake_get_recording)
 

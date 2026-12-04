@@ -12,47 +12,10 @@ import pytest
 from tests.spikesorting.v2._ingest_helpers import (
     _drop_fake_recording,
     _plant_fake_recording,
+    TimeVectorRecording,
     _synthetic_artifact_recording,
     foreign_key_checks_off,
 )
-
-
-class _FakeRecording:
-    """Stand-in for an explicit-time_vector SI recording.
-
-    Implements the SI calls ``create_group`` uses (``get_time_info``,
-    ``sample_index_to_time``, ``get_num_samples``) so the real fingerprint
-    path runs.
-    """
-
-    def __init__(self, times, fs=30000.0):
-        self._times = np.asarray(times, dtype=np.float64)
-        self._fs = float(fs)
-
-    def get_num_samples(self, segment_index=None):
-        return len(self._times)
-
-    def get_sampling_frequency(self):
-        return self._fs
-
-    def get_dtype(self):
-        return "float32"
-
-    def get_num_segments(self):
-        return 1
-
-    def get_times(self, segment_index=None):
-        return self._times
-
-    def get_time_info(self, segment_index=None):
-        return {
-            "sampling_frequency": self._fs,
-            "t_start": float(self._times[0]),
-            "time_vector": self._times,
-        }
-
-    def sample_index_to_time(self, sample_ind, segment_index=None):
-        return self._times[sample_ind]
 
 
 @pytest.mark.usefixtures("dj_conn")
@@ -131,8 +94,8 @@ def test_shared_artifact_group_rejects_timestamp_mismatch(monkeypatch):
 
     def _fake_get_recording(self, key):
         if str(key["recording_id"]) == str(rid_a):
-            return _FakeRecording(base_times)
-        return _FakeRecording(base_times + 10.0)
+            return TimeVectorRecording(base_times)
+        return TimeVectorRecording(base_times + 10.0)
 
     monkeypatch.setattr(Recording, "get_recording", _fake_get_recording)
 
@@ -371,7 +334,7 @@ def test_shared_group_membership_is_fixed_and_frozen(monkeypatch):
     }
     times = np.arange(8, dtype=np.float64) / 30000.0
     monkeypatch.setattr(
-        Recording, "get_recording", lambda self, key: _FakeRecording(times)
+        Recording, "get_recording", lambda self, key: TimeVectorRecording(times)
     )
     monkeypatch.setattr(
         Recording,
