@@ -525,9 +525,6 @@
     "test_merge_id_selectivity.py": {
       "tier": "pipeline"
     },
-    "test_merge_probe.py": {
-      "tier": "db_unit"
-    },
     "test_metric_curation_nwb.py": {
       "tier": "unit"
     },
