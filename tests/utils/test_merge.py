@@ -1275,6 +1275,33 @@ def test_merge_fetch_key_only_returns_merge_keys(merge_repro):
     )
 
 
+# ------------- one query build for an empty fetch ---------------------------
+
+
+def test_empty_fetch_builds_query_once(merge_repro, monkeypatch):
+    """A fetch matching no row builds the merged query once, not twice."""
+    M = merge_repro["MergeRepro"]()
+    M.fetch("b_id")  # warm any caching
+
+    cls = type(M)
+    calls = []
+    original = cls._merge_repr.__func__
+
+    def counting(c, *args, **kwargs):
+        calls.append(kwargs.get("include_empties"))
+        return original(c, *args, **kwargs)
+
+    monkeypatch.setattr(cls, "_merge_repr", classmethod(counting))
+    (M & {"b_id": 99}).fetch("b_id")
+
+    assert len(calls) == 1, (
+        f"_merge_repr was called {len(calls)} times with include_empties="
+        f"{calls}. The second call re-resolves every part table to recover "
+        "the columns, which is what makes an empty fetch cost more than a "
+        "fetch that returns rows."
+    )
+
+
 # ------------- source with a part column, in composites (item 29) ----------
 
 

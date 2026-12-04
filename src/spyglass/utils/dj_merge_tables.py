@@ -855,7 +855,11 @@ class Merge(ExportMixin, dj.Manual):
 
     @classmethod
     def _merge_repr(
-        cls, restriction: str = True, include_empties=False, sources=None
+        cls,
+        restriction: str = True,
+        include_empties=False,
+        sources=None,
+        empty_fallback=False,
     ) -> dj.expression.QueryExpression:
         """Merged view, including null entries for columns unique to one part.
 
@@ -877,22 +881,35 @@ class Merge(ExportMixin, dj.Manual):
         sources: list of str, optional
             CamelCase part names. Default None, every part. Build the view
             from these parts only.
+        empty_fallback: bool, optional
+            Default False. When no part has a matching row, build the view
+            from the empty parts rather than returning None, so the caller
+            gets a heading without asking for the parts a second time.
 
         Returns
         ------
         datajoint.expression.QueryExpression
-            None when no part has a matching row and not include_empties.
+            None when no part has a matching row, unless include_empties or
+            empty_fallback.
         """
 
         master = cls()
-        parts = [  # join with master to include sec key (i.e., 'source')
-            master.join(p, log_export=False)
+        candidates = [
+            p
             for p in cls._merge_restrict_parts(
                 restriction=restriction,
                 add_invalid_restrict=False,
-                return_empties=include_empties,
+                return_empties=True,
             )
             if sources is None or cls._part_name(p) in sources
+        ]
+        chosen = (
+            candidates if include_empties else [p for p in candidates if len(p)]
+        )
+        if not chosen and empty_fallback:
+            chosen = candidates
+        parts = [  # join with master to include sec key (i.e., 'source')
+            master.join(p, log_export=False) for p in chosen
         ]
         if not parts:
             master._warn_msg("No parts found. Try adjusting restriction.")
@@ -1675,18 +1692,11 @@ class Merge(ExportMixin, dj.Manual):
         # error names it.
         unknown = bool(wanted) and sources is None
         query = self._merge_repr(
-            restriction=restriction, include_empties=unknown, sources=sources
+            restriction=restriction,
+            include_empties=unknown,
+            sources=sources,
+            empty_fallback=True,
         )
-        if query is None:
-            if not wanted:
-                logger.info(
-                    "No merge fetch results.\n\t"
-                    + "If restricting by source, use a dict: "
-                    + "`M.fetch({'source':'X'})`"
-                )
-            query = self._merge_repr(
-                restriction=restriction, include_empties=True, sources=sources
-            )
 
         if log_export and self.export_id:
             merge_ids = query.fetch(RESERVED_PRIMARY_KEY, as_dict=True)
