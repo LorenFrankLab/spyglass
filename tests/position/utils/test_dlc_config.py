@@ -64,3 +64,36 @@ def test_missing_video_sets_defaults_empty(DlcConfig):
 
 def test_project_dir_is_path(DlcConfig):
     assert _cfg(DlcConfig).project_dir == Path("/proj")
+
+
+def test_read_names_config_beside_a_sidecar(DlcConfig, tmp_path, monkeypatch):
+    """``read`` takes ``config.yaml``, not whichever yaml the glob finds.
+
+    Spyglass writes ``dj_dlc_spyglass.yaml`` beside the config, so the
+    directory holds two. The DeepLabCut stub stands in as an input; the
+    assertion is on the real file selection.
+    """
+    import sys
+    from types import SimpleNamespace
+
+    import yaml
+
+    (tmp_path / "config.yaml").write_text(
+        yaml.safe_dump({"bodyparts": ["greenLED"], "numframes2pick": 7})
+    )
+    (tmp_path / "dj_dlc_spyglass.yaml").write_text(
+        yaml.safe_dump({"vid_group_id": "grp_1"})
+    )
+
+    reader = SimpleNamespace(
+        read_config=lambda path: yaml.safe_load(Path(path).read_text())
+    )
+    monkeypatch.setitem(sys.modules, "deeplabcut", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "deeplabcut.utils", SimpleNamespace())
+    monkeypatch.setitem(
+        sys.modules, "deeplabcut.utils.auxiliaryfunctions", reader
+    )
+
+    cfg = DlcConfig.read(tmp_path)
+
+    assert cfg.config == {"bodyparts": ["greenLED"], "numframes2pick": 7}
