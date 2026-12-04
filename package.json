@@ -1,0 +1,14 @@
+{
+  "name": "spyglass-js",
+  "private": true,
+  "description": "Lint and test tooling for the browser review controls",
+  "scripts": {
+    "lint": "eslint eslint.config.mjs src/spyglass/spikesorting/v2/_review tests/spikesorting/v2/js",
+    "test": "node --test \"tests/**/*.test.js\""
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.14.0",
+    "globals": "17.14.0"
+  }
+}

@@ -41,6 +41,20 @@ jobs:
         with:
           version: "26.1.0"
 
+  javascript:
+    name: JavaScript lint and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
   codespell:
     name: Check for spelling errors
     runs-on: ubuntu-latest
