@@ -267,9 +267,9 @@ class DLCModelTraining(SpyglassMixin, dj.Computed):
             )
         self._info_msg("creating training dataset")
 
-        # V1 trains shuffle 1. DLC 2 read Shuffles=None as shuffle 1, so
-        # naming it keeps that behaviour explicit.
-        training_dataset_kwargs["Shuffles"] = [1]
+        # `train_network` below trains this shuffle, so the dataset is made
+        # for the same one. `shuffle` is in `required_params`.
+        training_dataset_kwargs["Shuffles"] = [int(params["shuffle"])]
 
         with test_mode_suppress():
             create_training_dataset(dlc_cfg_filepath, **training_dataset_kwargs)
