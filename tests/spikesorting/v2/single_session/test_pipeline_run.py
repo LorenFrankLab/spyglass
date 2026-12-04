@@ -49,7 +49,10 @@ def test_run_v2_pipeline_end_to_end_and_idempotent(polymer_smoke_session):
         ArtifactDetectionParameters,
     )
     from spyglass.spikesorting.v2.exceptions import PipelineInputError
-    from spyglass.spikesorting.v2.pipeline import run_v2_pipeline
+    from spyglass.spikesorting.v2.pipeline import (
+        _PIPELINE_PRESETS,
+        run_v2_pipeline,
+    )
     from spyglass.spikesorting.v2.recording import (
         PreprocessingParameters,
         SortGroupV2,
@@ -57,6 +60,7 @@ def test_run_v2_pipeline_end_to_end_and_idempotent(polymer_smoke_session):
     from spyglass.spikesorting.v2.sorting import (
         AnalyzerWaveformParameters,
         SorterParameters,
+        SortingSelection,
     )
 
     nwb_file_name = polymer_smoke_session["nwb_file_name"]
@@ -102,6 +106,14 @@ def test_run_v2_pipeline_end_to_end_and_idempotent(polymer_smoke_session):
     assert (
         run_summary["pipeline_preset"]
         == "franklab_tetrode_hippocampus_30khz_ms5_2026_06"
+    )
+    # The sort records the preset's sorter recipe.
+    bundle = _PIPELINE_PRESETS[run_summary["pipeline_preset"]]
+    assert (
+        SortingSelection & {"sorting_id": run_summary["sorting_id"]}
+    ).fetch1("sorter", "sorter_params_name") == (
+        bundle.sorter,
+        bundle.sorter_params_name,
     )
     assert run_summary["root_curation_id"] == 0  # root curation
     # A default (root-only) run has no auto-labeled child yet.
@@ -574,44 +586,6 @@ def test_run_v2_pipeline_idempotent_existing_root(scratch_smoke_session):
         ), "a non-root child must not divert the root short-circuit"
     finally:
         _clean_session_v2(scratch_smoke_session)
-
-
-@pytest.mark.slow
-def test_run_v2_pipeline_pipeline_preset_wiring_to_run_summary(
-    polymer_smoke_session,
-):
-    """The chosen pipeline preset's sorter is recorded in SortingSelection.
-
-    The run_summary's ``sorting_id`` resolves to a SortingSelection whose
-    ``sorter`` and ``sorter_params_name`` match the MS5 preset bundle.
-    """
-    from spyglass.spikesorting.v2.pipeline import (
-        _PIPELINE_PRESETS,
-        run_v2_pipeline,
-    )
-    from spyglass.spikesorting.v2.sorting import SortingSelection
-
-    nwb_file_name, sort_group_id, team_name = _prepare_pipeline_session(
-        polymer_smoke_session
-    )
-    pipeline_preset_name = "franklab_tetrode_hippocampus_30khz_ms5_2026_06"
-    try:
-        run_summary = run_v2_pipeline(
-            nwb_file_name=nwb_file_name,
-            sort_group_id=sort_group_id,
-            interval_list_name="raw data valid times",
-            team_name=team_name,
-            pipeline_preset=pipeline_preset_name,
-        )
-        assert run_summary["pipeline_preset"] == pipeline_preset_name
-        sel = (
-            SortingSelection & {"sorting_id": run_summary["sorting_id"]}
-        ).fetch1()
-        bundle = _PIPELINE_PRESETS[pipeline_preset_name]
-        assert sel["sorter"] == bundle.sorter
-        assert sel["sorter_params_name"] == bundle.sorter_params_name
-    finally:
-        _clean_session_v2(polymer_smoke_session)
 
 
 @pytest.mark.slow
