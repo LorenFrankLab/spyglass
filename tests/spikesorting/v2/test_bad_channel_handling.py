@@ -12,7 +12,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.spikesorting.v2._ingest_helpers import copy_and_insert_nwb
+from tests.spikesorting.v2._ingest_helpers import (
+    _restore_bad_channel,
+    copy_and_insert_nwb,
+)
 
 # --------------------------------------------------------------------------- #
 # Unit tier (no DB): pitch-anchored adjacency helpers.
@@ -362,37 +365,6 @@ def handling_session(dj_conn, smoke_nwb):
         skip_duplicates=True,
     )
     yield {"nwb_file_name": nwb_file_name}
-
-
-def _bad_channel(nwb, eid):
-    from spyglass.common.common_ephys import Electrode
-
-    return (
-        Electrode & {"nwb_file_name": nwb, "electrode_id": int(eid)}
-    ).fetch1("bad_channel")
-
-
-@contextmanager
-def _restore_bad_channel(nwb, electrode_ids):
-    from spyglass.common.common_ephys import Electrode
-
-    rows = (
-        Electrode
-        & {"nwb_file_name": nwb}
-        & [{"electrode_id": int(e)} for e in electrode_ids]
-    ).fetch("electrode_group_name", "electrode_id", "bad_channel", as_dict=True)
-    try:
-        yield
-    finally:
-        for r in rows:
-            Electrode.update1(
-                {
-                    "nwb_file_name": nwb,
-                    "electrode_group_name": r["electrode_group_name"],
-                    "electrode_id": int(r["electrode_id"]),
-                    "bad_channel": r["bad_channel"],
-                }
-            )
 
 
 def _set_bad(nwb, eid, value):

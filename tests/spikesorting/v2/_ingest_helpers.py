@@ -976,3 +976,37 @@ def matched_unit_ids(curation, policy="v2_unflagged_single_units"):
         resolve_unit_selection(curation, policy=policy).included_unit_ids,
         dtype=int,
     )
+
+
+def _bad_channel(nwb_file_name: str, electrode_id: int) -> str:
+    """The ``Electrode.bad_channel`` flag of one electrode."""
+    from spyglass.common.common_ephys import Electrode
+
+    return (
+        Electrode
+        & {"nwb_file_name": nwb_file_name, "electrode_id": int(electrode_id)}
+    ).fetch1("bad_channel")
+
+
+@contextmanager
+def _restore_bad_channel(nwb_file_name: str, electrode_ids):
+    """Snapshot ``bad_channel`` for ``electrode_ids`` and restore on exit."""
+    from spyglass.common.common_ephys import Electrode
+
+    rows = (
+        Electrode
+        & {"nwb_file_name": nwb_file_name}
+        & [{"electrode_id": int(e)} for e in electrode_ids]
+    ).fetch("electrode_group_name", "electrode_id", "bad_channel", as_dict=True)
+    try:
+        yield
+    finally:
+        for r in rows:
+            Electrode.update1(
+                {
+                    "nwb_file_name": nwb_file_name,
+                    "electrode_group_name": r["electrode_group_name"],
+                    "electrode_id": int(r["electrode_id"]),
+                    "bad_channel": r["bad_channel"],
+                }
+            )

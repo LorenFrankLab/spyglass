@@ -7,12 +7,15 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
-from tests.spikesorting.v2._ingest_helpers import copy_and_insert_nwb
+from tests.spikesorting.v2._ingest_helpers import (
+    _bad_channel,
+    _restore_bad_channel,
+    copy_and_insert_nwb,
+)
 
 # --------------------------------------------------------------------------- #
 # Unit tier (no DB): the detect_bad_channels wrapper.
@@ -208,15 +211,6 @@ def badchan_session(dj_conn, smoke_nwb):
     yield {"nwb_file_name": nwb_file_name}
 
 
-def _bad_channel(nwb_file_name: str, electrode_id: int) -> str:
-    from spyglass.common.common_ephys import Electrode
-
-    return (
-        Electrode
-        & {"nwb_file_name": nwb_file_name, "electrode_id": int(electrode_id)}
-    ).fetch1("bad_channel")
-
-
 def _set_bad_channel(nwb_file_name: str, electrode_id: int, value: str) -> None:
     from spyglass.common.common_ephys import Electrode
 
@@ -232,30 +226,6 @@ def _set_bad_channel(nwb_file_name: str, electrode_id: int, value: str) -> None:
             "bad_channel": value,
         }
     )
-
-
-@contextmanager
-def _restore_bad_channel(nwb_file_name: str, electrode_ids):
-    """Snapshot ``bad_channel`` for ``electrode_ids`` and restore on exit."""
-    from spyglass.common.common_ephys import Electrode
-
-    rows = (
-        Electrode
-        & {"nwb_file_name": nwb_file_name}
-        & [{"electrode_id": int(e)} for e in electrode_ids]
-    ).fetch("electrode_group_name", "electrode_id", "bad_channel", as_dict=True)
-    try:
-        yield
-    finally:
-        for r in rows:
-            Electrode.update1(
-                {
-                    "nwb_file_name": nwb_file_name,
-                    "electrode_group_name": r["electrode_group_name"],
-                    "electrode_id": int(r["electrode_id"]),
-                    "bad_channel": r["bad_channel"],
-                }
-            )
 
 
 @pytest.mark.slow
