@@ -290,6 +290,11 @@ def test_browser_review_preview_commit_resume_and_continue(
             receipt.curation.curation_id,
             no_change_receipt.curation.curation_id,
         }
+        # The committed child names the figure it was saved from.
+        figures = receipt.curation.review_figures()
+        assert [str(f["figpack_curation_id"]) for f in figures] == [
+            str(review.review_id)
+        ]
 
         continuation = receipt.continue_review()
         assert continuation.parent == receipt.curation

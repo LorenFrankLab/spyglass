@@ -30,6 +30,7 @@ _TABLE_MODULES = {
     "CurationIdCounter": "curation",
     "FigPackCurationSelection": "figpack_curation",
     "FigPackCuration": "figpack_curation",
+    "FigPackCurationCommit": "figpack_curation",
     "QualityMetricParameters": "metric_curation",
     "AutoCurationRules": "metric_curation",
     "CurationEvaluationSelection": "metric_curation",

@@ -1295,6 +1295,9 @@ def _commit_change_set(
     on_commit=None,
 ) -> ReviewImportReceipt:
     from spyglass.spikesorting.v2.curation import CurationV2
+    from spyglass.spikesorting.v2.figpack_curation import (
+        FigPackCurationCommit,
+    )
 
     parent_key = changes.review.parent.as_key()
     if CurationV2.connection.in_transaction:
@@ -1387,6 +1390,7 @@ def _commit_change_set(
         # New labels were palette-checked above; inherited ones may be custom.
         allow_custom_labels=True,
     )
+    FigPackCurationCommit.record(child_key, changes.review.review_id)
     child = CurationRef.from_key(child_key)
     if on_commit is not None:
         on_commit(child)

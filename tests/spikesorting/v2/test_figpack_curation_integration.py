@@ -495,6 +495,15 @@ def test_save_curation_from_uri_commits_browser_edits(
 
     assert child["curation_id"] != root["curation_id"]
     assert (CurationV2 & child).fetch1("curation_source") == "figpack"
+    from spyglass.spikesorting.v2.figpack_curation import (
+        FigPackCurationCommit,
+        _figure_base,
+    )
+
+    committed_from = (FigPackCurationCommit * FigPackCuration & child).fetch(
+        "figpack_uri"
+    )
+    assert [_figure_base(u) for u in committed_from] == [_figure_base(uri)]
     assert (CurationV2 & child).fetch1("description") == (
         "curator=alice; curated in FigPack"
     )

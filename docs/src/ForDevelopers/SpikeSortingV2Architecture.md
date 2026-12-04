@@ -103,7 +103,8 @@ Package root, `spyglass.spikesorting.v2`:
     `start_review(...)`, and `summary()` (the run as a text receipt).
 - `CurationRef`: a curation pinned to one generation. Lineage, `evaluate`,
     `start_review`, `preview_merges`, `commit_merges`, `open_analyzer`, subtree
-    deletion, and `plots` (a `CurationPlots`).
+    deletion, `review_figures` (the FigPack figures it was committed from), and
+    `plots` (a `CurationPlots`).
 - `save_manual_curation`: a manual child (labels and/or merges).
 - `EvaluationSpec`, `EvaluationResult`, `EvaluationPlots`: an evaluation's
     recipe, result snapshot (`merge_and_evaluate`, `commit_merges`,
@@ -165,7 +166,7 @@ planned with `attempt_all`. The parameter Lookups provide `insert_default()`.
 | `curation`                           | `CurationV2`, `CurationIdCounter`                                                                                                                                                                         |
 | `metric_curation`                    | `QualityMetricParameters`, `AutoCurationRules`, `CurationEvaluationSelection`, `CurationEvaluation`                                                                                                       |
 | `review_profile`                     | `CurationReviewProfile`                                                                                                                                                                                   |
-| `figpack_curation`                   | `FigPackCurationSelection`, `FigPackCuration` (the layer under `FigPackReview`)                                                                                                                           |
+| `figpack_curation`                   | `FigPackCurationSelection`, `FigPackCuration` (the layer under `FigPackReview`), `FigPackCurationCommit` (the figure each committed curation came from)                                                   |
 | `motion`                             | `MotionEstimationParameters`, `MotionInterpolationParameters`, `MotionCorrectionParameters`, `MotionEstimateSelection`, `MotionEstimate`, `MotionCorrectedRecordingSelection`, `MotionCorrectedRecording` |
 | `session_group`                      | `SessionGroup`, `ConcatenatedRecordingSelection`, `ConcatenatedRecording`                                                                                                                                 |
 | `concat_member_curation`             | `ConcatMemberCurationV2`                                                                                                                                                                                    |

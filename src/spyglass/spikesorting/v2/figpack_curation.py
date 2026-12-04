@@ -1372,7 +1372,7 @@ class FigPackCuration(StagedOutputCleanupMixin, SpyglassMixin, dj.Computed):
                 "parent_curation_key with 'sorting_id' and 'curation_id'."
             ) from exc
 
-        _assert_figure_identity(uri, parent_curation_key)
+        selection = _assert_figure_identity(uri, parent_curation_key)
         labels, merge_groups = cls.fetch_curation_from_uri(uri)
         if not labels and not merge_groups and not allow_empty:
             raise ValueError(
@@ -1380,7 +1380,7 @@ class FigPackCuration(StagedOutputCleanupMixin, SpyglassMixin, dj.Computed):
                 "labels or merge groups. Pass allow_empty=True to record an "
                 "explicit no-change review."
             )
-        return CurationV2.save_manual_curation(
+        child_key = CurationV2.save_manual_curation(
             {"sorting_id": sorting_id},
             parent_curation_id=parent_curation_id,
             labels=labels,
@@ -1392,4 +1392,46 @@ class FigPackCuration(StagedOutputCleanupMixin, SpyglassMixin, dj.Computed):
             allow_unknown_unit_ids=allow_unknown_unit_ids,
             allow_custom_labels=allow_custom_labels,
             label_policy=label_policy,
+        )
+        FigPackCurationCommit.record(
+            child_key, selection["figpack_curation_id"]
+        )
+        return child_key
+
+
+@schema
+class FigPackCurationCommit(SpyglassMixin, dj.Manual):
+    """The figure each FigPack-committed curation was saved from.
+
+    Both commit paths (``FigPackReview`` and ``save_curation_from_uri``) add
+    a row. A commit that reuses an identical child curation adds another, so
+    one curation can list several figures. ``committed_at`` orders them.
+    """
+
+    definition = """
+    -> CurationV2
+    -> FigPackCuration
+    ---
+    committed_at = CURRENT_TIMESTAMP: timestamp
+    """
+
+    @classmethod
+    def record(cls, curation_key: dict, figpack_curation_id) -> None:
+        """Record that ``curation_key`` was committed from a figure.
+
+        Parameters
+        ----------
+        curation_key : dict
+            The committed child's key; ``sorting_id`` and ``curation_id`` are
+            read from it.
+        figpack_curation_id : uuid.UUID or str
+            The ``FigPackCuration`` the edits were saved from.
+        """
+        cls.insert1(
+            {
+                "sorting_id": curation_key["sorting_id"],
+                "curation_id": int(curation_key["curation_id"]),
+                "figpack_curation_id": figpack_curation_id,
+            },
+            skip_duplicates=True,
         )

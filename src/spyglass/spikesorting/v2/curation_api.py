@@ -406,6 +406,37 @@ class CurationRef:
             for row in rows
         )
 
+    def review_figures(self) -> list[dict[str, Any]]:
+        """Return the FigPack figures this curation was committed from.
+
+        Returns
+        -------
+        list of dict
+            ``figpack_curation_id``, ``figpack_uri`` and ``committed_at`` per
+            figure, oldest commit first. Empty for a curation not committed
+            from FigPack.
+
+        Raises
+        ------
+        CurationNotFoundError
+            If this ref's generation was deleted or replaced.
+        """
+        from spyglass.spikesorting.v2.figpack_curation import (
+            FigPackCuration,
+            FigPackCurationCommit,
+        )
+
+        key = self.as_key()
+        return (
+            FigPackCurationCommit * FigPackCuration.proj("figpack_uri") & key
+        ).fetch(
+            "figpack_curation_id",
+            "figpack_uri",
+            "committed_at",
+            order_by="committed_at",
+            as_dict=True,
+        )
+
     @property
     def commit_status(self) -> CommitStatus:
         """Return whether this curation is committed or a merge preview.
