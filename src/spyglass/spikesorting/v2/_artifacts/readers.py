@@ -189,53 +189,11 @@ def collect_artifact_interval_rows_to_remove(rows, detection_cls):
     return interval_rows_to_remove
 
 
-def _interval_referrers(restrictions, owner_part) -> dict[str, int]:
-    """Count rows outside ``owner_part`` that use these ``IntervalList`` rows."""
-    from spyglass.common import IntervalList
-    from spyglass.spikesorting.v2._core.table_integrity import (
-        foreign_key_referrers,
-    )
-
-    return foreign_key_referrers(
-        IntervalList(), list(restrictions), skip={owner_part.full_table_name}
-    )
-
-
-def refuse_used_artifact_intervals(restrictions, owner_part, *, context):
-    """Raise if a table other than the owning part uses these intervals.
-
-    An artifact-removed interval can be chosen as another pipeline's interval
-    (a sort, LFP or decoding interval); deleting it would cascade there.
-
-    Parameters
-    ----------
-    restrictions : list of dict
-        ``{nwb_file_name, interval_list_name}`` keys of the owned rows.
-    owner_part : dj.Part
-        The ``RemovedInterval`` part that owns them; its rows are skipped.
-    context : str
-        Caller name for the message.
-
-    Raises
-    ------
-    ValueError
-        Naming each referencing table and its row count.
-    """
-    referrers = _interval_referrers(restrictions, owner_part)
-    if referrers:
-        names = sorted({row["interval_list_name"] for row in restrictions})
-        raise ValueError(
-            f"{context}: refusing to delete. Other tables use the "
-            f"artifact-removed interval(s) {names}: {referrers} (rows per "
-            "table). Delete those rows first, then delete the detection."
-        )
-
-
 def remove_artifact_interval_rows(restrictions):
     """Delete the artifact-removed ``IntervalList`` rows for ``restrictions``.
 
     Call after the master delete commits and after
-    ``refuse_used_artifact_intervals``. ``delete_quick`` never cascades: a
+    ``refuse_used_interval_rows``. ``delete_quick`` never cascades: a
     row another table started using meanwhile raises instead of being
     deleted with its dependents.
 
@@ -274,6 +232,9 @@ def insert_artifact_interval_rows(interval_rows, owner_part) -> None:
     import numpy as np
 
     from spyglass.common import IntervalList
+    from spyglass.spikesorting.v2._core.table_integrity import (
+        foreign_key_referrers,
+    )
 
     for row in interval_rows:
         key = {
@@ -291,7 +252,9 @@ def insert_artifact_interval_rows(interval_rows, owner_part) -> None:
                 f"{existing[0]['pipeline']!r}, not v2 artifact detection; "
                 "refusing to replace it."
             )
-        referrers = _interval_referrers([key], owner_part)
+        referrers = foreign_key_referrers(
+            IntervalList(), [key], skip={owner_part.full_table_name}
+        )
         if referrers:
             raise ValueError(
                 f"IntervalList {key} holds a stale artifact-removed interval "

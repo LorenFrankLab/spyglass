@@ -46,7 +46,7 @@ from spyglass.spikesorting.v2._recording.types import (
 )
 from spyglass.spikesorting.v2._recording.valid_interval import (
     insert_valid_interval_row,
-    refuse_used_valid_intervals,
+    refuse_used_interval_rows,
     valid_interval_row,
 )
 from spyglass.spikesorting.v2._recording.restriction import (
@@ -1449,8 +1449,12 @@ class Recording(StagedOutputCleanupMixin, SpyglassMixin, dj.Computed):
             {k: row[k] for k in ("nwb_file_name", "interval_list_name")}
             for row in owned
         ]
-        refuse_used_valid_intervals(
-            interval_keys, self.ValidInterval, context="Recording.delete"
+        refuse_used_interval_rows(
+            interval_keys,
+            self.ValidInterval,
+            context="Recording.delete",
+            what="recording",
+            owner="recording",
         )
         if safemode is None:
             super().delete(**kwargs)

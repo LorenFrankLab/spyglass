@@ -36,8 +36,10 @@ from spyglass.spikesorting.v2._artifacts.readers import (
     collect_artifact_interval_rows_to_remove,
     insert_artifact_interval_rows,
     read_owned_artifact_intervals,
-    refuse_used_artifact_intervals,
     remove_artifact_interval_rows,
+)
+from spyglass.spikesorting.v2._recording.valid_interval import (
+    refuse_used_interval_rows,
 )
 from spyglass.spikesorting.v2._params.artifact_detection import (
     ArtifactDetectionParamsSchema,
@@ -827,10 +829,12 @@ class _ArtifactDetectionMixin:
             )
             for row in rows
         ]
-        refuse_used_artifact_intervals(
+        refuse_used_interval_rows(
             [r for _, interval_rows in delete_targets for r in interval_rows],
             self.RemovedInterval,
             context=f"{detection_cls.__name__}.delete",
+            what="artifact-removed",
+            owner="detection",
         )
 
         # force_masters cascade removes the merge registration too.

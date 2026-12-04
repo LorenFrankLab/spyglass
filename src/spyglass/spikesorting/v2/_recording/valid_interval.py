@@ -73,20 +73,29 @@ def insert_valid_interval_row(row: dict) -> None:
         )
 
 
-def refuse_used_valid_intervals(restrictions, owner_part, *, context) -> None:
+def refuse_used_interval_rows(
+    restrictions, owner_part, *, context: str, what: str, owner: str
+) -> None:
     """Raise if a table other than ``owner_part`` uses these intervals.
 
-    A recording's interval can be chosen as another pipeline's interval;
-    deleting it would cascade there.
+    A recording's kept interval or an artifact-removed interval can be chosen
+    as another pipeline's interval; deleting it would cascade there.
 
     Parameters
     ----------
     restrictions : list of dict
         ``{nwb_file_name, interval_list_name}`` keys of the owned rows.
     owner_part : dj.Part
-        ``Recording.ValidInterval``; its rows are skipped.
+        The part that owns them (``Recording.ValidInterval`` or a
+        ``RemovedInterval``); its rows are skipped.
     context : str
         Caller name for the message.
+    what : str
+        The kind of interval, for the message (``"recording"`` or
+        ``"artifact-removed"``).
+    owner : str
+        What the caller deletes, for the message (``"recording"`` or
+        ``"detection"``).
 
     Raises
     ------
@@ -104,7 +113,7 @@ def refuse_used_valid_intervals(restrictions, owner_part, *, context) -> None:
     if referrers:
         names = sorted({row["interval_list_name"] for row in restrictions})
         raise ValueError(
-            f"{context}: refusing to delete. Other tables use the recording "
+            f"{context}: refusing to delete. Other tables use the {what} "
             f"interval(s) {names}: {referrers} (rows per table). Delete those "
-            "rows first, then delete the recording."
+            f"rows first, then delete the {owner}."
         )
