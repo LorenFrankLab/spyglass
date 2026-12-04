@@ -3,6 +3,54 @@
 Why the pins in `pyproject.toml` exist, and when they can move. CI lanes that
 check them are described in `tests/README.md` ("Spike sorting lanes").
 
+## Dividing work with a dependency
+
+Spyglass owns the tables; the package owns the algorithm. Across the lab's
+packages (`non_local_detector`, `track_linearization`, `ripple_detection`,
+`position_tools`), Spyglass keeps the parameter and selection tables, the
+`make` lifecycle, analysis-file IO, `fetch1_dataframe` and the plot helpers,
+and the package keeps the science. The boundary is the package's public API:
+Spyglass makes no private imports from these packages, patches nothing in them
+and reimplements none of their code. `linearization/v1/main.py` shows the
+shape: four tables, with the computation two upstream calls from a table
+method.
+
+Two mechanisms recur:
+
+- **Several algorithms from one package:** a dict from a name, stored as a
+    parameter column, to the upstream function (`RIPPLE_DETECTION_ALGORITHMS`
+    in `ripple/v1/ripple.py`).
+- **Upstream objects a table must store:** one named bridge
+    (`decoding/v1/dj_decoder_conversion.py` turns decoder classes into dicts
+    and back).
+
+The test for new work: an algorithm that would be useful without Spyglass's
+tables belongs in a package with a public API, lab-owned or upstream, called
+from a table method. Code that fits data into tables, records provenance or
+manages files belongs in Spyglass.
+
+### Where spike sorting v2 crosses the line
+
+SpikeInterface is the first dependency of this weight the lab does not own.
+v2 calls its public API where one exists; the exceptions are listed in
+`SI_REPRODUCTIONS` ([Supporting a new SpikeInterface
+version](#supporting-a-new-spikeinterface-version)). Candidates to move out
+later:
+
+- **Statistics spans:** `sd_ratio_statistics_spans`, `span_whitening` and
+    `span_motion_estimation` add a capability SpikeInterface lacks, statistics
+    over chosen spans. Offer them upstream, or move them to a lab package.
+- **`_review/controls.js`:** the browser half of Spyglass's review protocol.
+    It can move to a lab-owned package once figpack has public functions to
+    serve and upload a saved figure, and stable extension contexts
+    (flatironinstitute/figpack#67). The two private figpack imports go then
+    too.
+
+The rest stay: `nn_noise_overlap_sparsity` until SpikeInterface fixes the
+defect, `isolation_kdtree` as an optional speedup, and
+`expected_nan_metric_eligibility`, which mirrors SpikeInterface's own
+conditions.
+
 ## Base dependencies
 
 - `numpy>=1.26,<3`: DeepLabCut and keypoint-moseq 0.6 need numpy < 2, while the
