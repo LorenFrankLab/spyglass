@@ -9,54 +9,16 @@ from typing import NamedTuple
 
 import pytest
 
-
-class _Connection:
-    """Transaction bookkeeping DataJoint's ``_populate1`` calls."""
-
-    def __init__(self, commit_error=None):
-        self.in_transaction = False
-        self.commit_error = commit_error
-
-    def start_transaction(self):
-        self.in_transaction = True
-
-    def cancel_transaction(self):
-        self.in_transaction = False
-
-    def commit_transaction(self):
-        self.in_transaction = False
-        if self.commit_error is not None:
-            raise self.commit_error
-
-
-class _Owner:
-    """A staging owner: ``close`` discards a folder."""
-
-    def __init__(self, folder: Path):
-        self.folder = folder
-        self.closed = 0
-
-    def close(self):
-        self.closed += 1
-        if self.folder.exists():
-            self.folder.rmdir()
+from tests.utils._populate_stand_ins import Connection as _Connection
+from tests.utils._populate_stand_ins import Owner as _Owner
+from tests.utils._populate_stand_ins import populate1 as _populate1
+from tests.utils._populate_stand_ins import stub_analysis_nwbfile
 
 
 @pytest.fixture
 def analysis_files(tmp_path, monkeypatch):
     """Resolve analysis file names under ``tmp_path`` without a schema."""
-    import sys
-    from types import ModuleType
-
-    class AnalysisNwbfile:
-        @staticmethod
-        def get_abs_path(name):
-            return str(tmp_path / name)
-
-    module = ModuleType("spyglass.common.common_nwbfile")
-    module.AnalysisNwbfile = AnalysisNwbfile
-    monkeypatch.setitem(sys.modules, module.__name__, module)
-    return AnalysisNwbfile
+    return stub_analysis_nwbfile(tmp_path, monkeypatch)
 
 
 def _table_class(tmp_path, *, fetch=None, insert_error=None):
@@ -120,15 +82,6 @@ def _table_class(tmp_path, *, fetch=None, insert_error=None):
             )
 
     return Table
-
-
-def _populate1(table, key, *, jobs=None, suppress_errors=False):
-    return table._populate1(
-        key,
-        jobs,
-        suppress_errors=suppress_errors,
-        return_exception_objects=False,
-    )
 
 
 def _changed_second_fetch(call):
