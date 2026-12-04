@@ -15,9 +15,9 @@ import pytest
 from tests.spikesorting.v2._ingest_helpers import clear_curations_for
 
 
-@pytest.fixture
-def merged_parent(planted_three_unit_sort):
-    """A committed applied-merge parent curation over three planted units.
+@pytest.fixture(scope="module")
+def merged_root(planted_three_unit_sort):
+    """A committed applied-merge root curation over three planted units.
 
     Merges raw units ``[0, 1]`` into fresh id ``3``, leaving parent units
     ``{2, 3}``. Yields a dict with the sort key, the parent curation key, the
@@ -55,6 +55,20 @@ def merged_parent(planted_three_unit_sort):
         "merged_id": merged_id,
     }
     clear_curations_for(sort_pk)
+
+
+@pytest.fixture
+def merged_parent(merged_root):
+    """``merged_root``; teardown drops the child curations a test made."""
+    from spyglass.spikesorting.v2.curation import CurationV2
+
+    yield merged_root
+    parent = merged_root["parent"]
+    (
+        CurationV2
+        & {"sorting_id": parent["sorting_id"]}
+        & f"curation_id > {parent['curation_id']}"
+    ).delete(safemode=False)
 
 
 @pytest.mark.slow

@@ -53,6 +53,29 @@ def polymer_60s_sort(dj_conn):
     return {"sorting_id": run_summary["sorting_id"]}
 
 
+@pytest.fixture(scope="module")
+def polymer_60s_root(polymer_60s_sort):
+    """An unlabelled root curation of ``polymer_60s_sort``."""
+    from spyglass.spikesorting.v2.curation import CurationV2
+
+    clear_curations_for(polymer_60s_sort)
+    yield CurationV2.create_initial_curation(polymer_60s_sort)
+    clear_curations_for(polymer_60s_sort)
+
+
+@pytest.fixture
+def unlabelled_root(polymer_60s_root):
+    """``polymer_60s_root``; teardown drops the child curations a test made."""
+    from spyglass.spikesorting.v2.curation import CurationV2
+
+    yield polymer_60s_root
+    (
+        CurationV2
+        & {"sorting_id": polymer_60s_root["sorting_id"]}
+        & f"curation_id > {polymer_60s_root['curation_id']}"
+    ).delete(safemode=False)
+
+
 def _unit_ids(sort_pk) -> list[int]:
     """Sorted real unit ids of the populated sort."""
     from spyglass.spikesorting.v2.sorting import Sorting
@@ -89,16 +112,13 @@ def test_create_initial_curation_equiv(populated_sorting):
 
 @pytest.mark.database
 @pytest.mark.slow
-def test_preview_merges_records_not_applies(polymer_60s_sort):
+def test_preview_merges_records_not_applies(polymer_60s_sort, unlabelled_root):
     """``preview_merges`` records merges without applying them."""
     from spyglass.spikesorting.v2.curation import CurationV2
     from spyglass.spikesorting.v2.curation_api import CurationRef
 
     a, b = _two_unit_ids(polymer_60s_sort)
-    clear_curations_for(polymer_60s_sort)
-    root = CurationRef.from_key(
-        CurationV2.create_initial_curation(polymer_60s_sort)
-    )
+    root = CurationRef.from_key(unlabelled_root)
     key = root.preview_merges([[a, b]]).as_key()
     assert key["curation_id"] != root.curation_id
     assert (
@@ -114,17 +134,14 @@ def test_preview_merges_records_not_applies(polymer_60s_sort):
 
 @pytest.mark.database
 @pytest.mark.slow
-def test_commit_merges_commits(polymer_60s_sort):
+def test_commit_merges_commits(polymer_60s_sort, unlabelled_root):
     """``commit_merges`` commits the merged unit set."""
     from spyglass.spikesorting.v2.curation import CurationV2
     from spyglass.spikesorting.v2.curation_api import CurationRef
 
     a, b = _two_unit_ids(polymer_60s_sort)
     n_sort_units = len(_unit_ids(polymer_60s_sort))
-    clear_curations_for(polymer_60s_sort)
-    root = CurationRef.from_key(
-        CurationV2.create_initial_curation(polymer_60s_sort)
-    )
+    root = CurationRef.from_key(unlabelled_root)
     key = root.commit_merges([[a, b]]).as_key()
     assert (
         int((CurationV2 & key).fetch1("parent_curation_id")) == root.curation_id
@@ -136,7 +153,7 @@ def test_commit_merges_commits(polymer_60s_sort):
 
 @pytest.mark.database
 @pytest.mark.slow
-def test_commit_merges_reuses_matching_child(polymer_60s_sort):
+def test_commit_merges_reuses_matching_child(polymer_60s_sort, unlabelled_root):
     """Reuse by default makes a manual-merge notebook cell rerunnable."""
     from spyglass.spikesorting.v2.curation import CurationV2
     from spyglass.spikesorting.v2._core.enums import CurationLabel
@@ -145,10 +162,7 @@ def test_commit_merges_reuses_matching_child(polymer_60s_sort):
     a, b = _two_unit_ids(polymer_60s_sort)
     all_unit_ids = _unit_ids(polymer_60s_sort)
     merged_unit_id = max(all_unit_ids) + 1
-    clear_curations_for(polymer_60s_sort)
-    root = CurationRef.from_key(
-        CurationV2.create_initial_curation(polymer_60s_sort)
-    )
+    root = CurationRef.from_key(unlabelled_root)
 
     first = root.commit_merges(
         [[a, b]],
@@ -280,17 +294,14 @@ def test_save_manual_curation_labels_child(populated_sorting):
 
 @pytest.mark.database
 @pytest.mark.slow
-def test_save_manual_curation_preview_merge(polymer_60s_sort):
+def test_save_manual_curation_preview_merge(polymer_60s_sort, unlabelled_root):
     """``merge_action='preview'`` records a draft merge without applying it."""
     from spyglass.spikesorting.v2.curation import CurationV2
 
     a, b = _two_unit_ids(polymer_60s_sort)
-    clear_curations_for(polymer_60s_sort)
-    root = CurationV2.create_initial_curation(polymer_60s_sort)
-
     preview = CurationV2.save_manual_curation(
         polymer_60s_sort,
-        parent_curation_id=root["curation_id"],
+        parent_curation_id=unlabelled_root["curation_id"],
         merge_groups=[[a, b]],
         merge_action="preview",
         curation_source="figpack",
