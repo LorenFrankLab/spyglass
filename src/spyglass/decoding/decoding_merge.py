@@ -60,7 +60,9 @@ class DecodingOutput(_Merge, SpyglassMixin):
     def _fetch_registered_paths(self, attr):
         """Fetch a filepath attribute from all part parents, skipping missing."""
         paths = []
-        for tbl in self.get_parent_table(multi_source=True):
+        # Every row, whatever this instance is restricted to: cleanup scans
+        # the whole analysis directory and removes each path not listed here
+        for tbl in self.__class__().get_parent_table(multi_source=True):
             paths.extend(tbl.fetch(attr).tolist())
         return paths
 
