@@ -642,7 +642,7 @@ class RecordingRecompute(SpyglassMixin, _RecomputeMixin, dj.Computed):
     ---
     matched: bool
     err_msg=NULL: varchar(255)
-    created_at=NULL: datetime
+    created_at=NULL: datetime  # when the checked artifact was last written
     deleted=0: bool
     """
 
@@ -759,18 +759,6 @@ class RecordingRecompute(SpyglassMixin, _RecomputeMixin, dj.Computed):
     def get_disk_space(self, restriction=True) -> str:
         """Report reclaimable disk for matched, not-yet-deleted artifacts."""
         return _reclaimable_disk(self.with_names & restriction)
-
-    def update_secondary(self, restriction=True) -> None:
-        """Backfill ``created_at`` from the artifact file mtime."""
-        for key in (self & restriction).fetch("KEY", as_dict=True):
-            self.update1(
-                {
-                    **key,
-                    "created_at": _artifact_created_at(
-                        self.get_parent_key(key)
-                    ),
-                }
-            )
 
     def delete_files(
         self,
@@ -1153,7 +1141,7 @@ class SortingAnalyzerRecompute(SpyglassMixin, _RecomputeMixin, dj.Computed):
     ---
     matched: bool
     err_msg=NULL: varchar(255)
-    created_at=NULL: datetime
+    created_at=NULL: datetime  # when the checked artifact was last written
     deleted=0: bool
     """
 
@@ -1234,7 +1222,7 @@ class SortingAnalyzerRecompute(SpyglassMixin, _RecomputeMixin, dj.Computed):
     def make_insert(
         self, key, outcome, err_msg, stored_hashes, new_hashes, parent_key
     ):
-        """Record the QC result (created_at = populate time for analyzers)."""
+        """Record the QC result; ``created_at`` is the folder's newest mtime."""
         _insert_recompute_outcome(
             self,
             key,
@@ -1242,7 +1230,9 @@ class SortingAnalyzerRecompute(SpyglassMixin, _RecomputeMixin, dj.Computed):
             err_msg,
             stored_hashes,
             new_hashes,
-            dt.datetime.now(),
+            _analyzer_created_at(
+                key["sorting_id"], key["waveform_params_name"]
+            ),
         )
 
     def get_disk_space(self, restriction=True) -> str:
@@ -1262,11 +1252,6 @@ class SortingAnalyzerRecompute(SpyglassMixin, _RecomputeMixin, dj.Computed):
                     f.stat().st_size for f in folder.rglob("*") if f.is_file()
                 )
         return f"Total: {bytes_to_human_readable(total)}"
-
-    def update_secondary(self, restriction=True) -> None:
-        """Backfill ``created_at`` (analyzer folders use populate time)."""
-        for key in (self & restriction).fetch("KEY", as_dict=True):
-            self.update1({**key, "created_at": dt.datetime.now()})
 
     def delete_files(
         self,
@@ -1534,6 +1519,22 @@ def _artifact_created_at(rec_key: dict):
     if not abs_path.exists():
         return dt.datetime.now()
     return dt.datetime.fromtimestamp(abs_path.stat().st_mtime)
+
+
+def _analyzer_created_at(sorting_id, waveform_params_name: str):
+    """Return the newest file mtime in an analyzer folder (now() if missing).
+
+    A later extension write counts, as a rewrite of a recording file would.
+    """
+    folder = _analyzer_cache.analyzer_path(sorting_id, waveform_params_name)
+    mtimes = (
+        [f.stat().st_mtime for f in folder.rglob("*") if f.is_file()]
+        if folder.exists()
+        else []
+    )
+    if not mtimes:
+        return dt.datetime.now()
+    return dt.datetime.fromtimestamp(max(mtimes))
 
 
 def _insert_comparison(

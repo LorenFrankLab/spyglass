@@ -684,6 +684,19 @@ def test_sorting_analyzer_recompute_matches(populated_sorting, clean_recompute):
     SortingAnalyzerRecompute.populate(populated_sorting, reserve_jobs=False)
     assert SortingAnalyzerRecompute & populated_sorting & "matched=1"
 
+    # created_at is when the stored folder was last written, not populate time.
+    from spyglass.spikesorting.v2._storage.analyzer_cache import analyzer_path
+
+    for row in (SortingAnalyzerRecompute & populated_sorting).fetch(
+        "sorting_id", "waveform_params_name", "created_at", as_dict=True
+    ):
+        folder = analyzer_path(row["sorting_id"], row["waveform_params_name"])
+        newest = max(
+            f.stat().st_mtime for f in folder.rglob("*") if f.is_file()
+        )
+        # MySQL datetime keeps whole seconds.
+        assert abs(row["created_at"].timestamp() - newest) < 1
+
 
 @pytest.mark.slow
 @pytest.mark.integration

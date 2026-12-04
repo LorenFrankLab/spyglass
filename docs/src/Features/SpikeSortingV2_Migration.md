@@ -935,15 +935,16 @@ RecordingRecompute().delete_files(rec_key, dry_run=False)
         `StaleEnvMatchedError`. `force_stale_env=True` overrides; it is
         audit-logged.
     - The authorizing rows must have a known `created_at` at least
-        `days_since_creation` days old (default 7). For recordings this is the
-        file's modification time; for analyzers, the recompute's populate time, so
-        a newly verified analyzer waits seven days. Unknown timestamps are
+        `days_since_creation` days old (default 7): when the artifact was last
+        written, which is the file's modification time for a recording and the
+        newest file's in the folder for an analyzer. Unknown timestamps are
         skipped.
     - A recording whose inputs changed, or can no longer be read, since its
         selection is kept with a warning, because it could not be rebuilt.
 - `attempt_all`, `remove_matched` (on `*RecomputeSelection`) and `with_names`,
-    `get_parent_key`, `recheck`, `get_disk_space`, `update_secondary` (on
-    `*Recompute`) are the v1 `RecordingRecompute` operations.
+    `get_parent_key`, `recheck` and `get_disk_space` (on `*Recompute`) are the
+    v1 `RecordingRecompute` operations. v1's `update_secondary` is not carried
+    over: it backfills columns on rows older than them, which v2 has none of.
 - Concatenated and motion-corrected recordings have no recompute trio. A missing
     file is rebuilt and verified on demand by `get_recording()`. There is no
     reclamation surface for them.
