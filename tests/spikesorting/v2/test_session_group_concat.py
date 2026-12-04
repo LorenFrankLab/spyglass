@@ -2309,6 +2309,7 @@ def test_concat_applied_merge_through_curation_and_evaluation(
         Sorting,
         SortingSelection,
     )
+    from tests.spikesorting.v2._ingest_helpers import clear_curations_for
     from tests.spikesorting.v2._smoke_constants import SMOKE_CLUSTERLESS_PARAMS
 
     grp = same_day_group
@@ -2337,15 +2338,6 @@ def test_concat_applied_merge_through_curation_and_evaluation(
     )
     sorting_key = {"sorting_id": sort_pk["sorting_id"]}
 
-    def _drop_output_and_curations():
-        keys = (CurationV2 & sorting_key).fetch("KEY", as_dict=True)
-        if keys:
-            for mid in (SpikeSortingOutput.CurationV2 & keys).fetch("merge_id"):
-                (SpikeSortingOutput & {"merge_id": mid}).super_delete(
-                    warn=False
-                )
-        (CurationV2 & sorting_key).super_delete(warn=False)
-
     mp = pytest.MonkeyPatch()
     try:
         plant_sorter(mp, fixed_sorter(samples, labels))
@@ -2356,7 +2348,7 @@ def test_concat_applied_merge_through_curation_and_evaluation(
     unit_ids = sorted(int(u) for u in (Sorting.Unit & sort_pk).fetch("unit_id"))
     assert len(unit_ids) >= 2, "planted concat sort must yield >=2 units"
 
-    _drop_output_and_curations()
+    clear_curations_for(sorting_key)
     try:
         merged = CurationV2.insert_curation(
             sorting_key,
@@ -2402,7 +2394,7 @@ def test_concat_applied_merge_through_curation_and_evaluation(
             merged_units
         )
     finally:
-        _drop_output_and_curations()
+        clear_curations_for(sorting_key)
         (Sorting & sort_pk).super_delete(warn=False)
         (SortingSelection & sort_pk).super_delete(warn=False)
         (

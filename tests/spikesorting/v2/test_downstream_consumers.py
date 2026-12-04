@@ -610,17 +610,7 @@ def test_downstream_consumer_reads_applied_merge_unit_set(
     )
     assert len(unit_ids) >= 2, "need >=2 units to form a merge"
 
-    def _drop_output_and_curations():
-        # Merge masters before curations.
-        keys = (CurationV2 & sorting_key).fetch("KEY", as_dict=True)
-        if keys:
-            for mid in (SpikeSortingOutput.CurationV2 & keys).fetch("merge_id"):
-                (SpikeSortingOutput & {"merge_id": mid}).super_delete(
-                    warn=False
-                )
-        clear_curations_for(planted_two_unit_sort)
-
-    _drop_output_and_curations()
+    clear_curations_for(sorting_key)
     try:
         merged = CurationV2.insert_curation(
             sorting_key,
@@ -650,4 +640,4 @@ def test_downstream_consumer_reads_applied_merge_unit_set(
         )
         assert len(spike_times[0]) == n_spikes
     finally:
-        _drop_output_and_curations()
+        clear_curations_for(sorting_key)
