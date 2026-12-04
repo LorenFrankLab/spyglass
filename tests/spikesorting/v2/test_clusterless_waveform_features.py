@@ -45,9 +45,18 @@ def wave_session(dj_conn, smoke_nwb):
 
     if not _FIXTURE_PATH.exists():
         pytest.skip(f"Fixture {_FIXTURE_PATH.name} not found.")
-    nwb_file_name = copy_and_insert_nwb(_FIXTURE_PATH)
+    nwb_file_name = copy_and_insert_nwb(
+        _FIXTURE_PATH, dest_name="mearec_wave_smoke.nwb"
+    )
     yield {"nwb_file_name": nwb_file_name}
     _reset({"nwb_file_name": nwb_file_name})
+
+
+@pytest.fixture(scope="module")
+def tuned_clusterless_sort(wave_session):
+    """The tuned (one-unit) clusterless sort of ``wave_session``: ``sort_pk``."""
+    sort_pk, _ = _run_clusterless(wave_session, tuned=True)
+    return sort_pk
 
 
 @pytest.fixture(scope="module")
@@ -61,7 +70,9 @@ def polymer_60s_session(dj_conn):
 
     if not _POLYMER_60S_PATH.exists():
         pytest.skip(f"Fixture {_POLYMER_60S_PATH.name} not found.")
-    nwb_file_name = copy_and_insert_nwb(_POLYMER_60S_PATH)
+    nwb_file_name = copy_and_insert_nwb(
+        _POLYMER_60S_PATH, dest_name="mearec_wave_60s.nwb"
+    )
     yield {"nwb_file_name": nwb_file_name}
     _reset({"nwb_file_name": nwb_file_name})
 
@@ -156,7 +167,7 @@ def _run_clusterless(session, *, tuned):
 
     ``tuned=True`` inserts the low-threshold smoke-fixture row that finds
     peaks (one unit); ``tuned=False`` uses the shipped 100 uV default that
-    finds zero peaks (zero units).
+    finds zero peaks (zero units). Rows already populated are reused.
     """
     from spyglass.common.common_lab import LabTeam
     from spyglass.spikesorting.v2 import initialize_v2_defaults
@@ -174,7 +185,6 @@ def _run_clusterless(session, *, tuned):
         SortingSelection,
     )
 
-    _reset(session)
     initialize_v2_defaults()
     LabTeam.insert1(
         {"team_name": _TEAM, "team_description": "v2 waveform tests"},
@@ -211,7 +221,8 @@ def _run_clusterless(session, *, tuned):
             "team_name": _TEAM,
         }
     )
-    Recording.populate(rec_pk, reserve_jobs=False)
+    if not (Recording & rec_pk):
+        Recording.populate(rec_pk, reserve_jobs=False)
 
     art_pk = RecordingArtifactSelection.insert_selection(
         {
@@ -219,7 +230,8 @@ def _run_clusterless(session, *, tuned):
             "artifact_detection_params_name": "none",
         }
     )
-    RecordingArtifactDetection.populate(art_pk, reserve_jobs=False)
+    if not (RecordingArtifactDetection & art_pk):
+        RecordingArtifactDetection.populate(art_pk, reserve_jobs=False)
 
     sort_pk = SortingSelection.insert_selection(
         {
@@ -229,7 +241,8 @@ def _run_clusterless(session, *, tuned):
             "artifact_detection_id": art_pk["artifact_detection_id"],
         }
     )
-    Sorting.populate(sort_pk, reserve_jobs=False)
+    if not (Sorting & sort_pk):
+        Sorting.populate(sort_pk, reserve_jobs=False)
     return sort_pk, rec_pk["recording_id"]
 
 
@@ -455,96 +468,95 @@ def test_v2_dispatch_table_name_resolution():
 
 @_skip_if_legacy
 @pytest.mark.slow
-def test_unit_waveform_features_v2_clusterless_runs_under_si0104(wave_session):
+def test_unit_waveform_features_v2_clusterless_runs_under_si0104(
+    tuned_clusterless_sort,
+):
     """A v2 clusterless ``merge_id`` runs ``make`` under SI 0.104.
 
     The single unit's amplitude array is ``(n_spikes, n_channels)`` and aligns
     1:1 with the written ``spike_times``.
     """
+    from spyglass.spikesorting.v2.sorting import Sorting
+
     param_pk = _amplitude_param()
-    sort_pk, _ = _run_clusterless(wave_session, tuned=True)
-    try:
-        from spyglass.spikesorting.v2.sorting import Sorting
+    sort_pk = tuned_clusterless_sort
+    n_units = int((Sorting & sort_pk).fetch1("n_units"))
+    assert (
+        n_units == 1
+    ), f"tuned clusterless should find one unit; got {n_units}"
 
-        n_units = int((Sorting & sort_pk).fetch1("n_units"))
-        assert (
-            n_units == 1
-        ), f"tuned clusterless should find one unit; got {n_units}"
+    merge_id = _curation_merge_id(sort_pk, parent_curation_id=-1)
+    _, nwb_row = _populate_features(merge_id, param_pk)
+    feature_df = _units_dataframe(nwb_row)
 
-        merge_id = _curation_merge_id(sort_pk, parent_curation_id=-1)
-        _, nwb_row = _populate_features(merge_id, param_pk)
-        feature_df = _units_dataframe(nwb_row)
+    assert "amplitude" in feature_df.columns, "amplitude column missing"
+    assert list(feature_df.index) == [0], (
+        "clusterless writes a single unit_id=0; got "
+        f"{list(feature_df.index)}"
+    )
+    unit = feature_df.loc[0]
+    amps = np.asarray(unit["amplitude"])
+    spike_times = np.asarray(unit["spike_times"])
+    assert (
+        amps.ndim == 2
+    ), f"amplitude must be (n_spikes, n_ch); got {amps.shape}"
+    assert amps.shape[0] == spike_times.shape[0], (
+        "amplitude rows must align 1:1 with spike_times: "
+        f"{amps.shape[0]} amps vs {spike_times.shape[0]} spikes"
+    )
+    assert amps.shape[0] > 0 and np.isfinite(amps).all(), (
+        "expected finite per-spike amplitudes for a populated "
+        "clusterless unit"
+    )
+    # peak_sign="neg": some amplitudes must be negative, or the sign or
+    # uV scaling is wrong.
+    assert (amps < 0).any(), (
+        "neg peak_sign should yield some negative (uV) amplitudes; "
+        "all-nonnegative suggests a sign/scale error"
+    )
 
-        assert "amplitude" in feature_df.columns, "amplitude column missing"
-        assert list(feature_df.index) == [0], (
-            "clusterless writes a single unit_id=0; got "
-            f"{list(feature_df.index)}"
-        )
-        unit = feature_df.loc[0]
-        amps = np.asarray(unit["amplitude"])
-        spike_times = np.asarray(unit["spike_times"])
-        assert (
-            amps.ndim == 2
-        ), f"amplitude must be (n_spikes, n_ch); got {amps.shape}"
-        assert amps.shape[0] == spike_times.shape[0], (
-            "amplitude rows must align 1:1 with spike_times: "
-            f"{amps.shape[0]} amps vs {spike_times.shape[0]} spikes"
-        )
-        assert amps.shape[0] > 0 and np.isfinite(amps).all(), (
-            "expected finite per-spike amplitudes for a populated "
-            "clusterless unit"
-        )
-        # peak_sign="neg": some amplitudes must be negative, or the sign or
-        # uV scaling is wrong.
-        assert (amps < 0).any(), (
-            "neg peak_sign should yield some negative (uV) amplitudes; "
-            "all-nonnegative suggests a sign/scale error"
-        )
+    # With estimate_peak_time=False each amplitude is the trace the sorter
+    # read at the spike's frame; recompute it from that recording.
+    from spyglass.spikesorting.spikesorting_merge import (
+        SpikeSortingOutput,
+    )
 
-        # With estimate_peak_time=False each amplitude is the trace the sorter
-        # read at the spike's frame; recompute it from that recording.
-        from spyglass.spikesorting.spikesorting_merge import (
-            SpikeSortingOutput,
-        )
-
-        merge_key = {"merge_id": merge_id}
-        recording = SpikeSortingOutput.get_sorting_input_recording(merge_key)
-        sorting = SpikeSortingOutput.get_sorting(merge_key)
-        # The oracle indexes segment 0 only; make() concatenates segments.
-        assert recording.get_num_segments() == 1, (
-            "amplitude oracle assumes a single-segment recording; got "
-            f"{recording.get_num_segments()} segments"
-        )
-        unit_id = sorting.get_unit_ids()[0]
-        frames = np.asarray(sorting.get_unit_spike_train(unit_id))
-        traces = recording.get_traces(return_in_uV=True)
-        # SpikeInterface extracts only nbefore <= frame < n - nafter
-        # (_AMP_PARAM: ms_before == ms_after == 0.5 ms); make() drops the rest.
-        fs = recording.get_sampling_frequency()
-        nbefore = nafter = int(0.5 * fs / 1000.0)
-        interior = (frames >= nbefore) & (frames < traces.shape[0] - nafter)
-        assert interior.sum() >= 0.8 * frames.size, (
-            f"too few interior spikes ({int(interior.sum())}/{frames.size}) "
-            "to validate the amplitude oracle"
-        )
-        np.testing.assert_array_equal(
-            spike_times,
-            recording.get_times()[frames[interior]],
-            err_msg="stored spike_times must be exactly the extracted spikes",
-        )
-        np.testing.assert_allclose(
-            amps,
-            traces[frames[interior], :],
-            rtol=1e-3,
-            atol=1e-2,
-            err_msg=(
-                "stored clusterless amplitude does not equal the sorting "
-                "input trace at the spike frames; make() mis-scales, reorders "
-                "channels, or misaligns spikes vs amplitudes"
-            ),
-        )
-    finally:
-        _reset(wave_session)
+    merge_key = {"merge_id": merge_id}
+    recording = SpikeSortingOutput.get_sorting_input_recording(merge_key)
+    sorting = SpikeSortingOutput.get_sorting(merge_key)
+    # The oracle indexes segment 0 only; make() concatenates segments.
+    assert recording.get_num_segments() == 1, (
+        "amplitude oracle assumes a single-segment recording; got "
+        f"{recording.get_num_segments()} segments"
+    )
+    unit_id = sorting.get_unit_ids()[0]
+    frames = np.asarray(sorting.get_unit_spike_train(unit_id))
+    traces = recording.get_traces(return_in_uV=True)
+    # SpikeInterface extracts only nbefore <= frame < n - nafter
+    # (_AMP_PARAM: ms_before == ms_after == 0.5 ms); make() drops the rest.
+    fs = recording.get_sampling_frequency()
+    nbefore = nafter = int(0.5 * fs / 1000.0)
+    interior = (frames >= nbefore) & (frames < traces.shape[0] - nafter)
+    assert interior.sum() >= 0.8 * frames.size, (
+        f"too few interior spikes ({int(interior.sum())}/{frames.size}) "
+        "to validate the amplitude oracle"
+    )
+    np.testing.assert_array_equal(
+        spike_times,
+        recording.get_times()[frames[interior]],
+        err_msg="stored spike_times must be exactly the extracted spikes",
+    )
+    np.testing.assert_allclose(
+        amps,
+        traces[frames[interior], :],
+        rtol=1e-3,
+        atol=1e-2,
+        err_msg=(
+            "stored clusterless amplitude does not equal the sorting "
+            "input trace at the spike frames; make() mis-scales, reorders "
+            "channels, or misaligns spikes vs amplitudes"
+        ),
+    )
 
 
 @_skip_if_legacy
@@ -620,39 +632,36 @@ def test_unit_waveform_features_v2_sparse_unit_ids(polymer_60s_session):
 @pytest.mark.slow
 def test_unit_waveform_features_zero_unit_v2(wave_session):
     """A zero-unit v2 curation yields an empty-but-valid features row."""
+    from spyglass.spikesorting.v2.sorting import Sorting
+
     param_pk = _amplitude_param()
     sort_pk, _ = _run_clusterless(wave_session, tuned=False)
-    try:
-        from spyglass.spikesorting.v2.sorting import Sorting
+    n_units = int((Sorting & sort_pk).fetch1("n_units"))
+    assert (
+        n_units == 0
+    ), f"shipped clusterless default should find zero units; got {n_units}"
 
-        n_units = int((Sorting & sort_pk).fetch1("n_units"))
-        assert (
-            n_units == 0
-        ), f"shipped clusterless default should find zero units; got {n_units}"
+    merge_id = _curation_merge_id(sort_pk, parent_curation_id=-1)
+    tbl, nwb_row = _populate_features(merge_id, param_pk)
+    feature_df = _units_dataframe(nwb_row)
+    assert len(feature_df) == 0, (
+        "zero-unit curation must write an empty units feature table; got "
+        f"{len(feature_df)} rows"
+    )
 
-        merge_id = _curation_merge_id(sort_pk, parent_curation_id=-1)
-        tbl, nwb_row = _populate_features(merge_id, param_pk)
-        feature_df = _units_dataframe(nwb_row)
-        assert len(feature_df) == 0, (
-            "zero-unit curation must write an empty units feature table; got "
-            f"{len(feature_df)} rows"
-        )
-
-        # Two empty sequences, not ``zip(*[])``'s ``()``, so
-        # ClusterlessDecodingV1.fetch_spike_data can unpack them.
-        spike_times, spike_features = tbl.fetch_data()
-        assert spike_times == [] and spike_features == [], (
-            "zero-unit fetch_data must yield ([], []); got "
-            f"({spike_times!r}, {spike_features!r})"
-        )
-    finally:
-        _reset(wave_session)
+    # Two empty sequences, not ``zip(*[])``'s ``()``, so
+    # ClusterlessDecodingV1.fetch_spike_data can unpack them.
+    spike_times, spike_features = tbl.fetch_data()
+    assert spike_times == [] and spike_features == [], (
+        "zero-unit fetch_data must yield ([], []); got "
+        f"({spike_times!r}, {spike_features!r})"
+    )
 
 
 @_skip_if_legacy
 @pytest.mark.slow
 def test_unit_waveform_features_v2_full_waveform_and_spike_location(
-    wave_session,
+    tuned_clusterless_sort,
 ):
     """v2 supports both ``full_waveform`` and ``spike_location``.
 
@@ -703,9 +712,10 @@ def test_unit_waveform_features_v2_full_waveform_and_spike_location(
         skip_duplicates=True,
     )
 
-    sort_pk, _ = _run_clusterless(wave_session, tuned=True)
     try:
-        merge_id = _curation_merge_id(sort_pk, parent_curation_id=-1)
+        merge_id = _curation_merge_id(
+            tuned_clusterless_sort, parent_curation_id=-1
+        )
 
         # full_waveform: supported, shape (n_spikes, n_time*n_channels)
         fw_sel = {
@@ -791,7 +801,6 @@ def test_unit_waveform_features_v2_full_waveform_and_spike_location(
             (
                 UnitWaveformFeaturesSelection & {"features_param_name": p}
             ).delete_quick()
-        _reset(wave_session)
 
 
 @pytest.mark.db_unit
@@ -838,13 +847,12 @@ def test_unit_waveform_features_v0v1_guard_unchanged_under_legacy():
 @_skip_if_legacy
 @pytest.mark.slow
 @pytest.mark.integration
-def test_fetch_waveform_v2_rejects_max_spikes_per_unit(wave_session):
+def test_fetch_waveform_v2_rejects_max_spikes_per_unit(tuned_clusterless_sort):
     """A finite ``max_spikes_per_unit`` fails before the analyzer is built
     (clusterless needs every spike)."""
     from spyglass.decoding.v1.waveform_features import UnitWaveformFeatures
 
-    sort_pk, _ = _run_clusterless(wave_session, tuned=True)
-    merge_id = _curation_merge_id(sort_pk, parent_curation_id=-1)
+    merge_id = _curation_merge_id(tuned_clusterless_sort, parent_curation_id=-1)
     with pytest.raises(ValueError, match="max_spikes_per_unit"):
         UnitWaveformFeatures._fetch_waveform_v2(
             {"merge_id": merge_id}, {"max_spikes_per_unit": 10}
@@ -854,7 +862,7 @@ def test_fetch_waveform_v2_rejects_max_spikes_per_unit(wave_session):
 @_skip_if_legacy
 @pytest.mark.slow
 @pytest.mark.integration
-def test_fetch_waveform_v2_is_disk_backed_and_cleaned(wave_session):
+def test_fetch_waveform_v2_is_disk_backed_and_cleaned(tuned_clusterless_sort):
     """The clusterless analyzer is disk-backed (``binary_folder``) and
     its TemporaryDirectory is removed once the accessor is dropped."""
     import gc
@@ -862,8 +870,7 @@ def test_fetch_waveform_v2_is_disk_backed_and_cleaned(wave_session):
 
     from spyglass.decoding.v1.waveform_features import UnitWaveformFeatures
 
-    sort_pk, _ = _run_clusterless(wave_session, tuned=True)
-    merge_id = _curation_merge_id(sort_pk, parent_curation_id=-1)
+    merge_id = _curation_merge_id(tuned_clusterless_sort, parent_curation_id=-1)
 
     acc = UnitWaveformFeatures._fetch_waveform_v2({"merge_id": merge_id}, {})
     tmp_path = acc._tmpdir.name

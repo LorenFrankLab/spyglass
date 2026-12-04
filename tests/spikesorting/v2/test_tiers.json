@@ -1253,6 +1253,7 @@
     "tests/spikesorting/v2/test_bad_channel_handling.py:handling_session": "db_unit",
     "tests/spikesorting/v2/test_brain_region_attribution.py:region_60s_sort": "regression_gate",
     "tests/spikesorting/v2/test_clusterless_waveform_features.py:polymer_60s_session": "db_unit",
+    "tests/spikesorting/v2/test_clusterless_waveform_features.py:tuned_clusterless_sort": "db_unit",
     "tests/spikesorting/v2/test_clusterless_waveform_features.py:wave_session": "db_unit",
     "tests/spikesorting/v2/test_concat_member_curation.py:concat_member_curation": "stage",
     "tests/spikesorting/v2/test_curation_composition.py:merged_parent": "db_unit",
