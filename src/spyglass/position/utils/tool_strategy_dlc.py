@@ -1886,8 +1886,9 @@ class DLCStrategy(PoseToolStrategy):
             )
             raise ValueError(
                 f"Shuffle {shuffle} already holds trained weights in "
-                f"{folder}. Use shuffle={free}, or pass a parent to continue "
-                "training this one."
+                f"{folder}. Use shuffle={free}, pass a parent to continue "
+                "training this one, or remove that folder to train it from "
+                "scratch."
             )
 
         existing = self._shuffle_net_type(config_path, config, shuffle, params)
