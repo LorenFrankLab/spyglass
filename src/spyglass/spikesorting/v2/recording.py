@@ -1456,10 +1456,7 @@ class Recording(StagedOutputCleanupMixin, SpyglassMixin, dj.Computed):
             what="recording",
             owner="recording",
         )
-        if safemode is None:
-            super().delete(**kwargs)
-        else:
-            super().delete(safemode=safemode, **kwargs)
+        super().delete(safemode=safemode, **kwargs)
         gone = [
             interval_key
             for row, interval_key in zip(owned, interval_keys)

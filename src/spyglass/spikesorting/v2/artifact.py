@@ -838,10 +838,7 @@ class _ArtifactDetectionMixin:
         )
 
         # force_masters cascade removes the merge registration too.
-        if safemode is None:
-            super().delete(**kwargs)
-        else:
-            super().delete(safemode=safemode, **kwargs)
+        super().delete(safemode=safemode, **kwargs)
 
         remove_artifact_interval_rows(
             [

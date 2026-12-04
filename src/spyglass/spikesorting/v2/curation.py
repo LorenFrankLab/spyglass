@@ -409,8 +409,7 @@ class CurationV2(SpyglassMixin, FactoryOnlyMaster, dj.Manual):
                 "first (for example the UnitMatchSelection that matches the "
                 "curation), then delete the curation."
             )
-        if safemode is not None:
-            kwargs["safemode"] = safemode
+        kwargs["safemode"] = safemode
         figpack = _figpack_module(self)
         bundles = figpack.collect_figpack_bundles(self) if figpack else []
         result = ConcatMemberCurationV2._delete_and_reclaim(

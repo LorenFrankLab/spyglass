@@ -923,9 +923,7 @@ class FigPackCurationSelection(
                 safemode=safemode, **kwargs
             )
         rows = collect_figpack_bundles(self)
-        if safemode is not None:
-            kwargs["safemode"] = safemode
-        result = super().delete(**kwargs)
+        result = super().delete(safemode=safemode, **kwargs)
         remove_figpack_bundles(rows)
         return result
 
@@ -1103,9 +1101,7 @@ class FigPackCuration(StagedOutputCleanupMixin, SpyglassMixin, dj.Computed):
                 safemode=safemode, **kwargs
             )
         rows = self.fetch("figpack_curation_id", "figpack_uri", as_dict=True)
-        if safemode is not None:
-            kwargs["safemode"] = safemode
-        result = super().delete(**kwargs)
+        result = super().delete(safemode=safemode, **kwargs)
         remove_figpack_bundles(rows)
         return result
 

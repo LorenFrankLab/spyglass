@@ -1667,10 +1667,7 @@ class Sorting(
         rows = self.fetch("KEY", as_dict=True)
         figpack = _figpack_module(self)
         bundles = figpack.collect_figpack_bundles(self) if figpack else []
-        if safemode is None:
-            super().delete(**kwargs)
-        else:
-            super().delete(safemode=safemode, **kwargs)
+        super().delete(safemode=safemode, **kwargs)
         if figpack:
             figpack.remove_figpack_bundles(bundles)
         # A cancelled prompt returns normally; keep folders of surviving rows.
