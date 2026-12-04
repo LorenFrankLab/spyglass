@@ -128,13 +128,13 @@ def create_preview_curation(
     table,
     key,
     *,
-    merge_groups=None,
-    use_all_suggested_merges: bool = False,
-    labels: dict | None = None,
-    label_policy: str = "replace",
-    description: str = "draft from curation evaluation",
-    allow_custom_labels: bool = False,
-    reuse_existing: bool = True,
+    merge_groups,
+    use_all_suggested_merges: bool,
+    labels: dict | None,
+    label_policy: str,
+    description: str,
+    allow_custom_labels: bool,
+    reuse_existing: bool,
 ) -> dict:
     """Create a DRAFT (preview) child from the evaluation's outputs.
 
