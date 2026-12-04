@@ -363,8 +363,32 @@ def test_register_pipeline_preset_rejects_unknown_field(monkeypatch):
 
 @pytest.mark.database
 @pytest.mark.db_unit
-def test_register_pipeline_preset_catches_missing_lookup_row(
-    dj_conn, monkeypatch
+@pytest.mark.parametrize(
+    "field, value, table, preset_name",
+    [
+        (
+            "preprocessing_params_name",
+            "does_not_exist_xyz",
+            "PreprocessingParameters",
+            "lab_missing_2026_06",
+        ),
+        (
+            "metric_params_name",
+            "missing_metric_xyz",
+            "QualityMetricParameters",
+            "lab_missing_metric_2026_06",
+        ),
+        (
+            "auto_curation_rules_name",
+            "missing_rules_xyz",
+            "AutoCurationRules",
+            "lab_missing_rules_2026_06",
+        ),
+    ],
+    ids=["preprocessing", "metric", "auto_curation"],
+)
+def test_register_pipeline_preset_catches_missing_row(
+    dj_conn, monkeypatch, field, value, table, preset_name
 ):
     """Validating against the DB names the missing row and its table."""
     import spyglass.spikesorting.v2._orchestration.presets as presets_mod
@@ -377,11 +401,9 @@ def test_register_pipeline_preset_catches_missing_lookup_row(
         "_PIPELINE_PRESETS",
         dict(presets_mod._PIPELINE_PRESETS),
     )
-    spec = {**_custom_spec(), "preprocessing_params_name": "does_not_exist_xyz"}
-    with pytest.raises(
-        ValueError, match="not found in PreprocessingParameters"
-    ):
-        register_pipeline_preset("lab_missing_2026_06", spec)
+    spec = {**_custom_spec(), field: value}
+    with pytest.raises(ValueError, match=f"not found in {table}"):
+        register_pipeline_preset(preset_name, spec)
 
 
 @pytest.mark.unit
@@ -1403,50 +1425,6 @@ def test_preset_model_artifact_optional_and_no_motion_field():
 def _spec_with(**overrides) -> dict:
     """A valid built-in preset spec with field overrides applied."""
     return {**_custom_spec(), **overrides}
-
-
-@pytest.mark.database
-@pytest.mark.db_unit
-def test_register_pipeline_preset_catches_missing_metric_row(
-    dj_conn, monkeypatch
-):
-    """A preset naming an absent quality-metric row fails with a clear pointer."""
-    import spyglass.spikesorting.v2._orchestration.presets as presets_mod
-
-    from spyglass.spikesorting.v2 import initialize_v2_defaults
-
-    initialize_v2_defaults()
-    monkeypatch.setattr(
-        presets_mod,
-        "_PIPELINE_PRESETS",
-        dict(presets_mod._PIPELINE_PRESETS),
-    )
-    spec = _spec_with(metric_params_name="missing_metric_xyz")
-    with pytest.raises(
-        ValueError, match="not found in QualityMetricParameters"
-    ):
-        register_pipeline_preset("lab_missing_metric_2026_06", spec)
-
-
-@pytest.mark.database
-@pytest.mark.db_unit
-def test_register_pipeline_preset_catches_missing_auto_curation_row(
-    dj_conn, monkeypatch
-):
-    """A preset naming an absent auto-curation rule set fails clearly."""
-    import spyglass.spikesorting.v2._orchestration.presets as presets_mod
-
-    from spyglass.spikesorting.v2 import initialize_v2_defaults
-
-    initialize_v2_defaults()
-    monkeypatch.setattr(
-        presets_mod,
-        "_PIPELINE_PRESETS",
-        dict(presets_mod._PIPELINE_PRESETS),
-    )
-    spec = _spec_with(auto_curation_rules_name="missing_rules_xyz")
-    with pytest.raises(ValueError, match="not found in AutoCurationRules"):
-        register_pipeline_preset("lab_missing_rules_2026_06", spec)
 
 
 @pytest.mark.database
