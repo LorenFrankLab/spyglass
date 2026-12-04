@@ -854,8 +854,7 @@
     "test_recording_truncation.py": {
       "tier": "stage",
       "overrides": {
-        "test_make_insert_raises_on_genuine_truncation": "db_unit",
-        "test_truncation_tolerance_scales_with_interval_count": "db_unit"
+        "test_make_insert_raises_on_genuine_truncation": "db_unit"
       }
     },
     "test_reference_calibration.py": {

@@ -216,13 +216,40 @@ def test_rebuilt_recording_install_leaves_retryable_state(
 
 
 def test_truncation_tolerance_scales_with_interval_count():
+    """The truncation tolerance grows with the consolidated-interval count.
+
+    Each interval snaps to the sample grid independently, so up to ~1
+    sample of error per boundary accumulates across epochs.
+    """
     from spyglass.spikesorting.v2._recording.restriction import (
         truncation_tolerance,
     )
 
     fs = 30000.0
-    assert truncation_tolerance(1, fs) == pytest.approx(2.5 / fs)
-    assert truncation_tolerance(20, fs) == pytest.approx(21.5 / fs)
+    T = 1.0 / fs
+    fixed_slack = 1.5 * T  # an interval-count-blind tolerance, for contrast
+
+    for n in (1, 2, 3, 5, 10, 20):
+        tol = truncation_tolerance(n, fs)
+        # Exact coefficient, with production's operation order for bit-equality.
+        assert tol == (n + 1.5) / fs
+        # n boundaries plus the (N-1)/fs off-by-one.
+        worst_legit_missing = (n + 1.0) * T
+        assert worst_legit_missing <= tol, (
+            f"n={n}: legitimate missing {worst_legit_missing:.3e}s exceeds "
+            f"scaled tolerance {tol:.3e}s -- a valid multi-epoch sort would "
+            "falsely raise RecordingTruncatedError"
+        )
+        assert worst_legit_missing > fixed_slack, (
+            f"n={n}: expected the legitimate slop to exceed a fixed "
+            "1.5-sample tolerance (otherwise this test proves nothing)"
+        )
+        # A genuine packet drop (far more than n+1.5 samples) still raises.
+        genuine_drop = (n + 100.0) * T
+        assert genuine_drop > tol, (
+            f"n={n}: a genuine {int(n + 100)}-sample drop must exceed "
+            "tolerance and still raise RecordingTruncatedError"
+        )
 
 
 def test_save_expectation_sums_disjoint_intended_intervals():
