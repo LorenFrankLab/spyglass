@@ -13,16 +13,22 @@ from tests.spikesorting.v2.single_session._helpers import (
 # ---------- 60s MEArec ground-truth correctness gate ----------------------
 
 
-@pytest.mark.slow
-def test_mountainsort5_ground_truth_polymer_60s(polymer_60s_session):
-    """MS5 on the 60s polymer fixture finds the planted units.
+def _ground_truth_performance(
+    session, *, sorter, sorter_params_name, gt_name, tested_name, label
+):
+    """Sort every shank and compare the aggregate to the sidecar GT units.
 
-    Per-unit accuracy >= 0.7 for at least half of planted units, via
-    ``compare_sorter_to_ground_truth`` against the sidecar GT units table.
+    Returns ``(accuracies, recall, precision, n_detected, summary)``; the
+    arrays are indexed by planted GT unit and the summary is printed.
     """
+    import numpy as np
+    import pynwb
+    import spikeinterface as si
+    from spikeinterface import aggregate_units
     from spikeinterface.comparison import compare_sorter_to_ground_truth
 
     from spyglass.common.common_lab import LabTeam
+    from spyglass.common.common_nwbfile import Nwbfile
     from spyglass.spikesorting.v2.artifact import (
         ArtifactDetectionParameters,
         RecordingArtifactDetection,
@@ -35,18 +41,20 @@ def test_mountainsort5_ground_truth_polymer_60s(polymer_60s_session):
         SortGroupV2,
     )
     from spyglass.spikesorting.v2.sorting import (
+        AnalyzerWaveformParameters,
         SorterParameters,
         Sorting,
         SortingSelection,
     )
+    from tests.spikesorting.v2.fixtures.mearec_to_nwb import (
+        get_ground_truth_units_table,
+    )
 
-    nwb_file_name = polymer_60s_session["nwb_file_name"]
+    nwb_file_name = session["nwb_file_name"]
 
     PreprocessingParameters.insert_default()
     ArtifactDetectionParameters.insert_default()
     SorterParameters.insert_default()
-    from spyglass.spikesorting.v2.sorting import AnalyzerWaveformParameters
-
     AnalyzerWaveformParameters.insert_default()
     LabTeam.insert1(
         {
@@ -56,13 +64,12 @@ def test_mountainsort5_ground_truth_polymer_60s(polymer_60s_session):
         skip_duplicates=True,
     )
 
-    if not (SortGroupV2 & polymer_60s_session):
+    if not (SortGroupV2 & session):
         SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
 
     # Sort each shank; per-shank unit ids are made disjoint below.
     sort_group_ids = sorted(
-        int(g)
-        for g in (SortGroupV2 & polymer_60s_session).fetch("sort_group_id")
+        int(g) for g in (SortGroupV2 & session).fetch("sort_group_id")
     )
     sortings_by_shank = []
     for sg_id in sort_group_ids:
@@ -86,8 +93,8 @@ def test_mountainsort5_ground_truth_polymer_60s(polymer_60s_session):
         sort_pk = SortingSelection.insert_selection(
             {
                 "recording_id": rec_pk["recording_id"],
-                "sorter": "mountainsort5",
-                "sorter_params_name": ("franklab_30khz_ms5_2026_06"),
+                "sorter": sorter,
+                "sorter_params_name": sorter_params_name,
                 "artifact_detection_id": art_pk["artifact_detection_id"],
             }
         )
@@ -96,9 +103,6 @@ def test_mountainsort5_ground_truth_polymer_60s(polymer_60s_session):
 
     # ``aggregate_units`` yields uint64 ids, which SI 0.104's Hungarian
     # matcher rejects (dtype kind 'i' or 'U' only); rename to signed ints.
-    import numpy as np
-    from spikeinterface import aggregate_units
-
     aggregated = aggregate_units(sortings_by_shank)
     tested_sorting = aggregated.rename_units(
         np.arange(len(aggregated.unit_ids), dtype=np.int64)
@@ -106,14 +110,6 @@ def test_mountainsort5_ground_truth_polymer_60s(polymer_60s_session):
 
     # Ground truth from the sidecar ``ground_truth`` units table;
     # ``ImportedSpikeSorting`` merge dispatch raises NotImplementedError.
-    import pynwb
-    import spikeinterface as si
-
-    from spyglass.common.common_nwbfile import Nwbfile
-    from tests.spikesorting.v2.fixtures.mearec_to_nwb import (
-        get_ground_truth_units_table,
-    )
-
     raw_nwb_path = Nwbfile().get_abs_path(nwb_file_name)
     with pynwb.NWBHDF5IO(raw_nwb_path, "r", load_namespaces=True) as io:
         gt_nwb = io.read()
@@ -122,17 +118,21 @@ def test_mountainsort5_ground_truth_polymer_60s(polymer_60s_session):
         if es.rate is not None:
             fs = float(es.rate)
         else:
-            fs = float(1.0 / np.diff(es.timestamps[:2])[0])
+            diff_s = float(np.diff(es.timestamps[:2])[0])
+            assert diff_s > 0, (
+                f"NWB e-series timestamps near t=0 are not "
+                f"monotonic (diff={diff_s}); cannot derive fs."
+            )
+            fs = 1.0 / diff_s
         gt_units_table = get_ground_truth_units_table(gt_nwb)
         assert gt_units_table is not None, (
             f"Fixture {nwb_file_name!r} has no sidecar ground-truth "
             "units; regenerate via generate_mearec.py."
         )
-        gt_units = {}
-        for idx, unit_id in enumerate(gt_units_table.id[:]):
-            gt_units[int(unit_id)] = np.asarray(
-                gt_units_table["spike_times"][idx]
-            )
+        gt_units = {
+            int(uid): np.asarray(gt_units_table["spike_times"][idx])
+            for idx, uid in enumerate(gt_units_table.id[:])
+        }
     gt_sorting = si.NumpySorting.from_unit_dict(
         units_dict_list=[
             {
@@ -146,8 +146,8 @@ def test_mountainsort5_ground_truth_polymer_60s(polymer_60s_session):
     comparison = compare_sorter_to_ground_truth(
         gt_sorting=gt_sorting,
         tested_sorting=tested_sorting,
-        gt_name="mearec_polymer_60s_planted",
-        tested_name="v2_mountainsort5",
+        gt_name=gt_name,
+        tested_name=tested_name,
         delta_time=0.4,
         match_score=0.5,
         exhaustive_gt=True,
@@ -159,12 +159,12 @@ def test_mountainsort5_ground_truth_polymer_60s(polymer_60s_session):
     accuracies = perf["accuracy"].values
     recall = perf["recall"].values
     precision = perf["precision"].values
-    n_planted = len(accuracies)
+    n_detected = len(tested_sorting.unit_ids)
 
     # Always logged so a failure shows the distribution.
     summary = (
-        f"\n[MS5 vs 60s polymer GT] n_planted={n_planted}, "
-        f"n_detected={len(tested_sorting.unit_ids)}\n"
+        f"\n[{label}] n_planted={len(accuracies)}, "
+        f"n_detected={n_detected}\n"
         f"  accuracy  mean={accuracies.mean():.3f} "
         f"median={float(np.median(accuracies)):.3f} "
         f"min={accuracies.min():.3f} max={accuracies.max():.3f}\n"
@@ -178,6 +178,25 @@ def test_mountainsort5_ground_truth_polymer_60s(polymer_60s_session):
         f"{[round(float(a), 3) for a in sorted(accuracies, reverse=True)]}"
     )
     print(summary)
+    return accuracies, recall, precision, n_detected, summary
+
+
+@pytest.mark.slow
+def test_mountainsort5_ground_truth_polymer_60s(polymer_60s_session):
+    """MS5 on the 60s polymer fixture finds the planted units.
+
+    Per-unit accuracy >= 0.7 for at least half of planted units, via
+    ``compare_sorter_to_ground_truth`` against the sidecar GT units table.
+    """
+    accuracies, recall, precision, _, summary = _ground_truth_performance(
+        polymer_60s_session,
+        sorter="mountainsort5",
+        sorter_params_name="franklab_30khz_ms5_2026_06",
+        gt_name="mearec_polymer_60s_planted",
+        tested_name="v2_mountainsort5",
+        label="MS5 vs 60s polymer GT",
+    )
+    n_planted = len(accuracies)
 
     # The fixture plants 24 units; a half-failed generation must not pass.
     assert n_planted >= 12, (
@@ -239,154 +258,15 @@ def test_mountainsort5_ground_truth_neuropixels_60s(neuropixels_60s_session):
     only with calibration evidence in ``fixtures_manifest.json``. Skips
     when the fixture is not on disk.
     """
-    import numpy as np
-    import pynwb
-    import spikeinterface as si
-    from spikeinterface import aggregate_units
-    from spikeinterface.comparison import compare_sorter_to_ground_truth
-
-    from spyglass.common.common_lab import LabTeam
-    from spyglass.common.common_nwbfile import Nwbfile
-    from spyglass.spikesorting.v2.artifact import (
-        ArtifactDetectionParameters,
-        RecordingArtifactDetection,
-        RecordingArtifactSelection,
-    )
-    from spyglass.spikesorting.v2.recording import (
-        PreprocessingParameters,
-        Recording,
-        RecordingSelection,
-        SortGroupV2,
-    )
-    from spyglass.spikesorting.v2.sorting import (
-        SorterParameters,
-        Sorting,
-        SortingSelection,
-    )
-
-    nwb_file_name = neuropixels_60s_session["nwb_file_name"]
-
-    PreprocessingParameters.insert_default()
-    ArtifactDetectionParameters.insert_default()
-    SorterParameters.insert_default()
-    from spyglass.spikesorting.v2.sorting import AnalyzerWaveformParameters
-
-    AnalyzerWaveformParameters.insert_default()
-    LabTeam.insert1(
-        {
-            "team_name": "v2_test_team",
-            "team_description": "v2 pipeline tests",
-        },
-        skip_duplicates=True,
-    )
-
-    if not (SortGroupV2 & neuropixels_60s_session):
-        SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
-    sort_group_ids = sorted(
-        int(g)
-        for g in (SortGroupV2 & neuropixels_60s_session).fetch("sort_group_id")
-    )
-
-    sortings_by_shank = []
-    for sg_id in sort_group_ids:
-        rec_pk = RecordingSelection.insert_selection(
-            {
-                "nwb_file_name": nwb_file_name,
-                "sort_group_id": sg_id,
-                "interval_list_name": "raw data valid times",
-                "preprocessing_params_name": "default",
-                "team_name": "v2_test_team",
-            }
-        )
-        Recording.populate(rec_pk, reserve_jobs=False)
-        art_pk = RecordingArtifactSelection.insert_selection(
-            {
-                "recording_id": rec_pk["recording_id"],
-                "artifact_detection_params_name": "none",
-            }
-        )
-        RecordingArtifactDetection.populate(art_pk, reserve_jobs=False)
-        sort_pk = SortingSelection.insert_selection(
-            {
-                "recording_id": rec_pk["recording_id"],
-                "sorter": "mountainsort5",
-                "sorter_params_name": ("franklab_30khz_ms5_2026_06"),
-                "artifact_detection_id": art_pk["artifact_detection_id"],
-            }
-        )
-        Sorting.populate(sort_pk, reserve_jobs=False)
-        sortings_by_shank.append(Sorting().get_sorting(sort_pk))
-
-    aggregated = aggregate_units(sortings_by_shank)
-    # The Hungarian matcher rejects uint64 unit ids.
-    tested_sorting = aggregated.rename_units(
-        np.arange(len(aggregated.unit_ids), dtype=np.int64)
-    )
-
-    from tests.spikesorting.v2.fixtures.mearec_to_nwb import (
-        get_ground_truth_units_table,
-    )
-
-    raw_nwb_path = Nwbfile().get_abs_path(nwb_file_name)
-    with pynwb.NWBHDF5IO(raw_nwb_path, "r", load_namespaces=True) as io:
-        gt_nwb = io.read()
-        es = gt_nwb.acquisition["e-series"]
-        if es.rate is not None:
-            fs = float(es.rate)
-        else:
-            diff_s = float(np.diff(es.timestamps[:2])[0])
-            assert diff_s > 0, (
-                f"NWB e-series timestamps near t=0 are not "
-                f"monotonic (diff={diff_s}); cannot derive fs."
-            )
-            fs = 1.0 / diff_s
-        gt_units_table = get_ground_truth_units_table(gt_nwb)
-        assert gt_units_table is not None, (
-            f"Fixture {nwb_file_name!r} has no sidecar ground-truth "
-            "units; regenerate via generate_mearec.py."
-        )
-        gt_units = {
-            int(uid): np.asarray(gt_units_table["spike_times"][idx])
-            for idx, uid in enumerate(gt_units_table.id[:])
-        }
-    gt_sorting = si.NumpySorting.from_unit_dict(
-        units_dict_list=[
-            {
-                int(uid): (times * fs).astype(np.int64)
-                for uid, times in gt_units.items()
-            }
-        ],
-        sampling_frequency=fs,
-    )
-
-    comparison = compare_sorter_to_ground_truth(
-        gt_sorting=gt_sorting,
-        tested_sorting=tested_sorting,
+    accuracies, recall, precision, _, summary = _ground_truth_performance(
+        neuropixels_60s_session,
+        sorter="mountainsort5",
+        sorter_params_name="franklab_30khz_ms5_2026_06",
         gt_name="mearec_neuropixels_60s_planted",
         tested_name="v2_mountainsort5",
-        delta_time=0.4,
-        match_score=0.5,
-        exhaustive_gt=True,
+        label="MS5 vs 60s Neuropixels GT",
     )
-
-    perf = comparison.get_performance(method="by_unit", output="pandas")
-    accuracies = perf["accuracy"].values
-    recall = perf["recall"].values
-    precision = perf["precision"].values
     n_planted = len(accuracies)
-
-    summary = (
-        f"\n[MS5 vs 60s Neuropixels GT] n_planted={n_planted}, "
-        f"n_detected={len(tested_sorting.unit_ids)}\n"
-        f"  accuracy  mean={accuracies.mean():.3f} "
-        f"median={float(np.median(accuracies)):.3f} "
-        f"min={accuracies.min():.3f} max={accuracies.max():.3f}\n"
-        f"  recall    mean={recall.mean():.3f} "
-        f"median={float(np.median(recall)):.3f}\n"
-        f"  precision mean={precision.mean():.3f} "
-        f"median={float(np.median(precision)):.3f}"
-    )
-    print(summary)
 
     assert n_planted >= 1, (
         f"Neuropixels 60s fixture has only {n_planted} planted units; "
@@ -425,6 +305,112 @@ def test_mountainsort5_ground_truth_neuropixels_60s(neuropixels_60s_session):
         f"{well_detected_accuracy.mean():.3f}; expected >= 0.8 (the "
         f"informational threshold the docstring claims).{summary}"
     )
+
+
+_FINGERPRINT_FIELDS = (
+    "nwb_sha256",
+    "sort_group_electrode_ids",
+    "bad_channel_by_electrode_id",
+    "canonical_preproc_params",
+    "canonical_artifact_params",
+    "artifact_valid_times",
+    "canonical_sorter_params",
+)
+
+
+def _v2_invariant_fingerprints(
+    *,
+    nwb_path,
+    nwb_file_name,
+    sort_group_id,
+    artifact_detection_id,
+    preprocessing_params_name,
+    artifact_detection_params_name,
+    sorter,
+    sorter_params_name,
+):
+    """v2 sort inputs keyed by ``_FINGERPRINT_FIELDS``, as the v1 meta is."""
+    import hashlib
+
+    import numpy as np
+
+    from spyglass.common import Electrode, IntervalList
+    from spyglass.spikesorting.v2._artifacts.naming import (
+        artifact_detection_interval_list_name,
+    )
+    from spyglass.spikesorting.v2.artifact import ArtifactDetectionParameters
+    from spyglass.spikesorting.v2.recording import (
+        PreprocessingParameters,
+        SortGroupV2,
+    )
+    from spyglass.spikesorting.v2.sorting import SorterParameters
+    from tests.spikesorting.v2._parity_canonical import (
+        _normalize,
+        canonical_artifact,
+        canonical_preproc,
+        canonical_sorter,
+    )
+
+    v2_valid_times_raw = (
+        IntervalList
+        & {
+            "nwb_file_name": nwb_file_name,
+            "interval_list_name": artifact_detection_interval_list_name(
+                artifact_detection_id
+            ),
+        }
+    ).fetch1("valid_times")
+    # ``(n_intervals, 2)`` rounded to 1 ms: v1 and v2 differ by one end
+    # sample (see baseline_capture._compute_invariant_fingerprints).
+    v2_valid_times = np.round(
+        np.ascontiguousarray(v2_valid_times_raw, dtype="<f8").reshape(-1, 2),
+        decimals=3,
+    )
+    return {
+        "nwb_sha256": hashlib.sha256(nwb_path.read_bytes()).hexdigest(),
+        "sort_group_electrode_ids": sorted(
+            int(eid)
+            for eid in (
+                SortGroupV2.SortGroupElectrode
+                & {
+                    "nwb_file_name": nwb_file_name,
+                    "sort_group_id": sort_group_id,
+                }
+            ).fetch("electrode_id")
+        ),
+        "bad_channel_by_electrode_id": {
+            str(int(row["electrode_id"])): bool(row["bad_channel"] == "True")
+            for row in (Electrode & {"nwb_file_name": nwb_file_name}).fetch(
+                "KEY", "electrode_id", "bad_channel", as_dict=True
+            )
+        },
+        "canonical_preproc_params": canonical_preproc(
+            (
+                PreprocessingParameters
+                & {"preprocessing_params_name": preprocessing_params_name}
+            ).fetch1("preprocessing_params")
+        ),
+        "canonical_artifact_params": canonical_artifact(
+            (
+                ArtifactDetectionParameters
+                & {
+                    "artifact_detection_params_name": (
+                        artifact_detection_params_name
+                    )
+                }
+            ).fetch1("artifact_detection_params")
+        ),
+        # An array, not a hash, so float drift between SI versions is
+        # compared with isclose.
+        "artifact_valid_times": _normalize(v2_valid_times),
+        "canonical_sorter_params": canonical_sorter(
+            sorter,
+            (
+                SorterParameters
+                & {"sorter": sorter, "sorter_params_name": sorter_params_name}
+            ).fetch1("sorter_params"),
+        ),
+    }
 
 
 _PARITY_FIXTURE_CASES = [
@@ -694,30 +680,11 @@ def test_v2_real_data_v1_parity(fixture_stem, sort_group_id, dj_conn):
     RecordingArtifactDetection.populate(art_pk, reserve_jobs=False)
 
     # --- v1/v2 input fingerprint check, before the sort ---
-    import hashlib
-
-    from spyglass.common import Electrode, IntervalList
-    from spyglass.spikesorting.v2._artifacts.naming import (
-        artifact_detection_interval_list_name,
-    )
     from tests.spikesorting.v2._parity_canonical import (
-        _normalize,
         assert_canonical_dict_equal,
-        canonical_artifact,
-        canonical_preproc,
-        canonical_sorter,
     )
 
-    _fingerprint_fields = (
-        "nwb_sha256",
-        "sort_group_electrode_ids",
-        "bad_channel_by_electrode_id",
-        "canonical_preproc_params",
-        "canonical_artifact_params",
-        "artifact_valid_times",
-        "canonical_sorter_params",
-    )
-    missing_fp = sorted(set(_fingerprint_fields) - set(meta))
+    missing_fp = sorted(set(_FINGERPRINT_FIELDS) - set(meta))
     if missing_fp:
         msg = (
             f"v1 baseline meta at {meta_json} lacks fingerprint "
@@ -729,66 +696,17 @@ def test_v2_real_data_v1_parity(fixture_stem, sort_group_id, dj_conn):
             pytest.fail(msg)
         pytest.skip(msg)
 
-    v2_valid_times_raw = (
-        IntervalList
-        & {
-            "nwb_file_name": nwb_file_name,
-            "interval_list_name": artifact_detection_interval_list_name(
-                art_pk["artifact_detection_id"]
-            ),
-        }
-    ).fetch1("valid_times")
-    # ``(n_intervals, 2)`` rounded to 1 ms: v1 and v2 differ by one end
-    # sample (see baseline_capture._compute_invariant_fingerprints).
-    v2_valid_times = np.round(
-        np.ascontiguousarray(v2_valid_times_raw, dtype="<f8").reshape(-1, 2),
-        decimals=3,
+    v2_fingerprints = _v2_invariant_fingerprints(
+        nwb_path=nwb_path,
+        nwb_file_name=nwb_file_name,
+        sort_group_id=int(meta["sort_group_id"]),
+        artifact_detection_id=art_pk["artifact_detection_id"],
+        preprocessing_params_name=preproc_name_v2,
+        artifact_detection_params_name=artifact_name_meta,
+        sorter="clusterless_thresholder",
+        sorter_params_name=sorter_params_name,
     )
-    v2_fingerprints = {
-        "nwb_sha256": hashlib.sha256(nwb_path.read_bytes()).hexdigest(),
-        "sort_group_electrode_ids": sorted(
-            int(eid)
-            for eid in (
-                SortGroupV2.SortGroupElectrode
-                & {
-                    "nwb_file_name": nwb_file_name,
-                    "sort_group_id": int(meta["sort_group_id"]),
-                }
-            ).fetch("electrode_id")
-        ),
-        "bad_channel_by_electrode_id": {
-            str(int(row["electrode_id"])): bool(row["bad_channel"] == "True")
-            for row in (Electrode & {"nwb_file_name": nwb_file_name}).fetch(
-                "KEY", "electrode_id", "bad_channel", as_dict=True
-            )
-        },
-        "canonical_preproc_params": canonical_preproc(
-            (
-                PreprocessingParameters
-                & {"preprocessing_params_name": preproc_name_v2}
-            ).fetch1("preprocessing_params")
-        ),
-        "canonical_artifact_params": canonical_artifact(
-            (
-                ArtifactDetectionParameters
-                & {"artifact_detection_params_name": artifact_name_meta}
-            ).fetch1("artifact_detection_params")
-        ),
-        # An array, not a hash, so float drift between SI versions is
-        # compared with isclose.
-        "artifact_valid_times": _normalize(v2_valid_times),
-        "canonical_sorter_params": canonical_sorter(
-            "clusterless_thresholder",
-            (
-                SorterParameters
-                & {
-                    "sorter": "clusterless_thresholder",
-                    "sorter_params_name": sorter_params_name,
-                }
-            ).fetch1("sorter_params"),
-        ),
-    }
-    v1_fingerprints = {field: meta[field] for field in _fingerprint_fields}
+    v1_fingerprints = {field: meta[field] for field in _FINGERPRINT_FIELDS}
     assert_canonical_dict_equal(
         v1_fingerprints, v2_fingerprints, path="fingerprints"
     )
@@ -1118,30 +1036,11 @@ def test_v2_real_data_v1_parity_mountainsort4(
     RecordingArtifactDetection.populate(art_pk, reserve_jobs=False)
 
     # --- v1↔v2 invariant fingerprint check (same shape as clusterless) ---
-    import hashlib
-
-    from spyglass.common import Electrode, IntervalList
-    from spyglass.spikesorting.v2._artifacts.naming import (
-        artifact_detection_interval_list_name,
-    )
     from tests.spikesorting.v2._parity_canonical import (
-        _normalize,
         assert_canonical_dict_equal,
-        canonical_artifact,
-        canonical_preproc,
-        canonical_sorter,
     )
 
-    _fingerprint_fields = (
-        "nwb_sha256",
-        "sort_group_electrode_ids",
-        "bad_channel_by_electrode_id",
-        "canonical_preproc_params",
-        "canonical_artifact_params",
-        "artifact_valid_times",
-        "canonical_sorter_params",
-    )
-    missing_fp = sorted(set(_fingerprint_fields) - set(meta))
+    missing_fp = sorted(set(_FINGERPRINT_FIELDS) - set(meta))
     if missing_fp:
         msg = (
             f"v1 MS4 baseline meta at {meta_json} lacks fingerprint "
@@ -1152,62 +1051,17 @@ def test_v2_real_data_v1_parity_mountainsort4(
             pytest.fail(msg)
         pytest.skip(msg)
 
-    v2_valid_times_raw = (
-        IntervalList
-        & {
-            "nwb_file_name": nwb_file_name,
-            "interval_list_name": artifact_detection_interval_list_name(
-                art_pk["artifact_detection_id"]
-            ),
-        }
-    ).fetch1("valid_times")
-    v2_valid_times = np.round(
-        np.ascontiguousarray(v2_valid_times_raw, dtype="<f8").reshape(-1, 2),
-        decimals=3,
+    v2_fingerprints = _v2_invariant_fingerprints(
+        nwb_path=fixture_path,
+        nwb_file_name=nwb_file_name,
+        sort_group_id=int(meta["sort_group_id"]),
+        artifact_detection_id=art_pk["artifact_detection_id"],
+        preprocessing_params_name=preproc_name_v2,
+        artifact_detection_params_name=artifact_name_meta,
+        sorter="mountainsort4",
+        sorter_params_name=sorter_params_name,
     )
-    v2_fingerprints = {
-        "nwb_sha256": hashlib.sha256(fixture_path.read_bytes()).hexdigest(),
-        "sort_group_electrode_ids": sorted(
-            int(eid)
-            for eid in (
-                SortGroupV2.SortGroupElectrode
-                & {
-                    "nwb_file_name": nwb_file_name,
-                    "sort_group_id": int(meta["sort_group_id"]),
-                }
-            ).fetch("electrode_id")
-        ),
-        "bad_channel_by_electrode_id": {
-            str(int(row["electrode_id"])): bool(row["bad_channel"] == "True")
-            for row in (Electrode & {"nwb_file_name": nwb_file_name}).fetch(
-                "KEY", "electrode_id", "bad_channel", as_dict=True
-            )
-        },
-        "canonical_preproc_params": canonical_preproc(
-            (
-                PreprocessingParameters
-                & {"preprocessing_params_name": preproc_name_v2}
-            ).fetch1("preprocessing_params")
-        ),
-        "canonical_artifact_params": canonical_artifact(
-            (
-                ArtifactDetectionParameters
-                & {"artifact_detection_params_name": artifact_name_meta}
-            ).fetch1("artifact_detection_params")
-        ),
-        "artifact_valid_times": _normalize(v2_valid_times),
-        "canonical_sorter_params": canonical_sorter(
-            "mountainsort4",
-            (
-                SorterParameters
-                & {
-                    "sorter": "mountainsort4",
-                    "sorter_params_name": sorter_params_name,
-                }
-            ).fetch1("sorter_params"),
-        ),
-    }
-    v1_fingerprints = {field: meta[field] for field in _fingerprint_fields}
+    v1_fingerprints = {field: meta[field] for field in _FINGERPRINT_FIELDS}
     assert_canonical_dict_equal(
         v1_fingerprints, v2_fingerprints, path="fingerprints"
     )
@@ -1310,149 +1164,16 @@ def test_mountainsort4_ground_truth(
     At least half of planted units at accuracy >= 0.5 (looser than MS5's
     0.7; MS4 is less accurate).
     """
-    import numpy as np
-    import pynwb
-    import spikeinterface as si
-    from spikeinterface import aggregate_units
-    from spikeinterface.comparison import compare_sorter_to_ground_truth
-
-    from spyglass.common.common_lab import LabTeam
-    from spyglass.common.common_nwbfile import Nwbfile
-    from spyglass.spikesorting.v2.artifact import (
-        ArtifactDetectionParameters,
-        RecordingArtifactDetection,
-        RecordingArtifactSelection,
-    )
-    from spyglass.spikesorting.v2.recording import (
-        PreprocessingParameters,
-        Recording,
-        RecordingSelection,
-        SortGroupV2,
-    )
-    from spyglass.spikesorting.v2.sorting import (
-        SorterParameters,
-        Sorting,
-        SortingSelection,
-    )
-
     session = request.getfixturevalue(f"{session_label}_session")
-    nwb_file_name = session["nwb_file_name"]
-
-    PreprocessingParameters.insert_default()
-    ArtifactDetectionParameters.insert_default()
-    SorterParameters.insert_default()
-    from spyglass.spikesorting.v2.sorting import AnalyzerWaveformParameters
-
-    AnalyzerWaveformParameters.insert_default()
-    if not (LabTeam & {"team_name": "v2_test_team"}):
-        LabTeam.insert1(
-            {
-                "team_name": "v2_test_team",
-                "team_description": "v2 pipeline tests",
-            },
-        )
-
-    if not (SortGroupV2 & session):
-        SortGroupV2.set_group_by_shank(nwb_file_name=nwb_file_name)
-    sort_group_ids = sorted(
-        int(g) for g in (SortGroupV2 & session).fetch("sort_group_id")
-    )
-
-    sortings_by_shank = []
-    for sg_id in sort_group_ids:
-        rec_pk = RecordingSelection.insert_selection(
-            {
-                "nwb_file_name": nwb_file_name,
-                "sort_group_id": sg_id,
-                "interval_list_name": "raw data valid times",
-                "preprocessing_params_name": "default",
-                "team_name": "v2_test_team",
-            }
-        )
-        Recording.populate(rec_pk, reserve_jobs=False)
-        art_pk = RecordingArtifactSelection.insert_selection(
-            {
-                "recording_id": rec_pk["recording_id"],
-                "artifact_detection_params_name": "none",
-            }
-        )
-        RecordingArtifactDetection.populate(art_pk, reserve_jobs=False)
-        sort_pk = SortingSelection.insert_selection(
-            {
-                "recording_id": rec_pk["recording_id"],
-                "sorter": "mountainsort4",
-                "sorter_params_name": ms4_param_name,
-                "artifact_detection_id": art_pk["artifact_detection_id"],
-            }
-        )
-        Sorting.populate(sort_pk, reserve_jobs=False)
-        sortings_by_shank.append(Sorting().get_sorting(sort_pk))
-
-    aggregated = aggregate_units(sortings_by_shank)
-    tested_sorting = aggregated.rename_units(
-        np.arange(len(aggregated.unit_ids), dtype=np.int64)
-    )
-
-    from tests.spikesorting.v2.fixtures.mearec_to_nwb import (
-        get_ground_truth_units_table,
-    )
-
-    raw_nwb_path = Nwbfile().get_abs_path(nwb_file_name)
-    with pynwb.NWBHDF5IO(raw_nwb_path, "r", load_namespaces=True) as io:
-        gt_nwb = io.read()
-        es = gt_nwb.acquisition["e-series"]
-        fs = (
-            float(es.rate)
-            if es.rate is not None
-            else 1.0 / float(np.diff(es.timestamps[:2])[0])
-        )
-        gt_units_table = get_ground_truth_units_table(gt_nwb)
-        assert gt_units_table is not None, (
-            f"Fixture {nwb_file_name!r} has no sidecar ground-truth "
-            "units; regenerate via generate_mearec.py."
-        )
-        gt_units = {
-            int(uid): np.asarray(gt_units_table["spike_times"][idx])
-            for idx, uid in enumerate(gt_units_table.id[:])
-        }
-    gt_sorting = si.NumpySorting.from_unit_dict(
-        units_dict_list=[
-            {
-                int(uid): (times * fs).astype(np.int64)
-                for uid, times in gt_units.items()
-            }
-        ],
-        sampling_frequency=fs,
-    )
-
-    comparison = compare_sorter_to_ground_truth(
-        gt_sorting=gt_sorting,
-        tested_sorting=tested_sorting,
+    accuracies, _, precision, _, summary = _ground_truth_performance(
+        session,
+        sorter="mountainsort4",
+        sorter_params_name=ms4_param_name,
         gt_name=f"{session_label}_planted",
         tested_name="v2_mountainsort4",
-        delta_time=0.4,
-        match_score=0.5,
-        exhaustive_gt=True,
+        label=f"MS4 vs {session_label} GT",
     )
-
-    perf = comparison.get_performance(method="by_unit", output="pandas")
-    accuracies = perf["accuracy"].values
-    recall = perf["recall"].values
-    precision = perf["precision"].values
     n_planted = len(accuracies)
-
-    summary = (
-        f"\n[MS4 vs {session_label} GT] n_planted={n_planted}, "
-        f"n_detected={len(tested_sorting.unit_ids)}\n"
-        f"  accuracy  mean={accuracies.mean():.3f} "
-        f"median={float(np.median(accuracies)):.3f} "
-        f"min={accuracies.min():.3f} max={accuracies.max():.3f}\n"
-        f"  recall    mean={recall.mean():.3f} "
-        f"median={float(np.median(recall)):.3f}\n"
-        f"  precision mean={precision.mean():.3f} "
-        f"median={float(np.median(precision)):.3f}"
-    )
-    print(summary)
 
     assert n_planted >= 1, (
         f"{session_label} fixture has only {n_planted} planted units; "
