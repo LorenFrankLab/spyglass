@@ -451,6 +451,7 @@ def _check_auto_curation_rows(
     from spyglass.spikesorting.v2.metric_curation import (
         AutoCurationRules,
         QualityMetricParameters,
+        _assert_is_metric_recipe,
     )
     from spyglass.spikesorting.v2.sorting import AnalyzerWaveformParameters
 
@@ -476,14 +477,22 @@ def _check_auto_curation_rows(
         )[1]
     except UnmappedPreprocessingWaveformsError:
         return  # preprocessing_waveforms_mapped reports it.
-    check(
-        "metric_waveform_params_exist",
-        AnalyzerWaveformParameters
-        & {"waveform_params_name": metric_waveform_params_name},
-        f"AnalyzerWaveformParameters row {metric_waveform_params_name!r} "
-        "(the whitened metric analyzer recipe auto-curation scores on)"
-        " is missing. Run initialize_v2_defaults().",
-    )
+    problem = None
+    if AnalyzerWaveformParameters & {
+        "waveform_params_name": metric_waveform_params_name
+    }:
+        # The rule CurationEvaluationSelection.insert_selection enforces.
+        try:
+            _assert_is_metric_recipe(metric_waveform_params_name)
+        except ValueError as exc:
+            problem = str(exc)
+    else:
+        problem = (
+            f"AnalyzerWaveformParameters row {metric_waveform_params_name!r} "
+            "(the whitened metric analyzer recipe auto-curation scores on)"
+            " is missing. Run initialize_v2_defaults()."
+        )
+    check("metric_waveform_params_exist", problem is None, problem or "")
 
 
 def _is_shipped_preset(bundle) -> bool:

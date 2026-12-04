@@ -8,8 +8,7 @@ from typing import Any, TYPE_CHECKING
 import importlib
 
 from spyglass.spikesorting.v2._sorting.dispatch import (
-    MATLAB_SORTERS,
-    matlab_container_required_message,
+    assert_matlab_sorter_has_container_backend,
 )
 
 if TYPE_CHECKING:
@@ -210,13 +209,12 @@ def _check_sorter_execution(
         container_image = execution_params["container_image"]
 
         if execution_backend == "local":
-            # MATLAB sorters ship only as container images.
-            if bundle.sorter.lower() in MATLAB_SORTERS:
-                check(
-                    "sorter_execution_backend",
-                    False,
-                    matlab_container_required_message(bundle.sorter),
+            try:
+                assert_matlab_sorter_has_container_backend(
+                    bundle.sorter, execution_params
                 )
+            except ValueError as exc:
+                check("sorter_execution_backend", False, str(exc))
             else:
                 _check_local_sorter_runtime(
                     bundle, sis, SorterParameters._NON_SI_SORTERS, check
