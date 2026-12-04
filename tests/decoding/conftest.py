@@ -204,12 +204,6 @@ def waveform_params(waveform_params_tbl):
 
 
 @pytest.fixture(scope="session")
-def clusterless_params():
-    """Empty restriction, kept for fixtures that spread it."""
-    yield {}
-
-
-@pytest.fixture(scope="session")
 def clusterless_mergeids(imported_merge_id):
     """Single synthetic SpikeSortingOutput merge_id (one unit total)."""
     yield [imported_merge_id]

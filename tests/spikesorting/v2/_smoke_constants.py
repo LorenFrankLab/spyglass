@@ -40,13 +40,6 @@ MS4_60S_POLYMER_PARAMS: dict = {
     "detect_interval": 10,
 }
 
-#: Broad MS4 parity bands, kept for reference; :data:`MS4_BANDS` is active.
-MS4_BROAD_TRIAGE: dict = {
-    "n_units_rel_band": 0.50,
-    "n_units_abs_band": 2,
-    "median_fr_rel_band": 0.30,
-}
-
 #: Measured MS4 run-to-run drift (2 runs per side per shank), keyed
 #: ``(fixture_stem, "ms4", shank)``. ``v1v1``/``v2v2``: within-version
 #: drift; ``v1v2_max``: max cross-version drift.

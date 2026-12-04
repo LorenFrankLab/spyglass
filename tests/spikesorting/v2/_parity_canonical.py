@@ -246,10 +246,6 @@ def canonical_preproc(params: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
-# v1 concurrency knobs; v2 keeps them in ``job_kwargs``. No scientific effect.
-_V1_JOB_KWARG_KEYS = frozenset({"chunk_duration", "n_jobs", "progress_bar"})
-
-
 def _derive_detect(params: dict) -> bool:
     """Return effective ``detect`` from v1's "absent ⇒ inferred" semantics.
 
