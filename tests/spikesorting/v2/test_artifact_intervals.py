@@ -12,21 +12,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tests.spikesorting.v2._ingest_helpers import _synthetic_artifact_recording
-
-
-def _rec(traces, fs=30000.0, gain=1.0, times=None):
-    import spikeinterface as si
-
-    n_ch = traces.shape[1]
-    rec = si.NumpyRecording(
-        traces_list=[traces.astype("float32")], sampling_frequency=fs
-    )
-    rec.set_channel_gains([gain] * n_ch)
-    rec.set_channel_offsets([0.0] * n_ch)
-    if times is not None:
-        rec.set_times(np.asarray(times, dtype=float))
-    return rec
+from tests.spikesorting.v2._ingest_helpers import (
+    _synthetic_artifact_recording,
+    synthetic_recording,
+)
 
 
 def _artifact_params(**overrides):
@@ -61,7 +50,7 @@ def test_apply_artifact_mask_rejects_empty_valid_times():
         apply_artifact_mask,
     )
 
-    rec = _rec(np.zeros((100, 2)))
+    rec = synthetic_recording(np.zeros((100, 2)), fs=30000.0)
     with pytest.raises(EmptyArtifactValidTimesError):
         apply_artifact_mask(rec, np.empty((0, 2)))
 
@@ -72,7 +61,7 @@ def test_apply_artifact_mask_rejects_wrong_shape():
         apply_artifact_mask,
     )
 
-    rec = _rec(np.zeros((100, 2)))
+    rec = synthetic_recording(np.zeros((100, 2)), fs=30000.0)
     with pytest.raises(ValueError, match=r"\(n, 2\)"):
         apply_artifact_mask(rec, np.array([0.0, 1.0, 2.0]))
 
@@ -83,7 +72,7 @@ def test_apply_artifact_mask_rejects_end_before_start():
         apply_artifact_mask,
     )
 
-    rec = _rec(np.zeros((100, 2)))
+    rec = synthetic_recording(np.zeros((100, 2)), fs=30000.0)
     with pytest.raises(ValueError, match="end precedes its start"):
         apply_artifact_mask(rec, np.array([[0.0, 0.001], [0.005, 0.003]]))
 
@@ -101,7 +90,7 @@ def test_apply_artifact_mask_rejects_unsorted_or_overlapping(valid_times):
         apply_artifact_mask,
     )
 
-    rec = _rec(np.zeros((100, 2)))
+    rec = synthetic_recording(np.zeros((100, 2)), fs=30000.0)
     with pytest.raises(ValueError, match="sorted by start"):
         apply_artifact_mask(rec, np.array(valid_times))
 
@@ -115,7 +104,7 @@ def test_apply_artifact_mask_zeros_complement_frames():
     )
 
     fs = 30000.0
-    rec = _rec(np.ones((10, 2), dtype="float32"), fs=fs)
+    rec = synthetic_recording(np.ones((10, 2), dtype="float32"), fs=fs)
     # Keep [0, 3/fs) and [6/fs, end] -> artifact frames 3,4,5. The end must
     # stay within one sample of the last sample (9/fs) or the guard rejects it.
     valid_times = np.array([[0.0, 3.0 / fs], [6.0 / fs, 10.0 / fs]])
@@ -153,7 +142,7 @@ def test_detect_artifacts_output_structure_contiguous():
     traces = np.zeros((n, n_ch), dtype="float32")
     art_frame = 60000  # ~2.0 s, interior so both sides exceed min_length
     traces[art_frame : art_frame + 10, :] = 5000.0  # 5000 uV >> 1000 thresh
-    rec = _rec(traces, fs=fs)
+    rec = synthetic_recording(traces, fs=fs)
     params = _artifact_params()
 
     vt = detect_artifacts(rec, params, job_kwargs=None)
@@ -188,7 +177,7 @@ def test_detect_artifacts_disjoint_masks_chunk_boundary_artifact():
     traces = np.zeros((n, 4), dtype="float32")
     # Artifact on chunk A's last 10 frames; removal_window_ms widens it left.
     traces[per_chunk - 10 : per_chunk, :] = 5000.0
-    rec = _rec(traces, fs=fs, times=times)
+    rec = synthetic_recording(traces, fs=fs, times=times)
     params = _artifact_params()
 
     vt = detect_artifacts(rec, params, job_kwargs=None)
@@ -248,7 +237,7 @@ def test_detect_artifacts_recovers_planted_interval_times():
     planted_frames = [(45000, 45009), (105000, 105009)]  # ~1.5 s and ~3.5 s
     for a0, a1 in planted_frames:
         traces[a0 : a1 + 1, :] = 5000.0
-    rec = _rec(traces, fs=fs)
+    rec = synthetic_recording(traces, fs=fs)
     params = _artifact_params(removal_window_ms=removal_window_ms)
 
     vt = detect_artifacts(rec, params, job_kwargs=None)
@@ -296,7 +285,7 @@ def test_detect_artifacts_warns_when_min_length_drops_all_valid_time(caplog):
     n, n_ch = 15000, 2  # 0.5 s: every kept sliver is < min_length_s=1.0
     traces = np.zeros((n, n_ch), dtype="float32")
     traces[n // 2, :] = 5000.0  # one artifact frame, both channels
-    rec = _rec(traces, fs=fs)
+    rec = synthetic_recording(traces, fs=fs)
     params = _artifact_params(min_length_s=1.0)  # amplitude_threshold_uv=1000
 
     with caplog.at_level("WARNING", logger="spyglass"):
@@ -329,7 +318,9 @@ def test_detect_artifacts_keeps_short_chunk_no_artifact_touched():
         traces = np.zeros((times.size, 4), dtype="float32")
         if with_artifact:
             traces[15000:15010] = 5000.0  # inside the last chunk
-        return detect_artifacts(_rec(traces, fs=fs, times=times), params)
+        return detect_artifacts(
+            synthetic_recording(traces, fs=fs, times=times), params
+        )
 
     short_chunk = [times[10000], times[10499]]
     for with_artifact in (False, True):
@@ -347,7 +338,7 @@ def test_detect_artifacts_raises_on_single_channel_zscore_only():
         InsufficientZScoreChannelsError,
     )
 
-    rec = _rec(np.zeros((3000, 1), dtype="float32"))
+    rec = synthetic_recording(np.zeros((3000, 1), dtype="float32"), fs=30000.0)
     params = _artifact_params(amplitude_threshold_uv=None, zscore_threshold=3.0)
     with pytest.raises(InsufficientZScoreChannelsError):
         detect_artifacts(rec, params)
@@ -361,7 +352,7 @@ def test_detect_artifacts_raises_on_two_channel_zscore_only():
         InsufficientZScoreChannelsError,
     )
 
-    rec = _rec(np.zeros((3000, 2), dtype="float32"))
+    rec = synthetic_recording(np.zeros((3000, 2), dtype="float32"), fs=30000.0)
     params = _artifact_params(amplitude_threshold_uv=None, zscore_threshold=3.0)
     with pytest.raises(InsufficientZScoreChannelsError):
         detect_artifacts(rec, params)
@@ -372,7 +363,7 @@ def test_detect_artifacts_warns_zscore_inert_on_single_channel(caplog):
     inert (not fatal); warn that only the amplitude detector will fire."""
     from spyglass.spikesorting.v2._artifacts.intervals import detect_artifacts
 
-    rec = _rec(np.zeros((3000, 1), dtype="float32"))
+    rec = synthetic_recording(np.zeros((3000, 1), dtype="float32"), fs=30000.0)
     params = _artifact_params(
         amplitude_threshold_uv=1000.0, zscore_threshold=3.0
     )
@@ -432,7 +423,7 @@ def test_detect_artifacts_raises_on_unreachable_zscore_only_threshold():
         InsufficientZScoreChannelsError,
     )
 
-    rec = _rec(np.zeros((3000, 4), dtype="float32"))
+    rec = synthetic_recording(np.zeros((3000, 4), dtype="float32"), fs=30000.0)
     # One channel required: |z| <= sqrt(3) ~= 1.732 on a tetrode.
     params = _artifact_params(
         amplitude_threshold_uv=None,
@@ -441,7 +432,7 @@ def test_detect_artifacts_raises_on_unreachable_zscore_only_threshold():
     )
     with pytest.raises(InsufficientZScoreChannelsError, match="1.732"):
         detect_artifacts(rec, params)
-    rec8 = _rec(np.zeros((3000, 8), dtype="float32"))
+    rec8 = synthetic_recording(np.zeros((3000, 8), dtype="float32"), fs=30000.0)
     params = _artifact_params(
         amplitude_threshold_uv=None,
         zscore_threshold=1.2,
@@ -457,7 +448,7 @@ def test_detect_artifacts_warns_unreachable_zscore_with_amplitude(caplog):
     """With amplitude also set, an unreachable z threshold only warns."""
     from spyglass.spikesorting.v2._artifacts.intervals import detect_artifacts
 
-    rec = _rec(np.zeros((3000, 4), dtype="float32"))
+    rec = synthetic_recording(np.zeros((3000, 4), dtype="float32"), fs=30000.0)
     params = _artifact_params(
         amplitude_threshold_uv=1000.0,
         zscore_threshold=1.8,
@@ -473,7 +464,7 @@ def test_detect_artifacts_warns_proportion_rounds_to_all_channels(caplog):
     channels; a warning states the realized requirement."""
     from spyglass.spikesorting.v2._artifacts.intervals import detect_artifacts
 
-    rec = _rec(np.zeros((3000, 2), dtype="float32"))
+    rec = synthetic_recording(np.zeros((3000, 2), dtype="float32"), fs=30000.0)
     params = _artifact_params(
         proportion_above_threshold=0.7, amplitude_threshold_uv=1000.0
     )
@@ -489,7 +480,7 @@ def test_detect_artifacts_no_proportion_warning_on_tetrode(caplog):
     """On a tetrode, ``0.7`` -> 3 of 4 channels, so no 'rounds up' warning."""
     from spyglass.spikesorting.v2._artifacts.intervals import detect_artifacts
 
-    rec = _rec(np.zeros((3000, 4), dtype="float32"))
+    rec = synthetic_recording(np.zeros((3000, 4), dtype="float32"), fs=30000.0)
     params = _artifact_params(
         proportion_above_threshold=0.7, amplitude_threshold_uv=1000.0
     )
@@ -507,7 +498,9 @@ def test_detect_artifacts_raises_when_most_frames_flagged():
     )
 
     # Every frame exceeds 1 uV on both channels.
-    rec = _rec(np.full((2000, 2), 1000.0, dtype="float32"))
+    rec = synthetic_recording(
+        np.full((2000, 2), 1000.0, dtype="float32"), fs=30000.0
+    )
     params = _artifact_params(
         amplitude_threshold_uv=1.0, proportion_above_threshold=1.0
     )
@@ -526,7 +519,8 @@ def test_apply_artifact_mask_raises_when_valid_times_keep_almost_nothing():
         ArtifactFractionExceededError,
     )
 
-    rec = _rec(np.zeros((3000, 2), dtype="float32"))  # 0.1 s @ 30 kHz
+    # 0.1 s @ 30 kHz
+    rec = synthetic_recording(np.zeros((3000, 2), dtype="float32"), fs=30000.0)
     # Keep only the first ~1 ms (~99% complement).
     valid_times = np.array([[0.0, 0.001]])
     with pytest.raises(ArtifactFractionExceededError, match="%"):
@@ -678,7 +672,7 @@ def test_scan_artifact_frames_returns_bounded_runs(dj_conn):
 
     traces = np.zeros((5000, 2), dtype="float32")
     traces[:2000] = 1000.0  # first 40% (< 50% guard) flagged, contiguous
-    rec = _rec(traces)
+    rec = synthetic_recording(traces, fs=30000.0)
     validated = _artifact_params(
         amplitude_threshold_uv=1.0, proportion_above_threshold=1.0
     )
@@ -1112,7 +1106,7 @@ def test_compute_artifact_chunk_raises_on_single_nan_sample():
 
     traces = np.zeros((100, 3), dtype="float32")
     traces[42, 1] = np.nan  # channel 1 only
-    rec = _rec(traces)
+    rec = synthetic_recording(traces, fs=30000.0)
     ctx = _init_artifact_worker(
         rec,
         zscore_threshold=None,
@@ -1139,7 +1133,7 @@ def test_compute_artifact_chunk_raises_on_all_nan_chunk():
     )
 
     traces = np.full((50, 2), np.nan, dtype="float32")
-    rec = _rec(traces)
+    rec = synthetic_recording(traces, fs=30000.0)
     ctx = _init_artifact_worker(
         rec,
         zscore_threshold=None,
@@ -1165,7 +1159,7 @@ def test_compute_artifact_chunk_finite_recording_unaffected():
 
     traces = np.zeros((100, 2), dtype="float32")
     traces[10, :] = 5000.0
-    rec = _rec(traces)
+    rec = synthetic_recording(traces, fs=30000.0)
     ctx = _init_artifact_worker(
         rec,
         zscore_threshold=None,
@@ -1187,7 +1181,7 @@ def test_scan_artifact_frames_raises_on_nan_at_n_jobs_1():
 
     traces = np.zeros((3000, 2), dtype="float32")
     traces[1500, 0] = np.nan
-    rec = _rec(traces)
+    rec = synthetic_recording(traces, fs=30000.0)
     validated = _artifact_params(amplitude_threshold_uv=1000.0)
     with pytest.raises(ValueError, match=r"non-finite"):
         scan_artifact_frames(
@@ -1209,7 +1203,7 @@ def test_scan_artifact_frames_raises_on_nan_at_n_jobs_2_process_pool(
 
     traces = np.zeros((3000, 2), dtype="float32")
     traces[1500, 0] = np.nan
-    rec = _rec(traces)
+    rec = synthetic_recording(traces, fs=30000.0)
     # Save to disk: a NumpyRecording is not dict-serializable.
     saved = rec.save(folder=tmp_path / "rec")
     validated = _artifact_params(amplitude_threshold_uv=1000.0)

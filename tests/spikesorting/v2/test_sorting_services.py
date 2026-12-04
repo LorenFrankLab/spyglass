@@ -9,19 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-
-def _rec(traces, fs=1000.0, gain=1.0, times=None):
-    import spikeinterface as si
-
-    n_ch = traces.shape[1]
-    rec = si.NumpyRecording(
-        traces_list=[traces.astype("float32")], sampling_frequency=fs
-    )
-    rec.set_channel_gains([gain] * n_ch)
-    rec.set_channel_offsets([0.0] * n_ch)
-    if times is not None:
-        rec.set_times(np.asarray(times, dtype=float))
-    return rec
+from tests.spikesorting.v2._ingest_helpers import synthetic_recording
 
 
 def test_clusterless_noise_levels_precedence():
@@ -45,7 +33,7 @@ def test_apply_artifact_mask_rejects_malformed_valid_times():
         EmptyArtifactValidTimesError,
     )
 
-    rec = _rec(np.zeros((100, 2), dtype="float32"))
+    rec = synthetic_recording(np.zeros((100, 2), dtype="float32"), fs=1000.0)
     with pytest.raises(EmptyArtifactValidTimesError):
         apply_artifact_mask(rec, np.empty((0, 2)))
     with pytest.raises(ValueError):
@@ -67,7 +55,9 @@ def test_apply_artifact_mask_rejects_nonmonotonic_recording_times():
 
     times = np.arange(100, dtype=float) / 1000.0
     times[-1] = times[0] - 0.05  # last endpoint steps backward past the first
-    rec = _rec(np.zeros((100, 2), dtype="float32"), times=times)
+    rec = synthetic_recording(
+        np.zeros((100, 2), dtype="float32"), times=times, fs=1000.0
+    )
     with pytest.raises(ValueError, match="monotonic"):
         apply_artifact_mask(rec, np.array([[0.0, 0.05]]))
 
@@ -245,7 +235,7 @@ def test_load_or_rebuild_analyzer_rebuilds_invalid_folder(
     folder = tmp_path / "bad.analyzer"
     folder.mkdir()
     traces = np.random.default_rng(0).normal(size=(10_000, 2)).astype("float32")
-    recording = _rec(traces)
+    recording = synthetic_recording(traces, fs=1000.0)
     recording.set_dummy_probe_from_locations(np.array([[0, 0], [0, 20]]))
     recording = recording.save(
         folder=tmp_path / "recording", n_jobs=1, progress_bar=False

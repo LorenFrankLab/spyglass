@@ -11,19 +11,7 @@ import uuid
 import numpy as np
 import pytest
 
-
-def _rec(traces, fs=1000.0, gain=1.0, times=None):
-    import spikeinterface as si
-
-    n_ch = traces.shape[1]
-    rec = si.NumpyRecording(
-        traces_list=[traces.astype("float32")], sampling_frequency=fs
-    )
-    rec.set_channel_gains([gain] * n_ch)
-    rec.set_channel_offsets([0.0] * n_ch)
-    if times is not None:
-        rec.set_times(np.asarray(times, dtype=float))
-    return rec
+from tests.spikesorting.v2._ingest_helpers import synthetic_recording
 
 
 def _artifact_params(**overrides):
@@ -61,7 +49,7 @@ def test_detect_artifacts_detect_false_returns_full_window(monkeypatch):
     )
 
     traces = np.zeros((100, 2), dtype="float32")
-    rec = _rec(traces)
+    rec = synthetic_recording(traces, fs=1000.0)
     vt = _artifact_intervals.detect_artifacts(
         rec, _artifact_params(detect=False)
     )
@@ -79,7 +67,7 @@ def test_scan_artifact_frames_flags_transient_only():
 
     traces = np.zeros((100, 2), dtype="float32")
     traces[50:52, :] = 5000.0  # large transient on every channel
-    rec = _rec(traces)
+    rec = synthetic_recording(traces, fs=1000.0)
     flagged = scan_artifact_frames(rec, _artifact_params())
     # One contiguous run covering exactly frames 50-51 (inclusive), nothing else.
     assert flagged.tolist() == [[50, 51]]
@@ -91,7 +79,7 @@ def test_detect_artifacts_excludes_transient_window():
 
     traces = np.zeros((100, 2), dtype="float32")
     traces[50:52, :] = 5000.0
-    rec = _rec(traces)
+    rec = synthetic_recording(traces, fs=1000.0)
     vt = detect_artifacts(rec, _artifact_params())
     # The artifact instant (~0.050 s) is in no returned valid interval, but
     # quiet instants near the ends are.

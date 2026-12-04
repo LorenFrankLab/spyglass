@@ -31,13 +31,9 @@ def _clear_curations(sorting_key):
     clear_curations_for(sorting_key)
 
 
-def _build_synthetic_rec(traces, fs=30_000.0):
-    """Wrap a (n_samples, n_channels) array as an SI NumpyRecording with unit
-    gains, so trace values read as microvolts."""
-    import spikeinterface as si
+def _build_synthetic_rec(traces):
+    """Wrap a (n_samples, n_channels) array as a 30 kHz SI NumpyRecording
+    with unit gains, so trace values read as microvolts."""
+    from tests.spikesorting.v2._ingest_helpers import synthetic_recording
 
-    rec = si.NumpyRecording(traces_list=[traces], sampling_frequency=fs)
-    rec.set_channel_gains([1.0] * traces.shape[1])
-    # threshold_unit="uv" scales to uV, which needs both gains and offsets.
-    rec.set_channel_offsets([0.0] * traces.shape[1])
-    return rec
+    return synthetic_recording(traces, fs=30_000.0)

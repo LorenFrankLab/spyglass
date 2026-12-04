@@ -391,6 +391,34 @@ def _clean_session_v2(session_key):
         (IntervalList & interval_key).delete_quick()
 
 
+def synthetic_recording(traces, fs, gain=1.0, times=None):
+    """Wrap traces as a float32 ``NumpyRecording`` that reads in microvolts.
+
+    Parameters
+    ----------
+    traces : numpy.ndarray, shape (n_samples, n_channels)
+        Trace samples; cast to float32.
+    fs : float
+        Sampling rate (Hz).
+    gain : float
+        ``gain_to_uV`` of every channel; offsets are zero.
+    times : array-like of float, shape (n_samples,), optional
+        Explicit timestamps (s); default is rate-based time.
+    """
+    import spikeinterface as si
+
+    n_ch = traces.shape[1]
+    rec = si.NumpyRecording(
+        traces_list=[traces.astype("float32")], sampling_frequency=fs
+    )
+    rec.set_channel_gains([gain] * n_ch)
+    # Scaling to uV skips silently unless both gains and offsets are set.
+    rec.set_channel_offsets([0.0] * n_ch)
+    if times is not None:
+        rec.set_times(np.asarray(times, dtype=float))
+    return rec
+
+
 def _synthetic_artifact_recording(offsets=None):
     """8-channel, 3 s @ 30 kHz recording with three planted artifact bursts.
 
