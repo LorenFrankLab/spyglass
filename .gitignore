@@ -198,5 +198,10 @@ tmp*
 # Version
 _version.py
 
+# JavaScript lint and test tooling
+node_modules/
+!/package.json
+!/package-lock.json
+
 # SpikeInterface 0.99 fixtures; last, so it overrides the ignores above
 !tests/spikesorting/fixtures/si099/**

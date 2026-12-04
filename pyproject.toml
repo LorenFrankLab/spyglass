@@ -221,7 +221,7 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 
 [tool.codespell]
-skip = '.git,*.pdf,*.svg,*.ipynb,./docs/site/**,temp*,.claude,.claude/*'
+skip = '.git,*.pdf,*.svg,*.ipynb,./docs/site/**,temp*,.claude,.claude/*,./node_modules,package-lock.json'
 ignore-words-list = 'nevers,notin,sortings,trough,sie'
 # Nevers - name in Citation
 # notin - UnitSelectionParams.unit_criteria operator, paired with isin

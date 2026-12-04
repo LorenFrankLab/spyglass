@@ -1555,6 +1555,15 @@ Contracts:
 - `RunResult.start_review` warns when the review profile's metric or rule recipe
     differs from the run's preset; `describe_review_profiles()` lists which
     presets each profile matches.
+- `_review/controls.js` is one classic script with no bundler. Its render first
+    checks for the `figureAnnotations`, `unitSelection` and `sortingCuration`
+    contexts and the selection's `selectedUnitIds` and `orderedUnitIds`; a miss
+    is logged as one `console.error` line, also shown in the panel, naming the
+    `FIGPACK_VERSIONS` the file was written for. A unit test keeps those equal
+    to the `pyproject.toml` pins. Label, merge-group and draft-payload logic are
+    pure top-level functions tested under Node in `tests/spikesorting/v2/js`.
+    `npm ci && npm run lint && npm test` runs ESLint and those tests, as the
+    `javascript` job in `lint.yml` does.
 
 ## Provenance in each v2 NWB
 

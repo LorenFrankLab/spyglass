@@ -2,11 +2,100 @@
  * Scientific commits use the connected Python review facade.
  * Hosted figures retain FigPack's authenticated annotation-saving toolbar.
  */
+// Releases this file was written against; a pytest keeps them equal to the pins.
+const FIGPACK_VERSIONS = {"figpack": "0.4.6", "figpack-spike-sorting": "0.1.18"};
+const requiredContexts = ["figureAnnotations", "unitSelection", "sortingCuration"];
+const requiredSelectionLists = ["selectedUnitIds", "orderedUnitIds"];
 const reviewSessions = new WeakMap();
 const maxAutomaticPollRetries = 3;
+
+// The FigPack API pieces render() reads that are absent, as dotted paths.
+function missingFigpackApi(contexts) {
+  const missing = requiredContexts.filter(key => !contexts?.[key]).map(key => `contexts.${key}`);
+  if (contexts?.unitSelection) {
+    const current = contexts.unitSelection.stateRef?.current;
+    for (const key of requiredSelectionLists) {
+      if (typeof current?.[key]?.[Symbol.iterator] !== "function") missing.push(`unitSelection.stateRef.current.${key}`);
+    }
+  }
+  return missing;
+}
+
+function figpackMismatchMessage(missing) {
+  const versions = Object.entries(FIGPACK_VERSIONS).map(([name, version]) => `${name} ${version}`).join(" and ");
+  return `Spyglass review controls cannot start: figpack did not provide ${missing.join(", ")}. ` +
+    `The controls were written for ${versions}; check the installed versions.`;
+}
+
+// FigPack keeps the selection in a Set; list it in numeric unit order.
+function sortedUnitIds(selectedUnitIds) {
+  return [...selectedUnitIds].sort((a, b) => Number(a) - Number(b));
+}
+
+// Merged table rows represent all original contributors until commit.
+function contributorIds(cur, selectedIds) {
+  return [...new Set(selectedIds.flatMap(id =>
+    cur.mergeGroups?.find(group => group.map(String).includes(String(id))) || [id]
+  ))];
+}
+
+// Checked when every unit has the label; indeterminate when only some do.
+function labelState(cur, ids, label) {
+  const count = ids.filter(id => (cur.labelsByUnit?.[id] || []).includes(label)).length;
+  return {checked: !!ids.length && count === ids.length, indeterminate: count > 0 && count < ids.length};
+}
+
+function selectionHasMerge(cur, ids) {
+  return !!cur.mergeGroups?.some(group => group.some(id => ids.includes(id)));
+}
+
+// The draft's curation, or the seed Python wrote when the draft has none.
+function draftCuration(annotations, seed) {
+  return JSON.parse(annotations["/"]?.sorting_curation || JSON.stringify(seed));
+}
+
+function withCuration(annotations, curation) {
+  return {...annotations, "/": {...annotations["/"], sorting_curation: JSON.stringify(curation)}};
+}
+
+// Draft PUT body; the last acknowledged one is the unsaved-changes baseline.
+function draftPayload(annotations) {
+  return JSON.stringify({annotations});
+}
+
+// Annotations for a review with no saved draft (annotations.json is 404).
+function seedAnnotations(seed) {
+  return {"/": {sorting_curation: JSON.stringify(seed)}};
+}
+
+// Ids named in the comma-separated spyglass_units parameter, in table order.
+function requestedUnitIds(orderedUnitIds, param) {
+  const wanted = new Set(param.split(","));
+  return orderedUnitIds.filter(id => wanted.has(String(id)));
+}
+
+function hasUnconfirmedConflict(preview, resolutions) {
+  return preview.conflicts.some(value => !resolutions[value.merged_unit_id]?.confirmed);
+}
+
+function commitRequest(preview, resolutions) {
+  return {action: "commit", annotations_hash: preview.annotations_hash,
+    confirm_no_changes: !preview.has_changes,
+    conflict_resolutions: Object.fromEntries(Object.entries(resolutions).map(([id, value]) => [id, value.labels]))};
+}
+
 window.figpack_p1.registerFPViewComponent({
   name: "spyglass.ReviewControls",
   render: async ({container, zarrGroup, contexts}) => {
+    const missing = missingFigpackApi(contexts);
+    if (missing.length) {
+      // Users rarely open devtools, so the panel shows the console line too.
+      const message = figpackMismatchMessage(missing);
+      console.error(message);
+      container.style.cssText = "padding:10px;box-sizing:border-box;overflow:auto;height:100%;font:13px sans-serif;color:#b00020";
+      container.textContent = message;
+      return;
+    }
     const annotations = contexts.figureAnnotations;
     const selection = contexts.unitSelection;
     const reducer = contexts.sortingCuration;
@@ -27,7 +116,7 @@ window.figpack_p1.registerFPViewComponent({
     }
     container.style.cssText = "padding:10px;box-sizing:border-box;overflow:auto;height:100%;font:13px sans-serif";
     const state = () => annotations.stateRef.current;
-    const payload = () => JSON.stringify({annotations: state().annotations});
+    const payload = () => draftPayload(state().annotations);
     if (local && firstMount) {
       // Extensions cannot mark FigPack saves, so this control's acknowledged
       // PUT is the unload baseline; otherwise saved drafts warn as unsaved.
@@ -40,21 +129,15 @@ window.figpack_p1.registerFPViewComponent({
         }
       }, {capture: true});
     }
-    const curation = () => JSON.parse(state().annotations["/"]?.sorting_curation || JSON.stringify(seed));
-    const selected = () => [...selection.stateRef.current.selectedUnitIds].sort((a, b) => Number(a) - Number(b));
-    // Merged table rows represent all original contributors until commit.
-    const contributors = cur => [...new Set(selected().flatMap(id =>
-      cur.mergeGroups?.find(group => group.map(String).includes(String(id))) || [id]
-    ))];
+    const curation = () => draftCuration(state().annotations, seed);
+    const selected = () => sortedUnitIds(selection.stateRef.current.selectedUnitIds);
+    const contributors = cur => contributorIds(cur, selected());
     const edit = action => {
       session.preview = null;
       reducer.dispatch({type: "SET_CURATION", curation: curation()});
       reducer.dispatch(action);
-      const value = JSON.stringify(reducer.stateRef.current);
-      annotations.dispatch({type: "setAllAnnotations", annotations: {
-        ...state().annotations,
-        "/": {...state().annotations["/"], sorting_curation: value}
-      }});
+      annotations.dispatch({type: "setAllAnnotations",
+        annotations: withCuration(state().annotations, reducer.stateRef.current)});
     };
     const element = (tag, text, parent = container) => {
       const node = document.createElement(tag);
@@ -200,15 +283,15 @@ window.figpack_p1.registerFPViewComponent({
         checkbox.type = "checkbox";
         checkbox.dataset.reviewControl = `label:${label}`;
         checkbox.disabled = !editable || !ids.length;
-        const count = ids.filter(id => (cur.labelsByUnit?.[id] || []).includes(label)).length;
-        checkbox.checked = !!ids.length && count === ids.length;
-        checkbox.indeterminate = count > 0 && count < ids.length;
+        const {checked, indeterminate} = labelState(cur, ids, label);
+        checkbox.checked = checked;
+        checkbox.indeterminate = indeterminate;
         checkbox.onchange = () => edit({type: "TOGGLE_UNIT_LABEL", unitId: ids, label});
         element("span", label, wrapper);
       }
       button("Merge Selected", () => edit({type: "MERGE_UNITS", unitIds: ids}), !editable || ids.length < 2);
       button("Undo selected merge", () => edit({type: "UNMERGE_UNITS", unitIds: ids}),
-        !editable || !cur.mergeGroups?.some(group => group.some(id => ids.includes(id))));
+        !editable || !selectionHasMerge(cur, ids));
       if (local) {
         button(session.saving ? "Saving draft…" : "Save draft", () => saveDraft().catch(reportError),
           !session.loaded || session.saving || session.conflict || busy || payload() === session.saved, "save-draft");
@@ -291,10 +374,8 @@ window.figpack_p1.registerFPViewComponent({
               "FigPackReview.resume(review_id) to continue.").dataset.reviewGuidance = "merge";
           }
           button(preview.has_merges ? "Commit and inspect merged units" : preview.has_changes ? "Commit curation" : "Record reviewed — no changes",
-            () => operate({action: "commit", annotations_hash: preview.annotations_hash,
-              confirm_no_changes: !preview.has_changes,
-              conflict_resolutions: Object.fromEntries(Object.entries(session.resolutions).map(([id, value]) => [id, value.labels]))}),
-            busy || session.saving || preview.conflicts.some(value => !session.resolutions[value.merged_unit_id]?.confirmed), "commit");
+            () => operate(commitRequest(preview, session.resolutions)),
+            busy || session.saving || hasUnconfirmedConflict(preview, session.resolutions), "commit");
         }
         if (session.pollFailures > maxAutomaticPollRetries) {
           button("Reconnect review", () => {
@@ -338,9 +419,8 @@ window.figpack_p1.registerFPViewComponent({
       const focusUnits = () => {
         if (!focused && focus && selection.stateRef.current.orderedUnitIds.length) {
           focused = true;
-          const wanted = new Set(focus.split(","));
           selection.dispatch({type: "SET_SELECTION", incomingSelectedUnitIds:
-            selection.stateRef.current.orderedUnitIds.filter(id => wanted.has(String(id)))});
+            requestedUnitIds(selection.stateRef.current.orderedUnitIds, focus)});
         }
       };
       selection.onChange(focusUnits);
@@ -353,7 +433,7 @@ window.figpack_p1.registerFPViewComponent({
       try {
         const response = await fetch(new URL("annotations.json", window.location.href), {cache: "no-store"});
         if (!response.ok && response.status !== 404) throw new Error(await serverError(response, `HTTP ${response.status}`));
-        const data = response.status === 404 ? {annotations: {"/": {sorting_curation: JSON.stringify(seed)}}} : await response.json();
+        const data = response.status === 404 ? {annotations: seedAnnotations(seed)} : await response.json();
         annotations.dispatch({type: "setAllAnnotations", annotations: data.annotations || {}});
         session.saved = payload();
         session.revision = response.headers.get("ETag");
@@ -376,3 +456,11 @@ window.figpack_p1.registerFPViewComponent({
   }
 });
 window.figpack_p1.registerFPExtension({name: "spyglass-review"});
+// Browsers load this as a classic script without `module`; Node tests import it.
+if (typeof module !== "undefined") {
+  module.exports = {
+    FIGPACK_VERSIONS, missingFigpackApi, figpackMismatchMessage, sortedUnitIds, contributorIds,
+    labelState, selectionHasMerge, draftCuration, withCuration, draftPayload, seedAnnotations,
+    requestedUnitIds, hasUnconfirmedConflict, commitRequest,
+  };
+}
