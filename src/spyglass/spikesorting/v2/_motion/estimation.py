@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import inspect
+from itertools import pairwise
 from typing import NamedTuple
 
 import numpy as np
@@ -931,17 +932,20 @@ def build_estimation_clock(
             f"{max_gap_s}."
         )
     estimation = [float(starts[0])]
-    for i in range(len(spans) - 1):
-        duration = (spans[i, 1] - spans[i, 0]) / fs
-        gap = starts[i + 1] - (ends[i] + 1.0 / fs)
+    neighbours = pairwise(zip(spans, starts, ends, strict=True))
+    for i, ((span, _, end), (next_span, next_start, _)) in enumerate(
+        neighbours
+    ):
+        duration = (span[1] - span[0]) / fs
+        gap = next_start - (end + 1.0 / fs)
         # Float rounding can make a zero gap slightly negative; only a start
         # at or before the last timestamp is an overlap.
-        if starts[i + 1] <= ends[i]:
+        if next_start <= end:
             raise ValueError(
                 f"Estimation clock: continuity span {i + 1} (frames "
-                f"{spans[i + 1].tolist()}) starts at {starts[i + 1]!r} s, "
-                f"at or before span {i}'s last timestamp ({ends[i]!r} s; "
-                f"frames {spans[i].tolist()}). For a concatenation, use "
+                f"{next_span.tolist()}) starts at {next_start!r} s, "
+                f"at or before span {i}'s last timestamp ({end!r} s; "
+                f"frames {span.tolist()}). For a concatenation, use "
                 "members that share one clock, in acquisition order."
             )
         gap = max(gap, 0.0)

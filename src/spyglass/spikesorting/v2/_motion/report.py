@@ -10,6 +10,7 @@ timestamp jitter within a span is not shown.
 
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import NamedTuple
 
 import numpy as np
@@ -315,13 +316,12 @@ def _gaps(inputs: MotionReportInputs) -> list[dict]:
     )
     joins = {int(f) for f in inputs.member_join_frames}
     gaps = []
-    for i in range(len(clock.spans) - 1):
-        source_gap = max(
-            float(clock.source_start_s[i + 1])
-            - (float(clock.source_end_s[i]) + 1.0 / fs),
-            0.0,
-        )
-        frame = int(clock.spans[i, 1])
+    neighbours = pairwise(
+        zip(clock.spans, clock.source_start_s, clock.source_end_s, strict=True)
+    )
+    for i, ((span, _, end), (_, next_start, _)) in enumerate(neighbours):
+        source_gap = max(float(next_start) - (float(end) + 1.0 / fs), 0.0)
+        frame = int(span[1])
         gaps.append(
             {
                 "after_span": i,
