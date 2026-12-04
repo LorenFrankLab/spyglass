@@ -48,6 +48,34 @@ def read_span_tables_without_spyglass(abs_path) -> dict:
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
+def read_span_intervals(abs_path: str) -> dict:
+    """Read the span tables a trace file carries, with plain pynwb.
+
+    Parameters
+    ----------
+    abs_path : str
+        Absolute path of the trace NWB file.
+
+    Returns
+    -------
+    dict[str, pandas.DataFrame]
+        The tables present, by name; empty for a file written without them.
+    """
+    import pynwb
+
+    from spyglass.spikesorting.v2._storage.span_intervals import (
+        SPAN_INTERVAL_NAMES,
+    )
+
+    with pynwb.NWBHDF5IO(path=abs_path, mode="r", load_namespaces=True) as io:
+        intervals = io.read().intervals or {}
+        return {
+            name: intervals[name].to_dataframe()
+            for name in SPAN_INTERVAL_NAMES
+            if name in intervals
+        }
+
+
 def assert_span_tables_match(
     tables: dict,
     *,

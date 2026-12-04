@@ -1376,7 +1376,6 @@ def test_estimate_and_corrected_recording_round_trip(
     # The row's spans are also standard TimeIntervals that plain pynwb reads,
     # on the series' timestamps; the content hash ignores them.
     from spyglass.spikesorting.v2._storage.span_intervals import (
-        read_span_intervals,
         read_trace_file_spans,
         span_interval_mismatches,
     )
@@ -1384,6 +1383,7 @@ def test_estimate_and_corrected_recording_round_trip(
         MOTION_CONTINUITY,
         add_motion_scratch_spans,
         assert_span_tables_match,
+        read_span_intervals,
         read_span_tables_without_spyglass,
         write_copy_without_span_tables,
     )

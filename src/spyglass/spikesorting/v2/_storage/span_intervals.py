@@ -270,28 +270,6 @@ def span_interval_tables(
     return tables
 
 
-def read_span_intervals(abs_path: str) -> dict:
-    """Read the span tables a trace file carries, with plain pynwb.
-
-    Parameters
-    ----------
-    abs_path : str
-        Absolute path of the trace NWB file.
-
-    Returns
-    -------
-    dict[str, pandas.DataFrame]
-        The tables present, by name; empty for a file written without them.
-    """
-    with pynwb.NWBHDF5IO(path=abs_path, mode="r", load_namespaces=True) as io:
-        intervals = io.read().intervals or {}
-        return {
-            name: intervals[name].to_dataframe()
-            for name in SPAN_INTERVAL_NAMES
-            if name in intervals
-        }
-
-
 class TraceFileSpans(NamedTuple):
     """The span facts a trace file holds; ``None`` where it holds none.
 

@@ -399,12 +399,12 @@ def test_detected_artifacts_survive_concat_rebuild_and_member_export(
     )
     from spyglass.spikesorting.v2._storage.recompute import combined_hash
     from spyglass.spikesorting.v2._storage.span_intervals import (
-        read_span_intervals,
         read_trace_file_spans,
         span_interval_mismatches,
     )
     from tests.spikesorting.v2._span_interval_checks import (
         assert_span_tables_match,
+        read_span_intervals,
         read_span_tables_without_spyglass,
         write_concat_copy_without_valid_times,
         write_copy_without_span_tables,
