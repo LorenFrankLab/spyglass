@@ -561,18 +561,18 @@ def populated_sorting_with_curation(populated_sorting):
     _clear_curations_for(populated_sorting)
 
 
-#: Smoke fixture used by the planted-two-unit sort below.
+#: Smoke fixture the planted sorts below are built on.
 _PREVIEW_FIXTURE_PATH = (
     Path(__file__).resolve().parent / "fixtures" / "mearec_polymer_smoke.nwb"
 )
 
 
-@pytest.fixture(scope="package")
-def planted_two_unit_sort(dj_conn, smoke_nwb):
-    """A populated Sorting with two planted units (so a merge group exists).
+def _planted_sort(dest_name, team_description, samples, labels):
+    """Populate a sort of the smoke recording whose units are planted.
 
-    ``plant_sorter`` plants them on the smoke recording, whose own sort
-    yields one unit. Tests clear curations around themselves.
+    Generator body of the planted-sort fixtures: ingests the smoke NWB as
+    ``dest_name``, plants ``samples``/``labels`` (see ``fixed_sorter``) as
+    the sorter's output, yields the sort's PK, then drops the session.
     """
     from tests.spikesorting.v2._ingest_helpers import (
         _clean_session_v2,
@@ -597,14 +597,12 @@ def planted_two_unit_sort(dj_conn, smoke_nwb):
     )
     from spyglass.spikesorting.v2.sorting import Sorting, SortingSelection
 
-    nwb = copy_and_insert_nwb(
-        _PREVIEW_FIXTURE_PATH, dest_name="mearec_preview.nwb"
-    )
+    nwb = copy_and_insert_nwb(_PREVIEW_FIXTURE_PATH, dest_name=dest_name)
     session = {"nwb_file_name": nwb}
     _clean_session_v2(session)
     initialize_v2_defaults()
     LabTeam.insert1(
-        {"team_name": "v2_test_team", "team_description": "v2 preview"},
+        {"team_name": "v2_test_team", "team_description": team_description},
         skip_duplicates=True,
     )
     if not (SortGroupV2 & session):
@@ -639,12 +637,6 @@ def planted_two_unit_sort(dj_conn, smoke_nwb):
     )
     (Sorting & sort_pk).super_delete(warn=False)
 
-    samples = np.array(
-        [500, 1500, 2500, 3500, 4500, 600, 1600, 2600, 3600, 4600],
-        dtype=np.int64,
-    )
-    labels = np.array([0, 0, 0, 0, 0, 1, 1, 1, 1, 1], dtype=np.int32)
-
     mp = pytest.MonkeyPatch()
     try:
         plant_sorter(mp, fixed_sorter(samples, labels))
@@ -653,12 +645,32 @@ def planted_two_unit_sort(dj_conn, smoke_nwb):
         mp.undo()
     np.testing.assert_array_equal(
         (Sorting.Unit & sort_pk).fetch("unit_id", order_by="unit_id"),
-        [0, 1],
-        err_msg="The deterministic two-unit sorter must populate both units",
+        np.unique(labels),
+        err_msg="The deterministic sorter must populate every planted unit",
     )
     yield sort_pk
     _clear_curations_for(sort_pk)
     _clean_session_v2(session)
+
+
+@pytest.fixture(scope="package")
+def planted_two_unit_sort(dj_conn, smoke_nwb):
+    """A populated Sorting with two planted units (so a merge group exists).
+
+    ``plant_sorter`` plants them on the smoke recording, whose own sort
+    yields one unit. Tests clear curations around themselves.
+    """
+    import numpy as np
+
+    yield from _planted_sort(
+        "mearec_preview.nwb",
+        "v2 preview",
+        samples=np.array(
+            [500, 1500, 2500, 3500, 4500, 600, 1600, 2600, 3600, 4600],
+            dtype=np.int64,
+        ),
+        labels=np.array([0, 0, 0, 0, 0, 1, 1, 1, 1, 1], dtype=np.int32),
+    )
 
 
 @pytest.fixture(scope="package")
@@ -669,104 +681,30 @@ def planted_three_unit_sort(dj_conn, smoke_nwb):
     edit. Spikes are ~200 frames apart, so the 0.4 ms merge dedup removes
     none and merges conserve spikes. Tests clear curations around themselves.
     """
-    from tests.spikesorting.v2._ingest_helpers import (
-        _clean_session_v2,
-        copy_and_insert_nwb,
-    )
-
-    if not _PREVIEW_FIXTURE_PATH.exists():
-        pytest.skip(f"Fixture {_PREVIEW_FIXTURE_PATH.name} not found.")
-
     import numpy as np
 
-    from spyglass.common.common_lab import LabTeam
-    from spyglass.spikesorting.v2 import initialize_v2_defaults
-    from spyglass.spikesorting.v2.artifact import (
-        RecordingArtifactDetection,
-        RecordingArtifactSelection,
+    yield from _planted_sort(
+        "mearec_three_unit.nwb",
+        "v2 three-unit",
+        samples=np.array(
+            [
+                500,
+                1500,
+                2500,
+                3500,  # unit 0
+                700,
+                1700,
+                2700,
+                3700,  # unit 1
+                900,
+                1900,
+                2900,
+                3900,  # unit 2
+            ],
+            dtype=np.int64,
+        ),
+        labels=np.array([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2], dtype=np.int32),
     )
-    from spyglass.spikesorting.v2.recording import (
-        Recording,
-        RecordingSelection,
-        SortGroupV2,
-    )
-    from spyglass.spikesorting.v2.sorting import Sorting, SortingSelection
-
-    nwb = copy_and_insert_nwb(
-        _PREVIEW_FIXTURE_PATH, dest_name="mearec_three_unit.nwb"
-    )
-    session = {"nwb_file_name": nwb}
-    _clean_session_v2(session)
-    initialize_v2_defaults()
-    LabTeam.insert1(
-        {"team_name": "v2_test_team", "team_description": "v2 three-unit"},
-        skip_duplicates=True,
-    )
-    if not (SortGroupV2 & session):
-        SortGroupV2.set_group_by_shank(nwb_file_name=nwb)
-    sg = int(sorted((SortGroupV2 & session).fetch("sort_group_id"))[0])
-    rec_pk = RecordingSelection.insert_selection(
-        {
-            "nwb_file_name": nwb,
-            "sort_group_id": sg,
-            "interval_list_name": "raw data valid times",
-            "preprocessing_params_name": "default",
-            "team_name": "v2_test_team",
-        }
-    )
-    if not (Recording & rec_pk):
-        Recording.populate(rec_pk, reserve_jobs=False)
-    art_pk = RecordingArtifactSelection.insert_selection(
-        {
-            "recording_id": rec_pk["recording_id"],
-            "artifact_detection_params_name": "none",
-        }
-    )
-    if not (RecordingArtifactDetection & art_pk):
-        RecordingArtifactDetection.populate(art_pk, reserve_jobs=False)
-    sort_pk = SortingSelection.insert_selection(
-        {
-            "recording_id": rec_pk["recording_id"],
-            "sorter": "mountainsort5",
-            "sorter_params_name": "franklab_30khz_ms5_2026_06",
-            "artifact_detection_id": art_pk["artifact_detection_id"],
-        }
-    )
-    (Sorting & sort_pk).super_delete(warn=False)
-
-    samples = np.array(
-        [
-            500,
-            1500,
-            2500,
-            3500,  # unit 0
-            700,
-            1700,
-            2700,
-            3700,  # unit 1
-            900,
-            1900,
-            2900,
-            3900,  # unit 2
-        ],
-        dtype=np.int64,
-    )
-    labels = np.array([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2], dtype=np.int32)
-
-    mp = pytest.MonkeyPatch()
-    try:
-        plant_sorter(mp, fixed_sorter(samples, labels))
-        Sorting.populate(sort_pk, reserve_jobs=False)
-    finally:
-        mp.undo()
-    np.testing.assert_array_equal(
-        (Sorting.Unit & sort_pk).fetch("unit_id", order_by="unit_id"),
-        [0, 1, 2],
-        err_msg="The deterministic three-unit sorter must populate every unit",
-    )
-    yield sort_pk
-    _clear_curations_for(sort_pk)
-    _clean_session_v2(session)
 
 
 @pytest.fixture
