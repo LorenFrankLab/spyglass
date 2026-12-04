@@ -294,6 +294,38 @@ def test_analyzer_waveform_accessor_zero_unit_contract():
         _AnalyzerWaveformAccessor(sorting=_FakeSorting(3))
 
 
+@pytest.mark.usefixtures("dj_conn")
+def test_drop_unextracted_spikes_rejects_misaligned_features():
+    """A unit whose feature rows do not match its spike times raises."""
+    import pandas as pd
+
+    from spyglass.decoding.v1.waveform_features import (
+        _drop_unextracted_spikes,
+    )
+
+    class _Sorting:
+        def get_num_units(self):
+            return 1
+
+        def get_unit_ids(self):
+            return [0]
+
+    class _Waveforms:
+        sorting = _Sorting()
+
+        def extracted_mask(self, unit_id):
+            return np.ones(3, dtype=bool)
+
+    spike_times = pd.Series({0: np.array([0.1, 0.2, 0.3])}, name="spike_times")
+    aligned = {"amplitude": {0: np.zeros((3, 4))}}
+    kept = _drop_unextracted_spikes(_Waveforms(), spike_times, aligned)
+    assert len(kept[0]) == 3
+    with pytest.raises(ValueError, match="align 1:1"):
+        _drop_unextracted_spikes(
+            _Waveforms(), spike_times, {"amplitude": {0: np.zeros((2, 4))}}
+        )
+
+
 @_skip_if_legacy
 @pytest.mark.usefixtures("dj_conn")
 def test_extracted_mask_matches_the_spikes_spikeinterface_extracts():

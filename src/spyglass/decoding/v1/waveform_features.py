@@ -592,7 +592,8 @@ def _drop_unextracted_spikes(
     """Drop spikes too near a recording edge for a full waveform window.
 
     Their rows hold zeros, not traces; a NaN mark would break the
-    clusterless likelihood. Filters ``waveform_features`` in place.
+    clusterless likelihood. Filters ``waveform_features`` in place, then
+    checks each unit's feature rows align 1:1 with its spike times.
 
     Parameters
     ----------
@@ -607,6 +608,11 @@ def _drop_unextracted_spikes(
     -------
     pd.Series
         ``spike_times`` with the same spikes dropped.
+
+    Raises
+    ------
+    ValueError
+        If a unit's feature row count differs from its spike count.
     """
     if waveforms.sorting.get_num_units() == 0:
         return spike_times
@@ -627,6 +633,19 @@ def _drop_unextracted_spikes(
             "too near the recording edge for a full waveform window "
             f"(per unit: {dropped})."
         )
+    # v2 features and spike_times are separate reads; they must align 1:1
+    for metric, metric_dict in waveform_features.items():
+        for unit_id in map(int, waveforms.sorting.get_unit_ids()):
+            if unit_id not in times:
+                continue
+            n_spikes = len(times[unit_id])
+            n_feat = len(metric_dict[unit_id]) if unit_id in metric_dict else 0
+            if n_feat != n_spikes:
+                raise ValueError(
+                    f"Unit {unit_id}: {metric} has {n_feat} rows but "
+                    f"spike_times has {n_spikes}; per-spike features must "
+                    "align 1:1 with spike_times for clusterless decoding."
+                )
     return pd.Series(times, name=spike_times.name, dtype=object)
 
 
@@ -678,24 +697,6 @@ def _write_waveform_features_to_nwb(
             f"Skipping {len(missing_ids)} unit(s) with no spike times in the "
             + f"upstream sorting: {missing_ids}"
         )
-
-    # v2 features and spike_times are separate reads; they must align 1:1
-    if (
-        isinstance(waveforms, _AnalyzerWaveformAccessor)
-        and waveform_features is not None
-    ):
-        for metric, metric_dict in waveform_features.items():
-            for unit_id in unit_ids:
-                n_spikes = len(spike_times.loc[unit_id])
-                n_feat = (
-                    len(metric_dict[unit_id]) if unit_id in metric_dict else 0
-                )
-                if n_feat != n_spikes:
-                    raise ValueError(
-                        f"Unit {unit_id}: {metric} has {n_feat} rows but "
-                        f"spike_times has {n_spikes}; per-spike features must "
-                        "align 1:1 with spike_times for clusterless decoding."
-                    )
 
     # create new analysis nwb file
     analysis_nwb_file = AnalysisNwbfile().create(nwb_file_name)
