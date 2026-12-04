@@ -590,14 +590,13 @@ def synthesize_minirec_nwb(
     seed,
     duration_s=5.0,
     sampling_frequency=30_000.0,
-    num_units=3,
-    firing_rates=15.0,
 ):
     """Write a short single-tetrode synthetic recording to a Spyglass NWB.
 
     Uses the MEArec fixtures' NWB layout so it ingests like a real session.
     Every call uses the same ``tetrode_probe_layout()``, so outputs can be
-    concatenated; only ``seed`` and ``firing_rates`` vary the spikes.
+    concatenated; only ``seed`` varies the spikes of the three planted
+    15 Hz units.
 
     Parameters
     ----------
@@ -615,10 +614,6 @@ def synthesize_minirec_nwb(
         Recording duration in seconds. Default 5.0.
     sampling_frequency : float
         Sampling rate in Hz. Default 30 kHz (Frank-lab standard).
-    num_units : int
-        Planted ground-truth units. Default 3.
-    firing_rates : float
-        Mean firing rate (Hz) for the planted units. Default 15.0.
 
     Returns
     -------
@@ -642,9 +637,9 @@ def synthesize_minirec_nwb(
         durations=[float(duration_s)],
         sampling_frequency=float(sampling_frequency),
         num_channels=layout.n_contacts,
-        num_units=num_units,
+        num_units=3,
         generate_sorting_kwargs={
-            "firing_rates": firing_rates,
+            "firing_rates": 15.0,
             "refractory_period_ms": 4.0,
         },
         seed=seed,
@@ -699,12 +694,11 @@ def inject_raw_nan(
     *,
     frame_index: int,
     channel_index: int,
-    series_name: str = "e-series",
 ):
-    """Overwrite one raw ``ElectricalSeries`` sample with NaN, in place.
+    """Overwrite one ``acquisition/e-series`` sample with NaN, in place.
 
-    The raw dtype must be float; callers check first, since an integer
-    dtype silently wraps NaN.
+    ``fixtures/mearec_to_nwb.py`` names the raw series ``e-series``. The
+    raw dtype must be float; an integer dtype silently wraps NaN.
 
     Parameters
     ----------
@@ -715,9 +709,6 @@ def inject_raw_nan(
         Row (sample) index into ``data`` to corrupt.
     channel_index : int
         Column (channel) index into ``data`` to corrupt.
-    series_name : str
-        Acquisition ``ElectricalSeries`` name. Default ``"e-series"``, as
-        written by ``fixtures/mearec_to_nwb.py``.
 
     Returns
     -------
@@ -728,11 +719,11 @@ def inject_raw_nan(
 
     nwb_path = Path(nwb_path)
     with h5py.File(str(nwb_path), "a") as h5:
-        data = h5[f"acquisition/{series_name}/data"]
+        data = h5["acquisition/e-series/data"]
         if not np.issubdtype(data.dtype, np.floating):
             raise ValueError(
                 "inject_raw_nan: acquisition "
-                f"'{series_name}' data dtype is {data.dtype}, which cannot "
+                f"'e-series' data dtype is {data.dtype}, which cannot "
                 "represent NaN."
             )
         data[frame_index, channel_index] = np.nan
@@ -771,30 +762,18 @@ def rename_probe_type(nwb_path, new_probe_type: str):
     return nwb_path
 
 
-def write_two_eseries_nwb(
-    out_path,
-    *,
-    first_rate=30_000.0,
-    second_rate=25_000.0,
-    n_channels=4,
-    n_samples=20,
-):
+def write_two_eseries_nwb(out_path):
     """Write an NWB with TWO acquisition ``ElectricalSeries`` objects.
 
-    The first series is rate-based and the second has explicit
-    ``timestamps``, so callers can check that resolution returns the matched
-    series' path and timestamp mode, not the first one iterated.
+    The first series is rate-based (30 kHz) and the second has explicit
+    25 kHz ``timestamps``, so callers can check that resolution returns the
+    matched series' path and timestamp mode, not the first one iterated.
+    Each has 20 samples on 4 electrodes.
 
     Parameters
     ----------
     out_path : pathlib.Path or str
         Destination NWB path.
-    first_rate, second_rate : float
-        Sampling rates (Hz) for the rate-based first series and the
-        explicit-timestamp second series. Distinct so a caller can tell which
-        series was read from the resolved sampling rate.
-    n_channels, n_samples : int
-        Electrode count and per-series sample count.
 
     Returns
     -------
@@ -807,6 +786,8 @@ def write_two_eseries_nwb(
 
     import pynwb
 
+    first_rate, second_rate = 30_000.0, 25_000.0
+    n_channels, n_samples = 4, 20
     nwbfile = pynwb.NWBFile(
         session_description="two-ElectricalSeries raw-source fixture",
         identifier="two-eseries-fixture",
@@ -1062,8 +1043,10 @@ def build_reference_merged_analyzer(
     )
 
 
-def matched_unit_ids(curation, policy="v2_unflagged_single_units"):
-    """Unit ids a matching run over ``curation`` includes under ``policy``.
+def matched_unit_ids(curation):
+    """Unit ids a matching run over ``curation`` includes.
+
+    Uses the ``v2_unflagged_single_units`` policy the matching tests run.
 
     ``curation`` is anything ``resolve_unit_selection`` accepts.
     """
@@ -1076,7 +1059,9 @@ def matched_unit_ids(curation, policy="v2_unflagged_single_units"):
 
     ensure_v2_unit_selection_policies()
     return np.asarray(
-        resolve_unit_selection(curation, policy=policy).included_unit_ids,
+        resolve_unit_selection(
+            curation, policy="v2_unflagged_single_units"
+        ).included_unit_ids,
         dtype=int,
     )
 

@@ -91,7 +91,7 @@ def with_transients(traces, ranges, *, seed: int = 0):
     return out
 
 
-def masked_twin(traces, probe, fraction: float, *, seed: int = 0):
+def masked_twin(traces, probe, fraction: float):
     """Masked recording, its statistics spans, and its excluded ranges.
 
     Transients are injected inside the excluded ranges, which are then
@@ -103,10 +103,8 @@ def masked_twin(traces, probe, fraction: float, *, seed: int = 0):
     )
 
     n_samples = traces.shape[0]
-    ranges = excluded_ranges(n_samples, fraction, seed=seed)
-    recording = numpy_recording(
-        with_transients(traces, ranges, seed=seed), probe
-    )
+    ranges = excluded_ranges(n_samples, fraction)
+    recording = numpy_recording(with_transients(traces, ranges), probe)
     masked = silence_frame_ranges(recording, ranges)
     spans = statistics_spans(n_samples, ranges, [(0, n_samples)])
     return masked, spans, ranges

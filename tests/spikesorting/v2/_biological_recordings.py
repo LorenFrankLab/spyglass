@@ -20,11 +20,8 @@ def write_biological_nwb(
     duration_s,
     spike_sources,
     artifact_sources=(),
-    seed=20261014,
-    sampling_frequency=30_000.0,
-    session_start=None,
 ):
-    """Write four-channel ephys with fixed physical events and 3 µV noise.
+    """Write 30 kHz four-channel ephys with fixed events and 3 µV noise.
 
     Each source is ``(raw_sample_frames, four_channel_amplitudes_uV)``.
     Neural sources receive a narrow negative trough and positive recovery;
@@ -42,14 +39,12 @@ def write_biological_nwb(
         tetrode_probe_layout,
     )
 
-    sampling_frequency = float(sampling_frequency)
-    if not np.isfinite(sampling_frequency) or sampling_frequency <= 0:
-        raise ValueError("sampling_frequency must be positive and finite")
+    sampling_frequency = 30_000.0
     if not np.isfinite(duration_s) or duration_s <= 0:
         raise ValueError("duration_s must be positive and finite")
     n_samples = round(duration_s * sampling_frequency)
     traces = (
-        np.random.default_rng(seed)
+        np.random.default_rng(20261014)
         .normal(0.0, 3.0, size=(n_samples, 4))
         .astype(np.float32)
     )
@@ -88,13 +83,10 @@ def write_biological_nwb(
                     raise ValueError("Source waveform extends past raw bounds")
                 traces[indices] += waveform
 
-    session_start = session_start or datetime(
-        2023, 7, 1, 12, tzinfo=timezone.utc
-    )
     nwbfile = NWBFile(
         identifier=f"biological-scenario-{fixture_name}",
         session_description="Synthetic extracellular user scenario",
-        session_start_time=session_start,
+        session_start_time=datetime(2023, 7, 1, 12, tzinfo=timezone.utc),
         experiment_description=(
             "Declared physical events with analytic extracellular waveforms"
         ),
