@@ -142,9 +142,7 @@ def test_resort_does_not_reuse_previous_sorts_metric_analyzer(
 
 
 @pytest.mark.parametrize("kill_point", ["build", "swap"])
-def test_killed_publisher_staging_is_reclaimable(
-    tmp_path, monkeypatch, kill_point
-):
+def test_killed_publisher_staging_is_reclaimable(analyzer_root, kill_point):
     from spyglass.spikesorting.v2._storage.analyzer_cache import (
         analyzer_path,
         cleanup_analyzer_staging,
@@ -152,7 +150,6 @@ def test_killed_publisher_staging_is_reclaimable(
         remove_analyzer_cache,
     )
 
-    monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
     sorting_id = str(uuid.uuid4())
     canonical = analyzer_path(sorting_id, "test")
 
@@ -182,7 +179,14 @@ def build(folder):
 cache.publish_analyzer_atomically(canonical, build)
 """
     result = subprocess.run(
-        [sys.executable, "-c", child, str(tmp_path), sorting_id, kill_point],
+        [
+            sys.executable,
+            "-c",
+            child,
+            str(analyzer_root),
+            sorting_id,
+            kill_point,
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -196,11 +200,11 @@ cache.publish_analyzer_atomically(canonical, build)
     publish_analyzer_atomically(canonical, build)
     assert (canonical / "marker").read_text() == "complete"
     assert remove_analyzer_cache(sorting_id)
-    assert not list(tmp_path.glob(".*.analyzer"))
-    assert not list(tmp_path.glob(".*.analyzer.lock"))
+    assert not list(analyzer_root.glob(".*.analyzer"))
+    assert not list(analyzer_root.glob(".*.analyzer.lock"))
 
 
-def test_cleanup_keeps_active_attempt(tmp_path, monkeypatch):
+def test_cleanup_keeps_active_attempt(analyzer_root):
     from spyglass.spikesorting.v2._storage.analyzer_cache import (
         StagedAnalyzer,
         analyzer_path,
@@ -208,7 +212,6 @@ def test_cleanup_keeps_active_attempt(tmp_path, monkeypatch):
         remove_analyzer_cache,
     )
 
-    monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
     sorting_id = uuid.uuid4()
     with StagedAnalyzer(analyzer_path(sorting_id, "test")) as staged:
         staged.folder.mkdir()
@@ -220,7 +223,7 @@ def test_cleanup_keeps_active_attempt(tmp_path, monkeypatch):
     assert not staged.folder.exists()
 
 
-def test_cleanup_skips_staging_still_in_use(tmp_path, monkeypatch):
+def test_cleanup_skips_staging_still_in_use(analyzer_root, monkeypatch):
     """A staging folder whose files are still open is left for later.
 
     On NFS, removing a file another handle still maps leaves a ``.nfs``
@@ -232,7 +235,6 @@ def test_cleanup_skips_staging_still_in_use(tmp_path, monkeypatch):
 
     from spyglass.spikesorting.v2._storage import analyzer_cache as cache
 
-    monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
     sorting_id = str(uuid.uuid4())
     canonical = cache.analyzer_path(sorting_id, "test")
     busy = cache._publish_sibling(canonical, "trash")
@@ -258,7 +260,7 @@ def test_cleanup_skips_staging_still_in_use(tmp_path, monkeypatch):
 
 
 def test_orphan_audit_skips_orphan_folder_still_in_use(
-    dj_conn, tmp_path, monkeypatch
+    dj_conn, analyzer_root, monkeypatch
 ):
     """A disk-side orphan whose files are still open is left for later.
 
@@ -271,7 +273,6 @@ def test_orphan_audit_skips_orphan_folder_still_in_use(
     from spyglass.spikesorting.v2._storage import analyzer_cache as cache
     from spyglass.spikesorting.v2.sorting import Sorting
 
-    monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
     sorting_id = uuid.uuid4()
     busy = cache.analyzer_path(sorting_id, "busy")
     free = cache.analyzer_path(sorting_id, "free")
@@ -294,7 +295,7 @@ def test_orphan_audit_skips_orphan_folder_still_in_use(
 
 
 def test_orphan_audit_reclaims_only_abandoned_staging(
-    dj_conn, tmp_path, monkeypatch
+    dj_conn, analyzer_root, monkeypatch
 ):
     from spyglass.spikesorting.v2._storage.analyzer_cache import (
         StagedAnalyzer,
@@ -302,16 +303,15 @@ def test_orphan_audit_reclaims_only_abandoned_staging(
     )
     from spyglass.spikesorting.v2.sorting import Sorting
 
-    monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
     sorting_id = uuid.uuid4()
     canonical = analyzer_path(sorting_id, "test")
     # A build whose worker died has no surviving ownership lock.
     abandoned = (
-        tmp_path / f".{canonical.stem}.build-{uuid.uuid4().hex}.analyzer"
+        analyzer_root / f".{canonical.stem}.build-{uuid.uuid4().hex}.analyzer"
     )
     abandoned.mkdir()
     # A hidden folder not named by the staging scheme is never a candidate.
-    unrelated = tmp_path / f".{canonical.stem}.build-123.analyzer"
+    unrelated = analyzer_root / f".{canonical.stem}.build-123.analyzer"
     unrelated.mkdir()
     with StagedAnalyzer(canonical) as active:
         active.folder.mkdir()

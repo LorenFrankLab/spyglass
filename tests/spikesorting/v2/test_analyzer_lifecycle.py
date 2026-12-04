@@ -1162,21 +1162,18 @@ def test_is_canonical_analyzer_folder_name():
 
 
 @pytest.mark.usefixtures("dj_conn")
-def test_orphan_sweep_ignores_nonmatching_dirs(monkeypatch, tmp_path):
+def test_orphan_sweep_ignores_nonmatching_dirs(analyzer_root):
     """The disk-side orphan sweep only flags canonical analyzer folders, so a
     shared analyzer root cannot lose unrelated directories."""
     import uuid as uuidlib
 
-    from spyglass.spikesorting.v2._storage import analyzer_cache as ac
     from spyglass.spikesorting.v2.sorting import Sorting
 
-    monkeypatch.setattr(ac, "analyzer_cache_root", lambda: tmp_path)
-
     sid = str(uuidlib.uuid4())
-    canonical = tmp_path / f"{sid}__default.analyzer"
+    canonical = analyzer_root / f"{sid}__default.analyzer"
     canonical.mkdir()
     # A non-analyzer directory that must NEVER be a deletion candidate.
-    unrelated = tmp_path / "important_user_data"
+    unrelated = analyzer_root / "important_user_data"
     unrelated.mkdir()
 
     result = Sorting.find_orphaned_analyzer_folders(dry_run=True)

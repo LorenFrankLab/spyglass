@@ -63,12 +63,11 @@ def test_analyzer_path_includes_params_name(monkeypatch):
     )
 
 
-def test_remove_analyzer_cache_removes_all_recipes(tmp_path, monkeypatch):
+def test_remove_analyzer_cache_removes_all_recipes(analyzer_root):
     """``remove_analyzer_cache`` globs every ``{sid}__*.analyzer`` recipe folder.
 
     A different sort's folder is untouched.
     """
-    monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
     sid = "deadbeef"
 
     # Absent folder: no-op with missing_ok (default), raises otherwise.
@@ -91,7 +90,7 @@ def test_remove_analyzer_cache_removes_all_recipes(tmp_path, monkeypatch):
 
 
 def test_remove_analyzer_cache_skips_a_still_mapped_folder(
-    tmp_path, monkeypatch
+    analyzer_root, monkeypatch
 ):
     """A folder still mapped by another process (NFS ``EBUSY``) does not abort
     removal of the sort's other folders; it is left as a trash sibling that
@@ -101,7 +100,6 @@ def test_remove_analyzer_cache_skips_a_still_mapped_folder(
 
     from spyglass.spikesorting.v2._storage import analyzer_cache as cache
 
-    monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
     sid = "deadbeef"
     busy = analyzer_path(sid, "franklab_hippocampus_actual_waveforms")
     free = analyzer_path(sid, "franklab_hippocampus_metric_waveforms")
@@ -119,7 +117,7 @@ def test_remove_analyzer_cache_skips_a_still_mapped_folder(
     assert remove_analyzer_cache(sid) is True
     assert not busy.exists()
     assert not free.exists()
-    leftovers = [p.name for p in tmp_path.iterdir() if p.is_dir()]
+    leftovers = [p.name for p in analyzer_root.iterdir() if p.is_dir()]
     assert len(leftovers) == 1
     assert leftovers[0].startswith(f".{busy.stem}.trash-")
 
@@ -161,22 +159,22 @@ def test_analyzer_cache_import_pulls_no_db_layer_modules():
     )
 
 
+@pytest.mark.usefixtures("analyzer_root")
 class TestAnalyzerCacheLock:
     """Per-sort analyzer-cache lock: reentrant in one thread, exclusive
     across threads and processes, independent across sorts.
     """
 
-    def test_lock_is_memoized_per_sort(self, tmp_path, monkeypatch):
+    def test_lock_is_memoized_per_sort(self):
         from spyglass.spikesorting.v2._storage.analyzer_cache import (
             analyzer_cache_lock,
         )
 
-        monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
         # Same instance per sort makes nested acquisition reentrant.
         assert analyzer_cache_lock("sid-A") is analyzer_cache_lock("sid-A")
         assert analyzer_cache_lock("sid-A") is not analyzer_cache_lock("sid-B")
 
-    def test_nested_acquisition_does_not_deadlock(self, tmp_path, monkeypatch):
+    def test_nested_acquisition_does_not_deadlock(self):
         """A nested acquisition of the same sort's lock must not block.
 
         The finite inner timeout turns a non-reentrant lock into a
@@ -187,14 +185,11 @@ class TestAnalyzerCacheLock:
             analyzer_cache_lock,
         )
 
-        monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
         with analyzer_cache_lock("sid-A"):
             with analyzer_cache_lock("sid-A").acquire(timeout=5):
                 pass
 
-    def test_concurrent_thread_cannot_acquire_held_lock(
-        self, tmp_path, monkeypatch
-    ):
+    def test_concurrent_thread_cannot_acquire_held_lock(self):
         """A different concurrent job (thread) of the same sort is excluded.
 
         Reentrancy is same-thread only.
@@ -207,7 +202,6 @@ class TestAnalyzerCacheLock:
             analyzer_cache_lock,
         )
 
-        monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
         contender_result = {}
 
         def contend():
@@ -223,27 +217,26 @@ class TestAnalyzerCacheLock:
             thread.join()
         assert contender_result["acquired"] is False
 
-    def test_different_sorts_do_not_block(self, tmp_path, monkeypatch):
+    def test_different_sorts_do_not_block(self):
         from spyglass.spikesorting.v2._storage.analyzer_cache import (
             analyzer_cache_lock,
         )
 
-        monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
         with analyzer_cache_lock("sid-A"):
             with analyzer_cache_lock("sid-B").acquire(timeout=0):
                 pass
 
-    def test_lock_file_lives_under_cache_root(self, tmp_path, monkeypatch):
+    def test_lock_file_lives_under_cache_root(self):
         from spyglass.spikesorting.v2._storage.analyzer_cache import (
             analyzer_cache_lock,
             analyzer_cache_root,
         )
 
-        monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
         lock = analyzer_cache_lock("sid-A")
         assert Path(lock.lock_file).parent == analyzer_cache_root()
 
 
+@pytest.mark.usefixtures("analyzer_root")
 class TestPublishAnalyzerAtomically:
     """``publish_analyzer_atomically`` builds into a private temp folder and
     then moves it into the canonical slot.
@@ -251,10 +244,6 @@ class TestPublishAnalyzerAtomically:
     ``rename(2)`` needs an empty destination, so an existing folder is moved
     aside first and restored if the swap fails.
     """
-
-    @pytest.fixture(autouse=True)
-    def _configure_root(self, tmp_path, monkeypatch):
-        monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
 
     @staticmethod
     def _writer(content):

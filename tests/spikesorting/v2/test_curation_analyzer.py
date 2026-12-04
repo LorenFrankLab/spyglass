@@ -84,18 +84,17 @@ def _folder_content_hash(folder: Path) -> str:
 
 
 def test_curation_cache_path_covers_generation_recipe_role_and_si(
-    monkeypatch, tmp_path
+    analyzer_root,
 ):
     from spyglass.spikesorting.v2._storage import analyzer_cache as cache
 
-    monkeypatch.setattr(cache, "analyzer_cache_root", lambda: tmp_path)
     sorting_id = uuid.uuid4()
     generation = uuid.uuid4()
     digest = "a" * 64
     base = cache.curation_analyzer_path(
         sorting_id, generation, "display", digest, "0.104.3"
     )
-    assert base.parent == tmp_path
+    assert base.parent == analyzer_root
     parsed = cache.analyzer_cache_folder_identity(base.name)
     assert parsed is not None
     assert parsed.kind == "curation"
@@ -118,10 +117,9 @@ def test_curation_cache_path_covers_generation_recipe_role_and_si(
     )
 
 
-def test_curation_cache_path_rejects_invalid_identity(tmp_path, monkeypatch):
+def test_curation_cache_path_rejects_invalid_identity(analyzer_root):
     from spyglass.spikesorting.v2._storage import analyzer_cache as cache
 
-    monkeypatch.setattr(cache, "analyzer_cache_root", lambda: tmp_path)
     with pytest.raises(ValueError, match="role"):
         cache.curation_analyzer_path(
             uuid.uuid4(), uuid.uuid4(), "other", "a" * 64, "0.104.3"
@@ -132,11 +130,10 @@ def test_curation_cache_path_rejects_invalid_identity(tmp_path, monkeypatch):
         )
 
 
-def test_reused_numeric_id_cannot_reuse_generation_cache(tmp_path, monkeypatch):
+def test_reused_numeric_id_cannot_reuse_generation_cache(analyzer_root):
     """A delete/recreate generation changes path even if curation_id repeats."""
     from spyglass.spikesorting.v2._storage import analyzer_cache as cache
 
-    monkeypatch.setattr(cache, "analyzer_cache_root", lambda: tmp_path)
     sorting_id = uuid.uuid4()
     recipe_hash = "a" * 64
     old_generation = cache.curation_analyzer_path(

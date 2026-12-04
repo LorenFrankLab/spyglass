@@ -268,6 +268,13 @@ def default_preproc_clusterless(monkeypatch):
     return DEFAULT_PREPROC_CLUSTERLESS_PRESET
 
 
+@pytest.fixture
+def analyzer_root(tmp_path, monkeypatch):
+    """Point the analyzer cache at this test's ``tmp_path`` and return it."""
+    monkeypatch.setattr("spyglass.settings.analyzer_dir", str(tmp_path))
+    return tmp_path
+
+
 @pytest.fixture(autouse=True)
 def _isolate_si_metric_defaults():
     """Keep SpikeInterface's metric defaults from leaking between tests.

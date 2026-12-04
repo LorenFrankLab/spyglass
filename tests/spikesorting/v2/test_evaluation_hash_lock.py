@@ -14,7 +14,7 @@ from filelock import Timeout
 @pytest.mark.parametrize("wants_pc", [False, True])
 @pytest.mark.parametrize("fail_hash", [False, True])
 def test_hash_reads_share_cache_generation(
-    tmp_path, monkeypatch, operation, wants_pc, fail_hash
+    analyzer_root, monkeypatch, operation, wants_pc, fail_hash
 ):
     import spikeinterface as si
 
@@ -27,7 +27,6 @@ def test_hash_reads_share_cache_generation(
     from spyglass.spikesorting.v2._sorting import analyzer as builders
 
     sorting_id = uuid.uuid4()
-    monkeypatch.setattr(cache, "analyzer_cache_root", lambda: tmp_path)
     reads = []
     failure = RuntimeError("hash read failed")
 
@@ -86,8 +85,8 @@ def test_hash_reads_share_cache_generation(
                     expected_unit_ids=[1],
                 ),
                 analyzer_inputs=SimpleNamespace(
-                    display_analyzer_folder=str(tmp_path / "display"),
-                    metric_analyzer_folder=str(tmp_path / "metric"),
+                    display_analyzer_folder=str(analyzer_root / "display"),
+                    metric_analyzer_folder=str(analyzer_root / "metric"),
                     display_waveform_params={},
                     metric_waveform_params={},
                     sorter_row={},

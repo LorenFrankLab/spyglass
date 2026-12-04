@@ -28,19 +28,18 @@ def _assert_other_thread_cannot_acquire(cache, sorting_id):
 
 @pytest.mark.parametrize("failure", [None, "insert", "commit"])
 def test_framework_publication_lock_covers_commit_and_rollback(
-    tmp_path, monkeypatch, failure
+    analyzer_root, monkeypatch, failure
 ):
     """Use DataJoint's actual tri-part dispatch and transaction callbacks."""
     from spyglass.spikesorting.v2._storage import analyzer_cache as cache
 
-    monkeypatch.setattr(cache, "analyzer_cache_root", lambda: tmp_path)
     sorting_id = uuid.uuid4()
     error = RuntimeError(f"{failure} failed") if failure else None
 
     class Table(
         cache.AnalyzerPublicationMixin,
         _table_class(
-            tmp_path,
+            analyzer_root,
             insert_error=error if failure == "insert" else None,
             commit_error=error if failure == "commit" else None,
         ),
@@ -72,15 +71,14 @@ def test_framework_publication_lock_covers_commit_and_rollback(
     with cache.analyzer_cache_lock(sorting_id).acquire(timeout=0):
         pass
     if failure == "insert":
-        assert not (tmp_path / "a.nwb").exists()
+        assert not (analyzer_root / "a.nwb").exists()
 
 
 def test_direct_publication_transaction_keeps_lock_through_own_commit(
-    tmp_path, monkeypatch
+    analyzer_root,
 ):
     from spyglass.spikesorting.v2._storage import analyzer_cache as cache
 
-    monkeypatch.setattr(cache, "analyzer_cache_root", lambda: tmp_path)
     sorting_id = uuid.uuid4()
     committed = []
 
@@ -102,12 +100,11 @@ def test_direct_publication_transaction_keeps_lock_through_own_commit(
     assert committed == [True]
 
 
-def test_direct_publication_refuses_caller_transaction(tmp_path, monkeypatch):
+def test_direct_publication_refuses_caller_transaction(analyzer_root):
     from datajoint.errors import DataJointError
 
     from spyglass.spikesorting.v2._storage import analyzer_cache as cache
 
-    monkeypatch.setattr(cache, "analyzer_cache_root", lambda: tmp_path)
     table = SimpleNamespace(connection=SimpleNamespace(in_transaction=True))
     with pytest.raises(DataJointError, match="caller-owned"):
         with cache.analyzer_publication_transaction(table, uuid.uuid4()):
@@ -116,14 +113,13 @@ def test_direct_publication_refuses_caller_transaction(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("commits", [False, True])
 def test_orphan_sweep_rechecks_owner_after_publisher_finishes(
-    tmp_path, monkeypatch, commits
+    analyzer_root, monkeypatch, commits
 ):
     """The scan sees an uncommitted folder; locked cleanup sees its outcome."""
     import datajoint as dj
 
     from spyglass.spikesorting.v2._storage import analyzer_cache as cache
 
-    monkeypatch.setattr(cache, "analyzer_cache_root", lambda: tmp_path)
     sorting_id = uuid.uuid4()
     canonical = cache.analyzer_path(sorting_id, "test")
     published, reviewed, finish_transaction = Event(), Event(), Event()
@@ -215,10 +211,9 @@ def test_orphan_cleanup_refuses_repeatable_read_transaction(tmp_path):
         cache.find_orphaned_analyzer_folders(table, dry_run=False)
 
 
-def test_failed_publish_discards_only_its_attempt(tmp_path, monkeypatch):
+def test_failed_publish_discards_only_its_attempt(analyzer_root, monkeypatch):
     from spyglass.spikesorting.v2._storage import analyzer_cache as cache
 
-    monkeypatch.setattr(cache, "analyzer_cache_root", lambda: tmp_path)
     canonical = cache.analyzer_path(uuid.uuid4(), "test")
     canonical.mkdir()
     (canonical / "marker").write_text("existing analyzer")
