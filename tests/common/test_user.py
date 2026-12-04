@@ -77,6 +77,14 @@ def test_comment_intstall_regex():
     assert cache._parse_pip_line(comment), f"Failed to parse '{comment}'"
 
 
+@pytest.mark.parametrize("line", ["torch==2.5.1+cpu", "torch==2.5.1+cu121"])
+def test_local_version_label_regex(line):
+    """Test that a PEP 440 local version label (PyTorch wheels) is parsed."""
+    from spyglass.utils.env_cache import CondaEnvCache
+
+    assert CondaEnvCache()._parse_pip_line(line), f"Failed to parse '{line}'"
+
+
 def test_editable_path_regex():
     """Test that editable path is parsed correctly."""
     from spyglass.utils.env_cache import CondaEnvCache

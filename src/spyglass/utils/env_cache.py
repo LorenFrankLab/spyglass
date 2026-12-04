@@ -87,7 +87,8 @@ _BASIC_DEP_FORMAT = re.compile(
                 (?P<dev>dev\d*)   |
                 (?P<dfsg>\+dfsg)  |
                 (?P<ds>\+ds)      |
-                (?P<ubuntu>\+ubuntu\d+(?:\.\d+)*)
+                (?P<ubuntu>\+ubuntu\d+(?:\.\d+)*) |
+                (?P<local>\+[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)  # +cpu, +cu121
             )?
         )
     $""",
