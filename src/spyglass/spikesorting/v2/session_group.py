@@ -46,9 +46,6 @@ from spyglass.spikesorting.v2._core.table_integrity import (
 from spyglass.utils import SpyglassMixin, SpyglassMixinPart
 from spyglass.utils.mixins.immutable import FactoryOnlyMaster
 from spyglass.utils.mixins.populate import StagedOutputs
-from spyglass.spikesorting.v2._core.selection_identity import (
-    existing_selection_pk,
-)
 from spyglass.spikesorting.v2._recording.concat import (
     electrode_signature_from_rows,
     member_split_key,
@@ -376,64 +373,33 @@ class ConcatenatedRecordingSelection(
             )
         )
 
-        existing = cls._find_existing_pk(
-            identity, set_hash, concat_recording_id
-        )
+        # member_set_hash keeps selections over different member sets apart.
+        lookup = {**identity, "member_set_hash": set_hash}
+
+        def find_existing() -> dict | None:
+            return cls._canonical_pk(lookup, concat_recording_id)
+
+        existing = find_existing()
         if existing is not None:
             return existing
         snapshot_inserts = [
             {"concat_recording_id": concat_recording_id, **row}
             for row in snapshot_rows
         ]
-        try:
+
+        def insert_rows() -> None:
             # Validated above; master and snapshot commit together.
             with cls._safe_context():
                 cls.insert1(
-                    {
-                        **identity,
-                        "member_set_hash": set_hash,
-                        "concat_recording_id": concat_recording_id,
-                    },
+                    {**lookup, "concat_recording_id": concat_recording_id},
                     allow_direct_insert=True,
                 )
                 cls.MemberSnapshot.insert(snapshot_inserts)
-        except dj.errors.DuplicateError:
-            existing = cls._find_existing_pk(
-                identity, set_hash, concat_recording_id
-            )
-            if existing is not None:
-                return existing
-            raise
-        return {"concat_recording_id": concat_recording_id}
 
-    @classmethod
-    def _find_existing_pk(
-        cls, identity: dict, member_set_hash, deterministic_concat_recording_id
-    ) -> dict | None:
-        """Return the canonical PK for this selection identity, or None.
-
-        Matches on identity plus ``member_set_hash``, so selections over
-        different member sets do not collide. A match whose id is not the
-        deterministic one came from a raw insert and is rejected.
-        """
-        lookup = {**identity, "member_set_hash": member_set_hash}
-        master_ids = {
-            row["concat_recording_id"]
-            for row in (cls & lookup).fetch("KEY", as_dict=True)
-        }
-        return existing_selection_pk(
-            master_ids,
-            deterministic_concat_recording_id,
-            pk_field="concat_recording_id",
-            bypass_message=lambda bypassed: (
-                f"ConcatenatedRecordingSelection has {len(master_ids)} master "
-                f"row(s) for identity {identity} (member_set_hash "
-                f"{member_set_hash}) whose concat_recording_id is not the "
-                f"deterministic id {deterministic_concat_recording_id}: "
-                f"{bypassed}. This is a non-deterministic selection row (a raw "
-                "insert bypassing insert_selection); drop it and re-insert "
-                "via insert_selection."
-            ),
+        return cls._insert_or_adopt(
+            {"concat_recording_id": concat_recording_id},
+            insert_rows,
+            find_existing,
         )
 
 

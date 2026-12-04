@@ -10,7 +10,7 @@ Values are canonicalized by :mod:`spyglass.utils.identity`.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Collection
+from collections.abc import Collection, Mapping
 
 import numpy as np
 
@@ -408,8 +408,9 @@ def existing_selection_pk(
     master_ids: Collection,
     canonical_id: uuid.UUID,
     *,
+    table_name: str,
     pk_field: str,
-    bypass_message: Callable[[list], str],
+    identity: Mapping,
 ) -> dict | None:
     """Return the canonical PK among a selection's matching masters, or None.
 
@@ -419,15 +420,16 @@ def existing_selection_pk(
     ----------
     master_ids : Collection
         Primary-key values of the matching master rows, shape
-        ``(n_matches,)``. Iteration order sets the order of the ids passed to
-        ``bypass_message``.
+        ``(n_matches,)``. Iteration order sets the order of the ids in the
+        error message.
     canonical_id : uuid.UUID
         The deterministic id derived from the selection's logical identity.
+    table_name : str
+        The selection table's name, for the error message.
     pk_field : str
         Name of the table's primary-key field.
-    bypass_message : callable
-        Builds the ``DuplicateSelectionError`` message from the list of
-        non-deterministic ids.
+    identity : Mapping
+        The logical identity the masters matched, for the error message.
 
     Returns
     -------
@@ -440,10 +442,17 @@ def existing_selection_pk(
         If any matching master's id is not ``canonical_id``.
     """
     bypassed = [
-        master_id for master_id in master_ids if master_id != canonical_id
+        str(master_id) for master_id in master_ids if master_id != canonical_id
     ]
     if bypassed:
-        raise DuplicateSelectionError(bypass_message(bypassed))
+        raise DuplicateSelectionError(
+            f"{table_name} has {len(bypassed)} duplicate selection row(s) "
+            f"for logical identity {dict(identity)} whose {pk_field} is not "
+            f"the deterministic id {canonical_id}: {bypassed}. A "
+            "non-deterministic row comes from a raw insert bypassing "
+            f"insert_selection; drop it and re-insert via "
+            f"{table_name}.insert_selection()."
+        )
     return {pk_field: canonical_id} if len(master_ids) else None
 
 

@@ -23,7 +23,6 @@ Tables
 
 from __future__ import annotations
 
-import uuid
 from contextlib import contextmanager
 from typing import NamedTuple
 
@@ -93,7 +92,6 @@ from spyglass.spikesorting.v2._core.runtime import (
 from spyglass.spikesorting.v2._core.selection_identity import (
     assert_supplied_id_matches,
     evaluation_selection_id,
-    existing_selection_pk,
 )
 from spyglass.spikesorting.v2._curation.analyzer import display_analyzer_request
 from spyglass.spikesorting.v2._curation.metric_plots import (
@@ -605,22 +603,19 @@ class CurationEvaluationSelection(
             field="curation_evaluation_id",
         )
 
-        existing = cls._find_existing_pk(identity, curation_evaluation_id)
+        pk = {"curation_evaluation_id": curation_evaluation_id}
+
+        def find_existing() -> dict | None:
+            return cls._canonical_pk(identity, curation_evaluation_id)
+
+        existing = find_existing()
         if existing is not None:
             return existing
-
-        new_key = {
-            **identity,
-            "curation_evaluation_id": curation_evaluation_id,
-        }
-        try:
-            cls.insert1(new_key, allow_direct_insert=True)
-        except dj.errors.DuplicateError:
-            existing = cls._find_existing_pk(identity, curation_evaluation_id)
-            if existing is None:
-                raise
-            return existing
-        return {"curation_evaluation_id": curation_evaluation_id}
+        return cls._insert_or_adopt(
+            pk,
+            lambda: cls.insert1({**identity, **pk}, allow_direct_insert=True),
+            find_existing,
+        )
 
     @classmethod
     def insert_by_curation_id(
@@ -644,23 +639,6 @@ class CurationEvaluationSelection(
                 "metric_params_name": metric_params_name,
                 "auto_curation_rules_name": auto_curation_rules_name,
             }
-        )
-
-    @classmethod
-    def _find_existing_pk(cls, identity, deterministic_id):
-        """Return the PK-only dict for ``identity`` or None; guard bad ids."""
-        existing_ids = (cls & identity).fetch("curation_evaluation_id")
-        return existing_selection_pk(
-            [uuid.UUID(str(cid)) for cid in existing_ids],
-            deterministic_id,
-            pk_field="curation_evaluation_id",
-            bypass_message=lambda bypassed: (
-                "CurationEvaluationSelection has duplicate selection rows for "
-                f"{identity} with non-deterministic id(s) "
-                f"{sorted(map(str, bypassed))} (expected the content-addressed "
-                f"{deterministic_id}). This is an integrity bug -- a row was "
-                "inserted bypassing insert_selection."
-            ),
         )
 
     @classmethod

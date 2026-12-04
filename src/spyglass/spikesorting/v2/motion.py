@@ -72,7 +72,6 @@ from spyglass.spikesorting.v2._artifacts.readers import (
 )
 from spyglass.spikesorting.v2._core.job_config import _resolved_job_kwargs
 from spyglass.spikesorting.v2._core.selection_identity import (
-    existing_selection_pk,
     motion_input_hash,
 )
 from spyglass.spikesorting.v2._motion import estimation as _motion
@@ -365,45 +364,6 @@ class MotionEstimateSelection(
             If the deterministic row exists with another stored source.
         """
         return _motion_selection_insert.insert_estimate_selection(cls, key)
-
-    @classmethod
-    def _find_existing_pk(
-        cls,
-        master_row,
-        source_key,
-        artifact_detection_id,
-        deterministic_id,
-    ) -> dict | None:
-        """Return the canonical PK for this selection, or ``None``.
-
-        Matches rows with the same identity columns, source and artifact
-        state; any match whose id is not the deterministic one is a
-        raw-insert bypass.
-
-        Raises
-        ------
-        DuplicateSelectionError
-            If a match has a non-deterministic ``motion_estimate_id``.
-        """
-        candidates = (cls & master_row & source_key).fetch("motion_estimate_id")
-        matching = {
-            candidate
-            for candidate in candidates
-            if cls.resolve_artifact_detection({"motion_estimate_id": candidate})
-            == artifact_detection_id
-        }
-        return existing_selection_pk(
-            matching,
-            deterministic_id,
-            pk_field="motion_estimate_id",
-            bypass_message=lambda bypassed: (
-                "MotionEstimateSelection has rows for "
-                f"{source_key} / {master_row['motion_estimation_params_name']} "
-                "whose motion_estimate_id is not the deterministic id "
-                f"{deterministic_id}: {bypassed}. Drop them and re-insert via "
-                "insert_selection."
-            ),
-        )
 
     @classmethod
     def _stored_row(cls, key: dict) -> dict:
@@ -1106,30 +1066,6 @@ class MotionCorrectedRecordingSelection(
         motion_estimate_id = (cls & key).fetch1("motion_estimate_id")
         return MotionEstimateSelection.resolve_source(
             {"motion_estimate_id": motion_estimate_id}
-        )
-
-    @classmethod
-    def _find_existing_pk(
-        cls, master_row: dict, deterministic_id
-    ) -> dict | None:
-        """Return the canonical PK for this selection, or ``None``.
-
-        Raises
-        ------
-        DuplicateSelectionError
-            If a row with the same identity has a non-deterministic id (a raw
-            insert bypassing :meth:`insert_selection`).
-        """
-        return existing_selection_pk(
-            list((cls & master_row).fetch("motion_corrected_recording_id")),
-            deterministic_id,
-            pk_field="motion_corrected_recording_id",
-            bypass_message=lambda bypassed: (
-                "MotionCorrectedRecordingSelection has rows for "
-                f"{master_row} whose motion_corrected_recording_id is not the "
-                f"deterministic id {deterministic_id}: {bypassed}. Drop them "
-                "and re-insert via insert_selection."
-            ),
         )
 
 

@@ -82,7 +82,6 @@ from spyglass.spikesorting.v2._core.lookup_validation import (
     insert_rows_to_dicts,
 )
 from spyglass.spikesorting.v2._core.selection_identity import (
-    existing_selection_pk,
     recording_identity_payload,
 )
 from spyglass.spikesorting.v2._core.selection_plan import (
@@ -873,30 +872,20 @@ class RecordingSelection(SpyglassMixin, SelectionMasterInsertGuard, dj.Manual):
             key, recording_input_hash=input_hash
         )
 
-        existing = cls._find_existing_pk(
-            plan.master_restriction, plan.recording_id
-        )
-        if existing is not None:
-            return existing
-
-        new_key = plan.master_row
-        try:
-            # allow_direct_insert: this helper IS the validation boundary.
-            cls.insert1(new_key, allow_direct_insert=True)
-        except dj.errors.DuplicateError:
-            # Lost a concurrent race for the same deterministic id.
-            logger.debug(
-                "RecordingSelection.insert_selection: lost deterministic-id "
-                "race on %s; returning the existing row.",
-                plan.recording_id,
-            )
-            existing = cls._find_existing_pk(
+        def find_existing() -> dict | None:
+            return cls._find_existing_pk(
                 plan.master_restriction, plan.recording_id
             )
-            if existing is None:
-                raise
+
+        existing = find_existing()
+        if existing is not None:
             return existing
-        return {k: new_key[k] for k in cls.primary_key}
+        return cls._insert_or_adopt(
+            {"recording_id": plan.recording_id},
+            # allow_direct_insert: this helper IS the validation boundary.
+            lambda: cls.insert1(plan.master_row, allow_direct_insert=True),
+            find_existing,
+        )
 
     @classmethod
     def _find_existing_pk(
@@ -904,27 +893,9 @@ class RecordingSelection(SpyglassMixin, SelectionMasterInsertGuard, dj.Manual):
     ) -> dict | None:
         """Return the canonical PK for this logical selection, or None.
 
-        Raises
-        ------
-        DuplicateSelectionError
-            If any row for this identity has a ``recording_id`` other than
-            ``deterministic_id`` (a raw ``insert`` bypass).
+        Kept on the class because tests patch it.
         """
-        existing = list((cls & keys_minus_uuid).fetch("recording_id"))
-        return existing_selection_pk(
-            existing,
-            deterministic_id,
-            pk_field="recording_id",
-            bypass_message=lambda bypassed: (
-                f"RecordingSelection has {len(existing)} duplicate "
-                f"selection row(s) for logical identity {keys_minus_uuid} "
-                f"whose recording_id is not the deterministic id "
-                f"{deterministic_id}: {bypassed}. This is a "
-                "non-deterministic selection row (a raw insert bypassing "
-                "insert_selection); drop it and re-insert via "
-                "insert_selection."
-            ),
-        )
+        return cls._canonical_pk(keys_minus_uuid, deterministic_id)
 
 
 @schema

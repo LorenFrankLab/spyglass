@@ -9,7 +9,6 @@ from __future__ import annotations
 import functools
 import uuid
 
-import datajoint as dj
 import numpy as np
 
 from spyglass.spikesorting.v2._core.lookup_validation import lossless_int
@@ -18,7 +17,6 @@ from spyglass.spikesorting.v2._artifacts.readers import (
 )
 from spyglass.spikesorting.v2._core.selection_identity import (
     deterministic_id,
-    existing_selection_pk,
 )
 from spyglass.spikesorting.v2._core.signal_math import kept_intervals
 from spyglass.spikesorting.v2._curation.unit_selection import (
@@ -168,7 +166,10 @@ def insert_inputs(
         "input_set_hash": set_hash,
     }
 
-    existing = table_cls._find_existing_pk(identity, unitmatch_id)
+    def find_existing() -> dict | None:
+        return table_cls._find_existing_pk(identity, unitmatch_id)
+
+    existing = find_existing()
     if existing is not None:
         return existing
 
@@ -196,29 +197,21 @@ def insert_inputs(
     ).fetch1("matcher", "matcher_params")
     table_cls._validate_matcher_geometry(choices_by_input, matcher_name, params)
 
-    master_row = {**identity, "unitmatch_id": unitmatch_id}
+    pk = {"unitmatch_id": unitmatch_id}
+    master_row = {**identity, **pk}
     if group_key is not None:
         master_row.update(group_key)
-    try:
+
+    def insert_rows() -> None:
         with table_cls._safe_context():
             # This helper is the validation boundary.
             table_cls().insert1(master_row, allow_direct_insert=True)
-            table_cls.Input.insert(
-                [{**row, "unitmatch_id": unitmatch_id} for row in input_rows]
-            )
+            table_cls.Input.insert([{**row, **pk} for row in input_rows])
             table_cls.InputRecording.insert(
-                [
-                    {**row, "unitmatch_id": unitmatch_id}
-                    for row in recording_rows
-                ]
+                [{**row, **pk} for row in recording_rows]
             )
-    except dj.errors.DuplicateError:
-        # Lost a concurrent race on the deterministic unitmatch_id.
-        existing = table_cls._find_existing_pk(identity, unitmatch_id)
-        if existing is not None:
-            return existing
-        raise
-    return {"unitmatch_id": unitmatch_id}
+
+    return table_cls._insert_or_adopt(pk, insert_rows, find_existing)
 
 
 def prepare_match_inputs(
@@ -448,26 +441,11 @@ def find_existing_pk(
 ) -> dict | None:
     """Return the canonical PK for this selection identity, or None.
 
-    Raises ``SchemaBypassError`` for a master with a non-deterministic
-    ``unitmatch_id``, or for a deterministic master whose parts are
-    malformed or do not realize its ``input_set_hash``.
+    Raises ``DuplicateSelectionError`` for a master with a non-deterministic
+    ``unitmatch_id``, and ``SchemaBypassError`` for a deterministic master
+    whose parts are malformed or do not realize its ``input_set_hash``.
     """
-    master_ids = {
-        row["unitmatch_id"]
-        for row in (table_cls & identity).fetch("KEY", as_dict=True)
-    }
-    existing = existing_selection_pk(
-        master_ids,
-        deterministic_unitmatch_id,
-        pk_field="unitmatch_id",
-        bypass_message=lambda bypassed: (
-            f"UnitMatchSelection has {len(master_ids)} master row(s) for "
-            f"identity {identity} whose unitmatch_id is not the "
-            f"deterministic id {deterministic_unitmatch_id}: {bypassed}. "
-            "This is a non-deterministic selection row (a raw insert); "
-            "drop it and re-insert via insert_inputs."
-        ),
-    )
+    existing = table_cls._canonical_pk(identity, deterministic_unitmatch_id)
     if existing is None:
         return None
     restriction = {"unitmatch_id": deterministic_unitmatch_id}

@@ -592,16 +592,21 @@ class SortingSelection(SpyglassMixin, SelectionMasterInsertGuard, dj.Manual):
     ) -> dict | None:
         """Return the canonical master PK for this sort selection, or None.
 
-        See :func:`._sorting.selection.find_existing_pk`. Kept on the class
-        so tests can patch it.
+        Matches the sorter, source, artifact detection and motion correction,
+        so none of those variants alias. Kept on the class so tests can patch
+        it.
         """
-        return _sorting_selection_insert.find_existing_pk(
-            cls,
-            master_restriction,
-            source_restriction,
-            artifact_detection_id,
+        return cls._canonical_pk(
+            {
+                **master_restriction,
+                **source_restriction,
+                "motion_corrected_recording_id": motion_corrected_recording_id,
+            },
             deterministic_id,
-            motion_corrected_recording_id,
+            keep=lambda sorting_id: cls.resolve_artifact_detection(
+                {"sorting_id": sorting_id}
+            )
+            == artifact_detection_id,
         )
 
     @classmethod

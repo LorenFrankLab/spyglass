@@ -53,7 +53,7 @@ from spyglass.spikesorting.v2._core.table_integrity import (
     SelectionMasterInsertGuard,
     _insert_parameter_rows,
 )
-from spyglass.utils import SpyglassMixin, SpyglassMixinPart, logger
+from spyglass.utils import SpyglassMixin, SpyglassMixinPart
 from spyglass.utils.mixins.immutable import FactoryOnlyMaster
 from spyglass.spikesorting.v2._artifacts.manual import (
     apply_manual_exclusions,
@@ -494,7 +494,8 @@ def _insert_artifact_selection(
         "manual_excluded_times": exclusions,
         **{k: v for k, v in source.items() if k != "member_recording_ids"},
     }
-    try:
+
+    def insert_rows() -> None:
         with selection_cls._safe_context():
             # allow_direct_insert: insert_selection IS the validation boundary.
             selection_cls.insert1(row, allow_direct_insert=True)
@@ -502,15 +503,10 @@ def _insert_artifact_selection(
                 member_part.insert(
                     [{**pk, "recording_id": rid} for rid in recording_ids]
                 )
-    except dj.errors.DuplicateError:
-        # A concurrent caller inserted the same content-addressed row.
-        logger.debug(
-            "%s.insert_selection: lost deterministic-id race on %s; "
-            "returning the existing row.",
-            selection_cls.__name__,
-            artifact_detection_id,
-        )
-    return pk
+
+    return selection_cls._insert_or_adopt(
+        pk, insert_rows, lambda: pk if selection_cls & pk else None
+    )
 
 
 @schema

@@ -535,8 +535,11 @@ def test_recording_input_hash_saved_intervals_array_matches_list():
     )
 
 
-def _bypass_message(bypassed):
-    return f"bypassed {bypassed}"
+_PK_CONTEXT = {
+    "table_name": "XSelection",
+    "pk_field": "x_id",
+    "identity": {"a": 1},
+}
 
 
 def test_existing_selection_pk_none_when_no_master_matches():
@@ -544,15 +547,7 @@ def test_existing_selection_pk_none_when_no_master_matches():
 
     canonical = uuid.UUID(int=1)
     for empty in ([], set(), np.array([], dtype=object)):
-        assert (
-            existing_selection_pk(
-                empty,
-                canonical,
-                pk_field="x_id",
-                bypass_message=_bypass_message,
-            )
-            is None
-        )
+        assert existing_selection_pk(empty, canonical, **_PK_CONTEXT) is None
 
 
 def test_existing_selection_pk_returns_canonical_master():
@@ -560,28 +555,83 @@ def test_existing_selection_pk_returns_canonical_master():
 
     canonical = uuid.UUID(int=1)
     for found in ([canonical], {canonical}, np.array([canonical])):
-        assert existing_selection_pk(
-            found, canonical, pk_field="x_id", bypass_message=_bypass_message
-        ) == {"x_id": canonical}
+        assert existing_selection_pk(found, canonical, **_PK_CONTEXT) == {
+            "x_id": canonical
+        }
 
 
 def test_existing_selection_pk_rejects_any_non_deterministic_master():
-    """A bypassed id raises even beside the canonical row; the message gets
-    the bypassed ids in the order the caller collected them."""
+    """A bypassed id raises even beside the canonical row; the message names
+    the table, identity and canonical id, and lists the bypassed ids in the
+    order the caller collected them."""
     from spyglass.spikesorting.v2.exceptions import DuplicateSelectionError
 
     canonical, first, second = (uuid.UUID(int=i) for i in (1, 2, 3))
     # ``second`` is collected before ``first``.
     for found in ([first], [canonical, second, first]):
         with pytest.raises(DuplicateSelectionError) as exc_info:
-            existing_selection_pk(
-                found,
-                canonical,
-                pk_field="x_id",
-                bypass_message=_bypass_message,
+            existing_selection_pk(found, canonical, **_PK_CONTEXT)
+        expected = [str(mid) for mid in found if mid != canonical]
+        message = str(exc_info.value)
+        assert f": {expected}." in message
+        assert message.startswith(
+            f"XSelection has {len(expected)} duplicate selection row(s) for "
+            f"logical identity {{'a': 1}} whose x_id is not the "
+            f"deterministic id {canonical}"
+        )
+        assert "non-deterministic" in message
+        assert "XSelection.insert_selection()" in message
+
+
+def test_insert_or_adopt_returns_pk_after_insert():
+    from spyglass.spikesorting.v2._core.table_integrity import (
+        SelectionMasterInsertGuard,
+    )
+
+    pk = {"x_id": uuid.UUID(int=1)}
+    inserted = []
+
+    def no_lookup():
+        pytest.fail("a clean insert must not look up the row")
+
+    assert (
+        SelectionMasterInsertGuard._insert_or_adopt(
+            pk, lambda: inserted.append(True), no_lookup
+        )
+        == pk
+    )
+    assert inserted == [True]
+
+
+@pytest.mark.parametrize("row_found", [True, False])
+def test_insert_or_adopt_after_duplicate_key(row_found):
+    """A lost race returns the row a concurrent caller inserted; with no row
+    to adopt, the ``DuplicateError`` propagates."""
+    import datajoint as dj
+
+    from spyglass.spikesorting.v2._core.table_integrity import (
+        SelectionMasterInsertGuard,
+    )
+
+    pk = {"x_id": uuid.UUID(int=1)}
+    existing = {"x_id": uuid.UUID(int=1)}
+
+    def collide():
+        raise dj.errors.DuplicateError("Duplicate entry")
+
+    def find_existing():
+        return existing if row_found else None
+
+    if row_found:
+        adopted = SelectionMasterInsertGuard._insert_or_adopt(
+            pk, collide, find_existing
+        )
+        assert adopted is existing
+    else:
+        with pytest.raises(dj.errors.DuplicateError):
+            SelectionMasterInsertGuard._insert_or_adopt(
+                pk, collide, find_existing
             )
-        expected = [mid for mid in found if mid != canonical]
-        assert str(exc_info.value) == f"bypassed {expected}"
 
 
 # --------------------------------------------------------------------------

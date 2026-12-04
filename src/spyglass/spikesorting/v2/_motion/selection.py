@@ -9,8 +9,6 @@ from __future__ import annotations
 import uuid
 from typing import NamedTuple
 
-import datajoint as dj
-
 from spyglass.spikesorting.v2._core.lookup_validation import (
     _ensure_lookup_row_exists,
 )
@@ -40,7 +38,7 @@ def insert_estimate_selection(table_cls, key: dict) -> dict:
 
     The body of ``MotionEstimateSelection.insert_selection`` (see its
     docstring for the request fields and errors). ``table_cls`` is the
-    ``MotionEstimateSelection`` class; ``_find_existing_pk`` is called on it.
+    ``MotionEstimateSelection`` class.
     """
     from spyglass.spikesorting.v2.motion import (
         _SOURCE_TABLES,
@@ -128,11 +126,13 @@ def insert_estimate_selection(table_cls, key: dict) -> dict:
         )
 
     def _existing():
-        return table_cls._find_existing_pk(
-            master_row,
-            source_key,
-            artifact_detection_id,
+        return table_cls._canonical_pk(
+            {**master_row, **source_key},
             motion_estimate_id,
+            keep=lambda candidate: table_cls.resolve_artifact_detection(
+                {"motion_estimate_id": candidate}
+            )
+            == artifact_detection_id,
         )
 
     existing = _existing()
@@ -198,8 +198,7 @@ def insert_corrected_selection(table_cls, key: dict) -> dict:
 
     The body of ``MotionCorrectedRecordingSelection.insert_selection`` (see
     its docstring for the request fields and errors). ``table_cls`` is the
-    ``MotionCorrectedRecordingSelection`` class; ``_find_existing_pk`` is
-    called on it.
+    ``MotionCorrectedRecordingSelection`` class.
     """
     from spyglass.spikesorting.v2.motion import (
         MotionEstimate,
@@ -248,20 +247,21 @@ def insert_corrected_selection(table_cls, key: dict) -> dict:
             f"{caller}: motion_corrected_recording_id {explicit} does not "
             f"match the id derived from this selection ({corrected_id})."
         )
-    existing = table_cls._find_existing_pk(master_row, corrected_id)
+    pk = {"motion_corrected_recording_id": corrected_id}
+
+    def find_existing() -> dict | None:
+        return table_cls._canonical_pk(master_row, corrected_id)
+
+    existing = find_existing()
     if existing is not None:
         return existing
-    try:
-        table_cls.insert1(
-            {"motion_corrected_recording_id": corrected_id, **master_row},
-            allow_direct_insert=True,
-        )
-    except dj.errors.DuplicateError:
-        existing = table_cls._find_existing_pk(master_row, corrected_id)
-        if existing is None:
-            raise
-        return existing
-    return {"motion_corrected_recording_id": corrected_id}
+    return table_cls._insert_or_adopt(
+        pk,
+        lambda: table_cls.insert1(
+            {**pk, **master_row}, allow_direct_insert=True
+        ),
+        find_existing,
+    )
 
 
 def motion_estimate_source_mismatch(

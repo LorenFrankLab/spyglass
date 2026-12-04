@@ -56,7 +56,6 @@ from spyglass.spikesorting.v2._review.view import (
 from spyglass.spikesorting.v2._core.selection_identity import (
     assert_supplied_id_matches,
     deterministic_id,
-    existing_selection_pk,
 )
 from spyglass.spikesorting.v2._storage.staged_outputs import (
     StagedOutputCleanupMixin,
@@ -889,13 +888,17 @@ class FigPackCurationSelection(
             field="figpack_curation_id",
         )
 
-        existing = cls._find_existing_pk(identity, deterministic_figpack_id)
+        def find_existing() -> dict | None:
+            return cls._canonical_pk(identity, deterministic_figpack_id)
+
+        existing = find_existing()
         if existing is not None:
             return existing
 
+        pk = {"figpack_curation_id": deterministic_figpack_id}
         new_row = {
             **identity,
-            "figpack_curation_id": deterministic_figpack_id,
+            **pk,
             "label_options": label_options,
             "displayed_unit_properties": pack_display_config(
                 displayed_unit_properties, review_config
@@ -903,14 +906,11 @@ class FigPackCurationSelection(
             "upload": bool(upload),
             "ephemeral": bool(ephemeral),
         }
-        try:
-            cls.insert1(new_row, allow_direct_insert=True)
-        except dj.errors.DuplicateError:
-            existing = cls._find_existing_pk(identity, deterministic_figpack_id)
-            if existing is None:
-                raise
-            return existing
-        return {"figpack_curation_id": deterministic_figpack_id}
+        return cls._insert_or_adopt(
+            pk,
+            lambda: cls.insert1(new_row, allow_direct_insert=True),
+            find_existing,
+        )
 
     def delete(self, *restrictions, safemode=None, **kwargs):
         """Delete selections and remove the local bundles of their views.
@@ -928,23 +928,6 @@ class FigPackCurationSelection(
         result = super().delete(**kwargs)
         remove_figpack_bundles(rows)
         return result
-
-    @classmethod
-    def _find_existing_pk(cls, identity, deterministic_figpack_id):
-        """Return the PK-only dict for ``identity`` or None; guard bad ids."""
-        existing_ids = (cls & identity).fetch("figpack_curation_id")
-        return existing_selection_pk(
-            [uuid.UUID(str(cid)) for cid in existing_ids],
-            deterministic_figpack_id,
-            pk_field="figpack_curation_id",
-            bypass_message=lambda bypassed: (
-                "FigPackCurationSelection has duplicate selection rows for "
-                f"{identity} with non-deterministic id(s) "
-                f"{sorted(map(str, bypassed))} (expected the content-addressed "
-                f"{deterministic_figpack_id}). This is an integrity bug -- a "
-                "row was inserted bypassing insert_selection."
-            ),
-        )
 
 
 @schema

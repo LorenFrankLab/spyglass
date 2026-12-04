@@ -13,9 +13,6 @@ from spyglass.spikesorting.v2._recording.source import (
 from spyglass.spikesorting.v2._core.lookup_validation import (
     _ensure_lookup_row_exists,
 )
-from spyglass.spikesorting.v2._core.selection_identity import (
-    existing_selection_pk,
-)
 from spyglass.spikesorting.v2._core.selection_plan import (
     build_sorting_selection_plan,
 )
@@ -117,51 +114,6 @@ def insert_selection(table_cls, key: dict) -> dict:
         input_tables=(
             "Recording / ConcatenatedRecording, ArtifactDetectionOutput or "
             "MotionCorrectedRecording"
-        ),
-    )
-
-
-def find_existing_pk(
-    table_cls,
-    master_restriction,
-    source_restriction,
-    artifact_detection_id,
-    deterministic_id,
-    motion_corrected_recording_id,
-) -> dict | None:
-    """Return the canonical PK for this sort selection, or None.
-
-    Matches the sorter, the source, the artifact detection, and the motion
-    correction, so none of those variants alias. A match with a
-    non-deterministic ``sorting_id`` raises ``DuplicateSelectionError``.
-    ``table_cls`` is ``SortingSelection``.
-    """
-    candidates = (
-        table_cls
-        & master_restriction
-        & source_restriction
-        & {"motion_corrected_recording_id": motion_corrected_recording_id}
-    ).fetch("sorting_id")
-    master_ids = {
-        sorting_id
-        for sorting_id in candidates
-        if table_cls.resolve_artifact_detection({"sorting_id": sorting_id})
-        == artifact_detection_id
-    }
-    return existing_selection_pk(
-        master_ids,
-        deterministic_id,
-        pk_field="sorting_id",
-        bypass_message=lambda bypassed: (
-            f"SortingSelection has {len(master_ids)} master rows for "
-            f"{master_restriction | source_restriction} with "
-            f"artifact_detection_id={artifact_detection_id} and "
-            f"motion_corrected_recording_id={motion_corrected_recording_id} "
-            "whose sorting_id is not the "
-            f"deterministic id {deterministic_id}: {bypassed}. This is a "
-            "non-deterministic selection row (a raw insert bypassing "
-            "insert_selection); drop it and re-insert via "
-            "insert_selection."
         ),
     )
 

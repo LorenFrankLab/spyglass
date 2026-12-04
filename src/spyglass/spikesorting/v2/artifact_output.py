@@ -246,15 +246,13 @@ def insert_artifact_bound_selection(
                 ) from key_exc
             art_merge_id = ArtifactDetectionOutput.get_merge_id(art_key)
 
-    try:
+    def insert_in_transaction() -> None:
         with table_cls._safe_context():
             insert_rows(art_merge_id)
-        return pk
+
+    try:
+        return table_cls._insert_or_adopt(pk, insert_in_transaction, refetch)
     except dj.errors.DuplicateError as exc:
-        # A concurrent caller may have inserted the same selection.
-        existing = refetch()
-        if existing is not None:
-            return existing
         master_id = ", ".join(str(value) for value in pk.values())
         raise SchemaBypassError(
             f"{table} row {master_id} exists but its stored source or "

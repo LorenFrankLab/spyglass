@@ -6,6 +6,9 @@ explicit table boundary.
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Callable
+
 import datajoint as dj
 
 from spyglass.spikesorting.v2._core.lookup_validation import (
@@ -13,7 +16,11 @@ from spyglass.spikesorting.v2._core.lookup_validation import (
     reject_duplicate_parameter_content,
     validate_lookup_rows,
 )
+from spyglass.spikesorting.v2._core.selection_identity import (
+    existing_selection_pk,
+)
 from spyglass.spikesorting.v2.exceptions import SchemaBypassError
+from spyglass.utils import logger
 from spyglass.utils.mixins import immutable
 
 
@@ -151,6 +158,86 @@ class SelectionMasterInsertGuard(immutable._IdentityMasterGuard):
             f"Insert a new selection via {self.__class__.__name__}."
             "insert_selection() instead."
         )
+
+    @classmethod
+    def _canonical_pk(
+        cls,
+        identity: dict,
+        deterministic_id: uuid.UUID,
+        *,
+        keep: Callable[[uuid.UUID], bool] | None = None,
+    ) -> dict | None:
+        """Return the deterministic PK when a row matches ``identity``, or None.
+
+        Parameters
+        ----------
+        identity : dict
+            Restriction holding the selection's logical identity.
+        deterministic_id : uuid.UUID
+            The id derived from that identity.
+        keep : callable, optional
+            Whether to keep a matching id, for identity a restriction cannot
+            express (such as the linked artifact detection).
+
+        Raises
+        ------
+        DuplicateSelectionError
+            If a kept match's id is not ``deterministic_id`` (a raw insert).
+        """
+        (pk_field,) = cls.primary_key
+        master_ids = (cls & identity).fetch(pk_field)
+        if keep is not None:
+            master_ids = [mid for mid in master_ids if keep(mid)]
+        return existing_selection_pk(
+            master_ids,
+            deterministic_id,
+            table_name=cls.__name__,
+            pk_field=pk_field,
+            identity=identity,
+        )
+
+    @classmethod
+    def _insert_or_adopt(
+        cls,
+        pk: dict,
+        insert_rows: Callable[[], None],
+        find_existing: Callable[[], dict | None],
+    ) -> dict:
+        """Insert a deterministic-id selection, or adopt a concurrent insert.
+
+        Parameters
+        ----------
+        pk : dict
+            The selection's primary key, returned after the insert.
+        insert_rows : callable
+            Inserts the selection; a lost race raises ``DuplicateError``.
+        find_existing : callable
+            Returns the existing selection's key, or ``None``.
+
+        Returns
+        -------
+        dict
+            ``pk``, or the existing key after a lost race.
+
+        Raises
+        ------
+        datajoint.errors.DuplicateError
+            If the insert collides but ``find_existing`` finds no row.
+        """
+        try:
+            insert_rows()
+        except dj.errors.DuplicateError:
+            existing = find_existing()
+            if existing is None:
+                raise
+            logger.debug(
+                "%s.insert_selection: lost deterministic-id race on %s; "
+                "returning the existing row.",
+                cls.__name__,
+                existing,
+            )
+            return existing
+        return pk
 
 
 class ImmutableParamsLookup(immutable.ImmutableParamsLookup):
