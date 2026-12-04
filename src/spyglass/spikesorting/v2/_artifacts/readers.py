@@ -105,7 +105,7 @@ def read_owned_artifact_intervals(detection_cls, key):
     """Return the artifact-removed ``valid_times`` a detection row owns.
 
     Reads the row's ``RemovedInterval`` part rows, so a missing
-    ``IntervalList`` row raises in ``fetch1`` instead of being dropped.
+    ``IntervalList`` row raises ``ValueError`` instead of being dropped.
 
     Parameters
     ----------
@@ -139,16 +139,24 @@ def read_owned_artifact_intervals(detection_cls, key):
             "rows must own their generated IntervalList rows through the part "
             "table; re-populate this artifact detection."
         )
+    # One query for every owned row; a missing row still raises below.
+    fetched = {
+        (row["nwb_file_name"], row["interval_list_name"]): row["valid_times"]
+        for row in (IntervalList & part_rows).fetch(
+            "nwb_file_name", "interval_list_name", "valid_times", as_dict=True
+        )
+    }
     result = {}
     for part_row in part_rows:
-        valid_times = (
-            IntervalList
-            & {
-                "nwb_file_name": part_row["nwb_file_name"],
-                "interval_list_name": part_row["interval_list_name"],
-            }
-        ).fetch1("valid_times")
-        result[part_row["nwb_file_name"]] = valid_times
+        owned = (part_row["nwb_file_name"], part_row["interval_list_name"])
+        if owned not in fetched:
+            raise ValueError(
+                f"{detection_cls.__name__}.get_artifact_removed_intervals: "
+                f"IntervalList row {dict(zip(('nwb_file_name', 'interval_list_name'), owned))!r} "
+                "owned by its RemovedInterval part is missing; re-populate "
+                "this artifact detection."
+            )
+        result[part_row["nwb_file_name"]] = fetched[owned]
     return result
 
 
@@ -172,12 +180,24 @@ def collect_artifact_interval_rows_to_remove(rows, detection_cls):
         ``{nwb_file_name, interval_list_name}`` restrictions to remove
         after the master delete commits.
     """
-    interval_rows_to_remove = []
     part_table = detection_cls.RemovedInterval
-    for row in rows:
-        part_rows = (part_table & row).fetch(
-            "nwb_file_name", "interval_list_name", as_dict=True
+    master_pk = detection_cls.primary_key
+    # One query for every master row, grouped back by master key.
+    owned_by_master: dict[tuple, list] = {}
+    for part_row in (part_table & rows).fetch(
+        *master_pk, "nwb_file_name", "interval_list_name", as_dict=True
+    ):
+        owned_by_master.setdefault(
+            tuple(part_row[k] for k in master_pk), []
+        ).append(
+            {
+                "nwb_file_name": part_row["nwb_file_name"],
+                "interval_list_name": part_row["interval_list_name"],
+            }
         )
+    interval_rows_to_remove = []
+    for row in rows:
+        part_rows = owned_by_master.get(tuple(row[k] for k in master_pk))
         if not part_rows:
             raise ValueError(
                 f"{detection_cls.__name__}.delete: "
