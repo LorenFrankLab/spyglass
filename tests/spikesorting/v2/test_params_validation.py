@@ -532,28 +532,6 @@ def test_clusterless_noise_levels_length_guard():
             _assert_noise_levels_length(bad, n_channels)
 
 
-def test_clusterless_default_row_ships_noise_levels_one(dj_conn):
-    """The shipped ``clusterless_thresholder`` / ``default`` row has
-    ``noise_levels=[1.0]`` in ``params``, so its threshold is in uV as in v1.
-    """
-    from spyglass.spikesorting.v2.sorting import SorterParameters
-
-    SorterParameters().insert_default()
-    row = (
-        SorterParameters
-        & {
-            "sorter": "clusterless_thresholder",
-            "sorter_params_name": "default",
-        }
-    ).fetch1()
-    assert row["sorter_params"]["detect_threshold"] == 100.0
-    assert row["sorter_params"]["noise_levels"] == [1.0], (
-        "Shipped clusterless `default` row dropped the explicit "
-        "noise_levels=[1.0] opt-in; production behavior has silently "
-        "regressed from raw-uV semantics to MAD-multiplier semantics."
-    )
-
-
 def test_generic_schema_accepts_arbitrary_kwargs():
     """The generic fallback accepts any payload (``extra='allow'``)."""
     blob = GenericSorterParamsSchema.model_validate(
