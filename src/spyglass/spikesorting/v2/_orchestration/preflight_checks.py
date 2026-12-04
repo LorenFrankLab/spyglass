@@ -21,7 +21,6 @@ from spyglass.spikesorting.v2._orchestration.preflight_motion import (
 from spyglass.spikesorting.v2._orchestration.preflight_runtime import (
     _check_sorter_execution,
 )
-from spyglass.spikesorting.v2.exceptions import PreflightError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -52,23 +51,6 @@ def _sampling_rate_matches(actual_rate: float, bundle) -> bool:
         abs(actual_rate - bundle.sampling_rate_hz)
         <= _SAMPLING_RATE_TOLERANCE * bundle.sampling_rate_hz
     )
-
-
-def _raising_check(
-    caller: "str | None" = None,
-) -> "Callable[[str, Any, str], bool]":
-    """A check callback that raises ``PreflightError`` on the first failure.
-
-    Lets the concat preflight reuse the ``_check_*`` helpers. The message is
-    the failing check's fix, prefixed with ``"{caller}: "`` when given.
-    """
-
-    def _check(name: str, ok, fix: str) -> bool:
-        if not bool(ok):
-            raise PreflightError(fix if caller is None else f"{caller}: {fix}")
-        return True
-
-    return _check
 
 
 def _collecting_check(
@@ -647,27 +629,6 @@ def _check_motion_stage(
             sorter_motion or "",
         )
     return motion_recipe
-
-
-def assert_preset_compute_rows(
-    bundle, *, caller: str = "run_v2_concat_pipeline", sort_checks: bool = True
-) -> "dict | None":
-    """Raise ``PreflightError`` if a preset's compute-time rows / sorter binary
-    are missing.
-
-    The mode-independent half of ``preflight_v2_pipeline``, used by
-    :func:`assert_concat_preflight`. Raises on the first failing check.
-    ``sort_checks=False`` stops after the preprocessing and artifact rows.
-
-    Returns
-    -------
-    dict or None
-        The preset's ``SorterParameters`` row, or ``None`` when
-        ``sort_checks`` is False.
-    """
-    return _check_preset_compute_rows(
-        _raising_check(caller), bundle, sort_checks=sort_checks
-    )
 
 
 def _check_preset_compute_rows(

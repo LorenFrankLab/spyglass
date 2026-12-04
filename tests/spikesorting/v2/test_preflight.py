@@ -1784,65 +1784,57 @@ def test_preflight_matlab_local_backend_errors(
 
 
 # --------------------------------------------------------------------------- #
-# assert_preset_compute_rows: compute-row and sorter checks shared with
+# _check_preset_compute_rows: compute-row and sorter checks shared with
 # the concat preflight.
 # --------------------------------------------------------------------------- #
 
 _CONCAT_PRESET = "franklab_concat_hippocampus_30khz_ms5_2026_09"
 
 
-@pytest.mark.database
-def test_assert_preset_compute_rows_passes_for_seeded_concat_preset(dj_conn):
-    """A seeded concat preset's compute rows + local sorter pass the check."""
-    from spyglass.spikesorting.v2 import initialize_v2_defaults
-    from spyglass.spikesorting.v2._orchestration.preflight import (
-        assert_preset_compute_rows,
+def _preset_compute_row_failures(bundle) -> list[str]:
+    """The fix text of each failing preset compute-row check, in order."""
+    from spyglass.spikesorting.v2._orchestration.preflight_checks import (
+        _check_preset_compute_rows,
+        _collecting_check,
     )
 
-    from spyglass.spikesorting.v2.pipeline import _PIPELINE_PRESETS
-
-    initialize_v2_defaults()
-    bundle = _PIPELINE_PRESETS[_CONCAT_PRESET]
-    # No raise: every param row is seeded and mountainsort5 is a local SI sorter.
-    assert_preset_compute_rows(bundle)
+    checks = []
+    _check_preset_compute_rows(
+        _collecting_check(checks), bundle, sort_checks=True
+    )
+    return [check.fix for check in checks if not check.ok]
 
 
 @pytest.mark.database
-def test_assert_preset_compute_rows_raises_on_missing_sorter_row(dj_conn):
-    """A missing SorterParameters row fails fast with the exact fix."""
+@pytest.mark.parametrize(
+    "update, fix",
+    [
+        pytest.param({}, None, id="seeded"),
+        pytest.param(
+            {"sorter_params_name": "does_not_exist_xyz"},
+            "SorterParameters row",
+            id="missing_sorter_row",
+        ),
+        pytest.param(
+            {"preprocessing_params_name": "does_not_exist_xyz"},
+            "PreprocessingParameters row",
+            id="missing_preprocessing_row",
+        ),
+    ],
+)
+def test_check_preset_compute_rows(dj_conn, update, fix):
+    """A seeded concat preset's compute rows and local sorter pass; a missing
+    parameter row fails first, with the exact fix."""
     from spyglass.spikesorting.v2 import initialize_v2_defaults
-    from spyglass.spikesorting.v2._orchestration.preflight import (
-        assert_preset_compute_rows,
-    )
-
     from spyglass.spikesorting.v2.pipeline import _PIPELINE_PRESETS
 
     initialize_v2_defaults()
-    bundle = _PIPELINE_PRESETS[_CONCAT_PRESET].model_copy(
-        update={"sorter_params_name": "does_not_exist_xyz"}
-    )
-    with pytest.raises(PreflightError, match="SorterParameters row"):
-        assert_preset_compute_rows(bundle)
-
-
-@pytest.mark.database
-def test_assert_preset_compute_rows_raises_on_missing_preprocessing_row(
-    dj_conn,
-):
-    """A missing PreprocessingParameters row fails fast with the exact fix."""
-    from spyglass.spikesorting.v2 import initialize_v2_defaults
-    from spyglass.spikesorting.v2._orchestration.preflight import (
-        assert_preset_compute_rows,
-    )
-
-    from spyglass.spikesorting.v2.pipeline import _PIPELINE_PRESETS
-
-    initialize_v2_defaults()
-    bundle = _PIPELINE_PRESETS[_CONCAT_PRESET].model_copy(
-        update={"preprocessing_params_name": "does_not_exist_xyz"}
-    )
-    with pytest.raises(PreflightError, match="PreprocessingParameters row"):
-        assert_preset_compute_rows(bundle)
+    bundle = _PIPELINE_PRESETS[_CONCAT_PRESET].model_copy(update=update)
+    failures = _preset_compute_row_failures(bundle)
+    if fix is None:
+        assert failures == []
+    else:
+        assert failures and fix in failures[0]
 
 
 _CONTAINER_PRESET = "franklab_probe_hippocampus_30khz_ms4_singularity_2026_06"
@@ -1868,16 +1860,13 @@ def test_assert_concat_preflight_raises_on_missing_group(dj_conn):
 
 
 @pytest.mark.database
-def test_assert_preset_compute_rows_container_backend_checks_runtime(
+def test_check_preset_compute_rows_container_backend_checks_runtime(
     dj_conn, monkeypatch
 ):
     """A container-backend preset's runtime is a blocking check, as in
     single-session."""
     import spyglass.spikesorting.v2._orchestration.preflight_runtime as preflight_mod
     from spyglass.spikesorting.v2 import initialize_v2_defaults
-    from spyglass.spikesorting.v2._orchestration.preflight import (
-        assert_preset_compute_rows,
-    )
     from spyglass.spikesorting.v2.pipeline import _PIPELINE_PRESETS
 
     initialize_v2_defaults()
@@ -1889,10 +1878,8 @@ def test_assert_preset_compute_rows_container_backend_checks_runtime(
         "_container_runtime_available",
         lambda backend: (False, f"{backend} not installed"),
     )
-    with pytest.raises(
-        PreflightError, match="^run_v2_concat_pipeline: .*not runnable here"
-    ):
-        assert_preset_compute_rows(bundle)
+    failures = _preset_compute_row_failures(bundle)
+    assert failures and "not runnable here" in failures[0]
 
     # Runtime available -> the container check passes (no local install needed).
     monkeypatch.setattr(
@@ -1900,7 +1887,7 @@ def test_assert_preset_compute_rows_container_backend_checks_runtime(
         "_container_runtime_available",
         lambda backend: (True, "ok"),
     )
-    assert_preset_compute_rows(bundle)
+    assert _preset_compute_row_failures(bundle) == []
 
 
 @pytest.mark.database

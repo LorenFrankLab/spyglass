@@ -3,7 +3,7 @@
 Holds ``preflight_v2_pipeline`` / ``preflight_v2_concat_pipeline`` /
 ``preflight_v2_pipeline_session`` and re-exports its siblings:
 
-- ``preflight_checks``: per-stage checks and ``assert_preset_compute_rows``
+- ``preflight_checks``: per-stage checks
 - ``preflight_concat``: the concat checks and ``assert_concat_preflight``,
   run by a concat run
 - ``preflight_runtime``: installed sorters and container runtimes
@@ -35,7 +35,6 @@ from spyglass.spikesorting.v2._orchestration.preflight_checks import (
     _check_sorter_param_rows,
     _check_source_param_rows,
     _collecting_check,
-    assert_preset_compute_rows,
     kilosort4_double_reference_warning,
 )
 from spyglass.spikesorting.v2._orchestration.preflight_concat import (
