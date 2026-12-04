@@ -27,14 +27,14 @@
 #
 # This is the **first-sort path**. For the deeper how-tos, see:
 #
-# - [Curation](./10_Spike_SortingV2_Curation.ipynb): browser (FigPack) and
+# - [Curation](./15_Spike_SortingV2_Curation.ipynb): browser (FigPack) and
 #   step-by-step evaluate → merge → re-evaluate curation.
-# - [Presets](./10_Spike_SortingV2_Presets.ipynb): customize a preset
+# - [Presets](./16_Spike_SortingV2_Presets.ipynb): customize a preset
 #   (`clone_pipeline_preset` / `register_pipeline_preset`) and sort a whole
 #   session at once.
-# - [Cross-session](./10_Spike_SortingV2_CrossSession.ipynb): concatenate
+# - [Cross-session](./17_Spike_SortingV2_CrossSession.ipynb): concatenate
 #   same-day recordings and track units across days.
-# - [Tables](./10_Spike_SortingV2_Tables.ipynb): if you want to see each table,
+# - [Tables](./14_Spike_SortingV2_Tables.ipynb): if you want to see each table,
 #   the same stages run one table at a time.
 
 # +
@@ -256,7 +256,7 @@ describe_pipeline_presets()
 
 # To **adapt** a preset (tune one knob with `clone_pipeline_preset`, or build a
 # custom one with `register_pipeline_preset`) without hand-editing parameter
-# rows, see the [Presets how-to](./10_Spike_SortingV2_Presets.ipynb). Both save
+# rows, see the [Presets how-to](./16_Spike_SortingV2_Presets.ipynb). Both save
 # the preset in the `PipelinePreset` table, so it resolves by name in a new
 # kernel and for other lab members.
 
@@ -294,7 +294,7 @@ print(report.summary())
 # Each stage logs its start and time, and a failed stage's `PipelineStageError`
 # names the stages that finished.
 # If you want to see each table this call fills, the
-# [Tables](./10_Spike_SortingV2_Tables.ipynb) notebook runs them one at a time.
+# [Tables](./14_Spike_SortingV2_Tables.ipynb) notebook runs them one at a time.
 
 run_summary = run_v2_pipeline(
     nwb_file_name=nwb_file_name,
@@ -348,7 +348,7 @@ describe_units(run_summary["sorting_id"])
 #
 # The quickest path is **one-call auto-curation** below. For browser (FigPack)
 # curation and the **step-by-step** evaluate → merge → re-evaluate loop, see the
-# [Curation how-to](./10_Spike_SortingV2_Curation.ipynb).
+# [Curation how-to](./15_Spike_SortingV2_Curation.ipynb).
 
 root_key = {
     "sorting_id": run_summary["sorting_id"],
@@ -411,7 +411,7 @@ auto_labeled
 # to it.
 #
 # This is the same review page as in the
-# [Curation](./10_Spike_SortingV2_Curation.ipynb) notebook. Here it opens on
+# [Curation](./15_Spike_SortingV2_Curation.ipynb) notebook. Here it opens on
 # the auto-labeled curation, so the automatic labels are already ticked; the
 # Curation notebook opens on the unlabeled sort and shows the suggestions as
 # columns. Reopening the same curation with the same profile continues the same
@@ -623,7 +623,7 @@ if run_motion_example:
 #   `motion_removed_channel_ids`.
 #
 # Table-level calls, reusing the `recording_key` and `artifact_detection_key`
-# of the [Tables](./10_Spike_SortingV2_Tables.ipynb) notebook:
+# of the [Tables](./14_Spike_SortingV2_Tables.ipynb) notebook:
 #
 # ```python
 # from spyglass.spikesorting.v2.motion import (
@@ -750,13 +750,13 @@ if run_motion_example:
 # ## Next steps
 #
 # - Curate the sort in the browser (FigPack) or step by step with
-#   [Curation](./10_Spike_SortingV2_Curation.ipynb).
+#   [Curation](./15_Spike_SortingV2_Curation.ipynb).
 # - Customize a preset, or sort a whole session at once, with
-#   [Presets](./10_Spike_SortingV2_Presets.ipynb).
+#   [Presets](./16_Spike_SortingV2_Presets.ipynb).
 # - Track units across multiple sessions with
-#   [Cross-Session Spike Sorting](./10_Spike_SortingV2_CrossSession.ipynb).
+#   [Cross-Session Spike Sorting](./17_Spike_SortingV2_CrossSession.ipynb).
 # - Run each stage table yourself with
-#   [Tables](./10_Spike_SortingV2_Tables.ipynb).
+#   [Tables](./14_Spike_SortingV2_Tables.ipynb).
 # - Organize sorts across sessions and filter units with
 #   [Spike Sorting Analysis](./11_Spike_Sorting_Analysis.ipynb)
 #   (`select_units_for_analysis` builds the `SortedSpikesGroup` for you).

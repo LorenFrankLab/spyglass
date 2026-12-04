@@ -29,16 +29,16 @@ sorting.
 
 For v2, choose a notebook for the task you want to complete:
 
-- [First single-session sort](./10_Spike_SortingV2.ipynb): inspect channels and
+- [First single-session sort](./13_Spike_SortingV2.ipynb): inspect channels and
     references, choose a preset, run preflight, sort, and select a population
     for analysis.
-- [Stage tables](./10_Spike_SortingV2_Tables.ipynb): the same stages run one
+- [Stage tables](./14_Spike_SortingV2_Tables.ipynb): the same stages run one
     table at a time, from selection insert to populate and fetch.
-- [Curation and browser review](./10_Spike_SortingV2_Curation.ipynb): review
+- [Curation and browser review](./15_Spike_SortingV2_Curation.ipynb): review
     units, save drafts, commit changes, and verify merged units.
-- [Presets and whole-session sorting](./10_Spike_SortingV2_Presets.ipynb):
+- [Presets and whole-session sorting](./16_Spike_SortingV2_Presets.ipynb):
     customize a recipe and run all or selected sort groups.
-- [Concatenation and cross-session matching](./10_Spike_SortingV2_CrossSession.ipynb):
+- [Concatenation and cross-session matching](./17_Spike_SortingV2_CrossSession.ipynb):
     sort same-day recordings together, track units across days, or match
     separately reviewed, disjoint epochs of one NWB (optional Part D).
 

@@ -37,7 +37,7 @@ _FIXTURE_PATH = (
 _NOTEBOOK_PATH = (
     Path(__file__).resolve().parents[3]
     / "notebooks"
-    / "10_Spike_SortingV2.ipynb"
+    / "13_Spike_SortingV2.ipynb"
 )
 _TEAM = "ux_smoke_team"
 _INTERVAL = "raw data valid times"

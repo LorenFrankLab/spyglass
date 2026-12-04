@@ -19,7 +19,7 @@ import pytest  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 # The curation walkthrough teaches the ``ssviz`` facade.
-_NOTEBOOK = _REPO_ROOT / "notebooks" / "10_Spike_SortingV2_Curation.ipynb"
+_NOTEBOOK = _REPO_ROOT / "notebooks" / "15_Spike_SortingV2_Curation.ipynb"
 
 from spyglass.spikesorting.v2._review.visualization import (
     DISPLAY_WIDGET_EXTENSIONS,

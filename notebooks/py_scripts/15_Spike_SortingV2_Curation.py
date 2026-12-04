@@ -15,7 +15,7 @@
 # # Spike Sorting v2: Curation
 #
 # Curate a single-session v2 sort, picking up where the
-# [first-sort walkthrough](./10_Spike_SortingV2.ipynb) leaves off. It re-runs a
+# [first-sort walkthrough](./13_Spike_SortingV2.ipynb) leaves off. It re-runs a
 # sort to get a root curation, then walks ONE reviewed result through the
 # browser: open the **FigPack** review, label and merge, save, preview and
 # commit, verify the merged units, and send exactly that curation to
@@ -129,7 +129,7 @@ sort_group_id
 # ## 2. Run a root sort
 #
 # Run a sort so we have a root curation to work with (idempotent; reuses an
-# existing sort). See the [first-sort walkthrough](./10_Spike_SortingV2.ipynb)
+# existing sort). See the [first-sort walkthrough](./13_Spike_SortingV2.ipynb)
 # for the details of the recording → artifact → sort stages.
 
 report = preflight_v2_pipeline(

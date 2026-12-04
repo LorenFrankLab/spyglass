@@ -3,7 +3,7 @@
 How `spyglass.spikesorting.v2` is organized, and why.
 
 - Users: the v2 notebooks are the how-to, starting with the
-    [first sort](../notebooks/10_Spike_SortingV2.ipynb). v1 users read the
+    [first sort](../notebooks/13_Spike_SortingV2.ipynb). v1 users read the
     [migration guide](../Features/SpikeSortingV2_Migration.md).
 - Signatures and parameters: the generated
     [API reference](../api/spikesorting/v2/pipeline.md).

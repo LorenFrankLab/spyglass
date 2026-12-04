@@ -4,16 +4,16 @@ For users moving a v1 spike-sorting workflow to `spyglass.spikesorting.v2`.
 
 The how-to lives in the notebooks:
 
-- [First sort](../notebooks/10_Spike_SortingV2.ipynb): one sort group, from
+- [First sort](../notebooks/13_Spike_SortingV2.ipynb): one sort group, from
     defaults to selected spike times, plus optional drift QC and motion
     correction.
-- [Tables](../notebooks/10_Spike_SortingV2_Tables.ipynb): the same stages run
+- [Tables](../notebooks/14_Spike_SortingV2_Tables.ipynb): the same stages run
     table by table.
-- [Curation](../notebooks/10_Spike_SortingV2_Curation.ipynb): browser review,
+- [Curation](../notebooks/15_Spike_SortingV2_Curation.ipynb): browser review,
     merges, merge recovery, scripted evaluation.
-- [Presets](../notebooks/10_Spike_SortingV2_Presets.ipynb): custom presets and
+- [Presets](../notebooks/16_Spike_SortingV2_Presets.ipynb): custom presets and
     whole-session sorting.
-- [Cross-session](../notebooks/10_Spike_SortingV2_CrossSession.ipynb): same-day
+- [Cross-session](../notebooks/17_Spike_SortingV2_CrossSession.ipynb): same-day
     concatenation and unit matching.
 
 This page covers what changes from v1, how to move, and the setup to read before
@@ -386,7 +386,7 @@ table):
     non-overlapping `sort_group_ids=`.
 - **Choose the group deliberately** with `describe_sort_groups` and
     `plot_sort_group_geometry` (step 2 of the
-    [first-sort notebook](../notebooks/10_Spike_SortingV2.ipynb)). Do not assume
+    [first-sort notebook](../notebooks/13_Spike_SortingV2.ipynb)). Do not assume
     `0` is the right shank.
 - **Calibration must match for referencing.** Specific and global-median
     referencing need uniform finite offsets and uniform finite positive gains
@@ -399,7 +399,7 @@ table):
 `suggest_bad_channels` proposes `Electrode.bad_channel` flags. It bandpass
 filters the raw recording and runs SpikeInterface's `detect_bad_channels`
 (`coherence+psd`) per full shank. Step 2 of the
-[first-sort notebook](../notebooks/10_Spike_SortingV2.ipynb) shows the
+[first-sort notebook](../notebooks/13_Spike_SortingV2.ipynb) shows the
 review-then-persist calls, the seed and label rules, and how to recalibrate.
 
 - **Finalize flags before creating sort groups.** Grouping excludes flagged
@@ -464,7 +464,7 @@ v1 users drove each table. v2 tables work the same way, for when no preset fits
 or to inspect preprocessing and artifacts before sorting: fill a `*Selection`
 table with `insert_selection`, then `populate()` its computed table. A later
 pipeline call with the same inputs reuses these rows. The
-[Tables notebook](../notebooks/10_Spike_SortingV2_Tables.ipynb) runs
+[Tables notebook](../notebooks/14_Spike_SortingV2_Tables.ipynb) runs
 `Recording`, artifact detection, `Sorting`, `CurationV2`, and
 `CurationEvaluation` this way and reads the merge entry.
 
@@ -473,7 +473,7 @@ pipeline call with the same inputs reuses these rows. The
 `run_v2_pipeline_session` sorts every (or selected) sort group of a session,
 sequentially. It and its preflight both need an explicit `pipeline_preset`.
 Section 3 of the
-[Presets notebook](../notebooks/10_Spike_SortingV2_Presets.ipynb) runs them,
+[Presets notebook](../notebooks/16_Spike_SortingV2_Presets.ipynb) runs them,
 freezes the checked groups as `sort_group_ids=`, and describes
 `continue_on_error`.
 
@@ -598,7 +598,7 @@ never infer it from the latest child.
 
 Add analysis-specific metric criteria (`evaluation=`, `unit_criteria=`) from one
 explicit evaluation of the same curation. The
-[Curation notebook](../notebooks/10_Spike_SortingV2_Curation.ipynb) ("Additional
+[Curation notebook](../notebooks/15_Spike_SortingV2_Curation.ipynb) ("Additional
 SNR selection for this analysis only") shows the call.
 
 - Criteria use the `UnitSelectionParams` operators. A missing value fails the
@@ -616,7 +616,7 @@ SNR selection for this analysis only") shows the call.
 v2 tracks the usable (unmasked) time of each unit. The
 `franklab_hippocampus_2026_09_17` review profile shows `observed_duration_s`,
 `observed_firing_rate_hz`, and `observed_presence_ratio`. The
-[Curation notebook](../notebooks/10_Spike_SortingV2_Curation.ipynb) ("Observed
+[Curation notebook](../notebooks/15_Spike_SortingV2_Curation.ipynb) ("Observed
 time in metrics and analysis") defines them and shows where a selection exposes
 its observed intervals.
 
@@ -758,7 +758,7 @@ Only stored per-pair burst metrics (`BurstPairUnit`) have no v2 table.
 `QualityMetricParameters.show_available_metrics()` lists the metric names the
 installed SpikeInterface offers, and `available_template_metric_columns()` the
 valid `template_metric_columns` values. Appendix A of the
-[Curation notebook](../notebooks/10_Spike_SortingV2_Curation.ipynb) runs the
+[Curation notebook](../notebooks/15_Spike_SortingV2_Curation.ipynb) runs the
 evaluate, merge, and re-evaluate loop and lists the evaluation, table-method,
 and custom-rule details.
 
@@ -855,7 +855,7 @@ v2 has no `BurstPair` table. The v1 plotting helpers live on
 `run.start_review(...)` evaluates the selected curation with one immutable
 `CurationReviewProfile`, seeds its labels, puts metrics and suggestions in the
 unit table, and returns a resumable `FigPackReview`. The
-[Curation notebook](../notebooks/10_Spike_SortingV2_Curation.ipynb) walks
+[Curation notebook](../notebooks/15_Spike_SortingV2_Curation.ipynb) walks
 through it in section 3-browser, with the review details in Appendix C.
 
 - Local is the default: `review.open()` serves the bundle from a loopback server
@@ -992,7 +992,7 @@ v1 has no equivalent. `run_v2_concat_pipeline` sorts same-day recordings in
 separate NWB files as one, so a unit keeps one identity across them. Several
 epochs in one NWB file need no concatenation: sort one `IntervalList` covering
 them with `run_v2_pipeline`. Part A of the
-[Cross-session notebook](../notebooks/10_Spike_SortingV2_CrossSession.ipynb)
+[Cross-session notebook](../notebooks/17_Spike_SortingV2_CrossSession.ipynb)
 runs it, chooses between these paths, and shows the table-level steps.
 
 - Concatenation is the default chronic path for one day's files. For sessions
@@ -1007,7 +1007,7 @@ runs it, chooses between these paths, and shows the table-level steps.
 
 v1 has no equivalent. For sessions days or weeks apart, sort and curate each
 independently, then match. Parts B-D of the
-[Cross-session notebook](../notebooks/10_Spike_SortingV2_CrossSession.ipynb) run
+[Cross-session notebook](../notebooks/17_Spike_SortingV2_CrossSession.ipynb) run
 it, and its "Matching reference" section lists the input rules, restrictions,
 identity, results, and evidence.
 
@@ -1027,7 +1027,7 @@ v1 has no equivalent. To flag a high-drift session, run `estimate_motion` and
 read `receipt["motion_diagnostics"]["max_abs_displacement_um"]`, or query
 `MotionEstimate & "max_abs_displacement_um > 20"`. Estimating applies nothing:
 the `Recording` and the sort are unchanged. Section 10 of the
-[first-sort notebook](../notebooks/10_Spike_SortingV2.ipynb) runs it.
+[first-sort notebook](../notebooks/13_Spike_SortingV2.ipynb) runs it.
 
 ### Motion correction (experimental)
 
@@ -1048,7 +1048,7 @@ with drift has been tested.
 With `preflight=False`, a missing motion recipe raises `PipelineInputError`
 naming the entry point.
 
-Section 10 of the [first-sort notebook](../notebooks/10_Spike_SortingV2.ipynb)
+Section 10 of the [first-sort notebook](../notebooks/13_Spike_SortingV2.ipynb)
 is an optional, off-by-default example: estimate, inspect, then apply that exact
 estimate, with the rules, table-level calls, recipes, and storage notes. How
 motion estimation works is in the

@@ -15,7 +15,7 @@
 # # Cross-session spike sorting: concatenate and track units across sessions
 #
 # Four chronic workflows that build on the single-session pipeline from
-# [Spike Sorting v2](./10_Spike_SortingV2.ipynb). They compose: a daily
+# [Spike Sorting v2](./13_Spike_SortingV2.ipynb). They compose: a daily
 # concatenation from Part A is a valid matching input for Part B/C. Part C's
 # demonstration reuses A/B; Part D can run independently:
 #
@@ -861,6 +861,6 @@ if run_epoch_match:
 # ## Next steps
 #
 # - Curate the concatenated sort (Part A) or any member/named sort (Parts B/C)
-#   with [Curation](./10_Spike_SortingV2_Curation.ipynb).
+#   with [Curation](./15_Spike_SortingV2_Curation.ipynb).
 # - Organize sorts and filter units with
 #   [Spike Sorting Analysis](./11_Spike_Sorting_Analysis.ipynb).

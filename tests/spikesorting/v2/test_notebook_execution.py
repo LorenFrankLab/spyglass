@@ -116,14 +116,14 @@ def _notebook_params(nwb_file_name, sort_group_id):
 
 @pytest.mark.slow
 def test_single_session_notebook_runs(dj_conn, smoke_nwb):
-    """``10_Spike_SortingV2`` (the lean first-sort path) runs end-to-end."""
+    """``13_Spike_SortingV2`` (the lean first-sort path) runs end-to-end."""
     from spyglass.spikesorting.v2.sorting import Sorting
 
     nwb_file_name, sort_group_id = _prepare_notebook_session(
         dj_conn, "notebook_single.nwb"
     )
     namespace = _execute_notebook(
-        _NOTEBOOKS / "10_Spike_SortingV2.ipynb",
+        _NOTEBOOKS / "13_Spike_SortingV2.ipynb",
         _notebook_params(nwb_file_name, sort_group_id),
     )
     # An auto-labeled child, a receipt pinned to it, and (with FigPack) a
@@ -147,7 +147,7 @@ def test_single_session_notebook_runs(dj_conn, smoke_nwb):
 
 @pytest.mark.slow
 def test_tables_notebook_runs(dj_conn, smoke_nwb):
-    """``10_Spike_SortingV2_Tables`` fills each stage table and its merge entry."""
+    """``14_Spike_SortingV2_Tables`` fills each stage table and its merge entry."""
     from spyglass.spikesorting.spikesorting_merge import SpikeSortingOutput
     from spyglass.spikesorting.v2.metric_curation import (
         CurationEvaluation,
@@ -161,7 +161,7 @@ def test_tables_notebook_runs(dj_conn, smoke_nwb):
     params = _notebook_params(nwb_file_name, sort_group_id)
     params.pop("pipeline_preset")  # the notebook names stage rows directly
     namespace = _execute_notebook(
-        _NOTEBOOKS / "10_Spike_SortingV2_Tables.ipynb", params
+        _NOTEBOOKS / "14_Spike_SortingV2_Tables.ipynb", params
     )
     sorting_key = namespace["sorting_key"]
     curation_key = namespace["curation_key"]
@@ -181,7 +181,7 @@ def test_tables_notebook_runs(dj_conn, smoke_nwb):
 
 @pytest.mark.slow
 def test_curation_notebook_runs(dj_conn, smoke_nwb):
-    """``10_Spike_SortingV2_Curation`` runs end-to-end on the smoke session.
+    """``15_Spike_SortingV2_Curation`` runs end-to-end on the smoke session.
 
     The reviewed parent is the ``final_curation`` handed to
     ``select_units_for_analysis``; the scripted appendix must not replace it.
@@ -192,7 +192,7 @@ def test_curation_notebook_runs(dj_conn, smoke_nwb):
         dj_conn, "notebook_curation.nwb"
     )
     namespace = _execute_notebook(
-        _NOTEBOOKS / "10_Spike_SortingV2_Curation.ipynb",
+        _NOTEBOOKS / "15_Spike_SortingV2_Curation.ipynb",
         {
             **_notebook_params(nwb_file_name, sort_group_id),
             "run_scripted_curation_example": True,
@@ -219,7 +219,7 @@ def test_curation_notebook_runs(dj_conn, smoke_nwb):
 @pytest.mark.slow
 @pytest.mark.parametrize("subset", [False, True], ids=["all-groups", "subset"])
 def test_presets_notebook_runs(dj_conn, subset, monkeypatch, smoke_nwb):
-    """``10_Spike_SortingV2_Presets`` runs end-to-end on the smoke session."""
+    """``16_Spike_SortingV2_Presets`` runs end-to-end on the smoke session."""
     # Exercise the production label filter; shared v1 fixtures normally
     # disable it under test_mode, which would invalidate population receipts.
     from spyglass.spikesorting.analysis.v1 import group as group_module
@@ -248,7 +248,7 @@ def test_presets_notebook_runs(dj_conn, subset, monkeypatch, smoke_nwb):
     if subset:
         parameters["sort_group_ids"] = [sort_group_id]
     namespace = _execute_notebook(
-        _NOTEBOOKS / "10_Spike_SortingV2_Presets.ipynb",
+        _NOTEBOOKS / "16_Spike_SortingV2_Presets.ipynb",
         parameters,
     )
     # The clone is registered, and the whole-session sweep returns per-group rows.
@@ -366,7 +366,7 @@ class _NotebookFixtureMatcher:
 
 @pytest.mark.slow
 def test_cross_session_notebook_runs(dj_conn, smoke_nwb):
-    """``10_Spike_SortingV2_CrossSession`` runs all three workflows.
+    """``17_Spike_SortingV2_CrossSession`` runs all three workflows.
 
     Sessions a, b and c are copies of the smoke fixture. Part A concatenates
     a and b; Part B matches a and c; Part C matches a+b against c. Parts B
@@ -437,7 +437,7 @@ def test_cross_session_notebook_runs(dj_conn, smoke_nwb):
             )
             parameters["matcher_params_name"] = matcher_params_name
         namespace = _execute_notebook(
-            _NOTEBOOKS / "10_Spike_SortingV2_CrossSession.ipynb", parameters
+            _NOTEBOOKS / "17_Spike_SortingV2_CrossSession.ipynb", parameters
         )
     finally:
         if registry is not None:
@@ -527,7 +527,7 @@ def test_targeted_inspection_and_metric_filter_use_final_units(
             "select_units_for_analysis": select_units_for_analysis,
         }
         book = json.loads(
-            (_NOTEBOOKS / "10_Spike_SortingV2_Curation.ipynb").read_text()
+            (_NOTEBOOKS / "15_Spike_SortingV2_Curation.ipynb").read_text()
         )
         active = False
         for cell in book["cells"]:

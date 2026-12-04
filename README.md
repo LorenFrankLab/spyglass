@@ -147,7 +147,7 @@ Install the `spikesorting-v2` extra
 native MountainSort4 sorter and the MountainSort5 alternative. Configure the
 database connection and ingest your session first. Review bad channels and
 reference metadata before grouping, as shown in the
-[v2 first-sort notebook](https://lorenfranklab.github.io/spyglass/latest/notebooks/10_Spike_SortingV2/).
+[v2 first-sort notebook](https://lorenfranklab.github.io/spyglass/latest/notebooks/13_Spike_SortingV2/).
 
 ```python
 from spyglass.common.common_lab import LabTeam
@@ -198,7 +198,7 @@ Without `auto_curate=True`, a run stops at the uncurated root and
 choose a curated generation and an explicit selection policy before decoding.
 
 See the
-[Spike Sorting v2 notebooks](https://lorenfranklab.github.io/spyglass/latest/notebooks/10_Spike_SortingV2/)
+[Spike Sorting v2 notebooks](https://lorenfranklab.github.io/spyglass/latest/notebooks/13_Spike_SortingV2/)
 for presets, curation, concatenation, and cross-session unit matching, and the
 [v1→v2 migration guide](https://lorenfranklab.github.io/spyglass/latest/Features/SpikeSortingV2_Migration/)
 for porting existing v1 workflows. Existing v0/v1 sorts stay readable in the

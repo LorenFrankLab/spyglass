@@ -15,7 +15,7 @@
 # # Spike Sorting v2: Presets & whole-session sorting
 #
 # Two how-tos that build on the
-# [first-sort walkthrough](./10_Spike_SortingV2.ipynb): **customizing a pipeline
+# [first-sort walkthrough](./13_Spike_SortingV2.ipynb): **customizing a pipeline
 # preset** (tune one knob with `clone_pipeline_preset`, or build a custom one with
 # `register_pipeline_preset`) without hand-editing parameter rows, and **sorting an entire
 # session** (every sort group) in one call with `run_v2_pipeline_session`.
@@ -333,7 +333,7 @@ if group_changes is not None and commit_group_review:
 # Inspect the merged child, save any edits, then set
 # `commit_group_verification=True`. Another merge needs another inspection;
 # rerun this cell after that inspection. For a mistaken committed merge, follow
-# section 3-recover of the [curation notebook](./10_Spike_SortingV2_Curation.ipynb).
+# section 3-recover of the [curation notebook](./15_Spike_SortingV2_Curation.ipynb).
 
 if group_verification is not None and commit_group_verification:
     verified_changes = group_verification.preview_import()

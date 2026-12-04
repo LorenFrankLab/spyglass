@@ -14,7 +14,7 @@
 
 # # Spike Sorting v2: the stage tables
 #
-# `run_v2_pipeline` in the [first-sort walkthrough](./10_Spike_SortingV2.ipynb)
+# `run_v2_pipeline` in the [first-sort walkthrough](./13_Spike_SortingV2.ipynb)
 # is the primary path: one call fills every table below. This notebook runs the
 # same stages one table at a time, for when no preset fits or to inspect
 # preprocessing and artifacts before sorting.

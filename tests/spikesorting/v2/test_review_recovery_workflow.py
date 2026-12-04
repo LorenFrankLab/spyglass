@@ -20,7 +20,7 @@ _ROOT = Path(__file__).resolve().parents[3]
 
 def _workflow():
     notebook = json.loads(
-        (_ROOT / "notebooks/10_Spike_SortingV2_Curation.ipynb").read_text()
+        (_ROOT / "notebooks/15_Spike_SortingV2_Curation.ipynb").read_text()
     )
     recovery = []
     in_recovery = False

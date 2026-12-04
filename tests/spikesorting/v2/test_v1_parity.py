@@ -321,7 +321,7 @@ def test_no_phase_label_leakage_in_runtime_code():
     notebook_scripts = tuple(
         sorted(
             (repo_root / "notebooks" / "py_scripts").glob(
-                "10_Spike_SortingV2*.py"
+                "*_Spike_SortingV2*.py"
             )
         )
     )
