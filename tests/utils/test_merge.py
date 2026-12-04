@@ -1,3 +1,5 @@
+from uuid import UUID
+
 import datajoint as dj
 import numpy as np
 import pytest
@@ -1268,6 +1270,42 @@ def test_merge_fetch_key_only_returns_merge_keys(merge_repro):
     assert all(set(k) == {"merge_id"} for k in keys), (
         "merge_fetch('KEY') reaches the union directly, bypassing fetch's "
         "master-only shortcut, so it needs the same KEY rebuild."
+    )
+
+
+# ------------- the merged query's heading (item 26) -------------------------
+
+
+def test_fetch_uuid_from_second_part(merge_repro):
+    """A uuid column only the second part has reads back as a UUID."""
+    M = merge_repro["MergeRepro"]()
+    values = [v for v in M.fetch("b_uuid") if v is not None]
+    assert values, "Test setup: the SourceB row carries a b_uuid."
+    assert all(isinstance(v, UUID) for v in values), (
+        f"Got {values!r}. The union takes each column's type from the first "
+        "part, which has no b_uuid, so the value came back as raw bytes."
+    )
+
+
+def test_fetch_frame_has_columns(merge_repro):
+    """format='frame' puts the data in columns, not all in the index."""
+    M = merge_repro["MergeRepro"]()
+    df = M.fetch(format="frame")
+    assert not df.empty, f"A frame of {len(M)} rows reported empty."
+    assert "source" in df.columns, (
+        f"Frame columns are {list(df.columns)}. Every union column is part of "
+        "the primary key, so they all land in the index and none is readable "
+        "as a column."
+    )
+
+
+def test_fetch_no_attrs_no_match_is_empty_frame(merge_repro):
+    """A no-field fetch matching nothing gives an empty result, not []."""
+    M = merge_repro["MergeRepro"]()
+    df = (M & {"b_id": 99}).fetch(format="frame")
+    assert hasattr(df, "empty") and df.empty, (
+        f"Got {df!r}. A bare [] has no .empty, so df.empty raises "
+        "AttributeError where a plain table gives an empty frame."
     )
 
 

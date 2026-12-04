@@ -1,4 +1,5 @@
 import sys
+from uuid import UUID
 
 import datajoint as dj
 import pytest
@@ -28,7 +29,9 @@ def merge_repro_schema(SpyglassMixin, _Merge):
     ``part_attr`` is in each source's primary key, so it propagates into the
     merge Part table's heading: a bare ``-> Source`` FK pulls primary-key
     attributes only. The sources are heterogeneous (``a_id`` vs ``b_id``), so
-    multi-part fetch has to reconcile differing field names. ``SourceA`` and
+    multi-part fetch has to reconcile differing field names. ``b_uuid`` is a
+    ``uuid`` column the second part alone has, so a fetch of it reads a column
+    whose type the first part does not declare. ``SourceA`` and
     ``SourceB`` are ``Computed`` so ``populate()`` is exercisable; they are
     bound onto this module below, where ``source_class_dict`` looks them up.
     """
@@ -44,8 +47,9 @@ def merge_repro_schema(SpyglassMixin, _Merge):
         definition = """
         b_id: int
         part_attr: int
+        b_uuid: uuid
         """
-        contents = [(1, 1)]
+        contents = [(1, 1, UUID("00000000-0000-0000-0000-000000000002"))]
 
     class SourceA(SpyglassMixin, dj.Computed):
         definition = """

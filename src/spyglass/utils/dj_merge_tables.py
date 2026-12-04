@@ -3,7 +3,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
 from inspect import getmodule
-from itertools import chain as iter_chain
 from pprint import pprint
 from time import time
 from typing import List, Union
@@ -618,15 +617,7 @@ class Merge(ExportMixin, dj.Manual):
                 f"fetch1 expected exactly 1 entry, but found {n}."
             )
 
-        # DataJoint's as_dict absorbs 'KEY' into the primary-key names, so
-        # read it from the master, where it is well defined
-        fetch_attrs = tuple(a for a in attrs if a not in self._DJ_SPECIAL_ATTRS)
-        rows = self.fetch(
-            *fetch_attrs,
-            log_export=log_export,
-            as_dict=True,
-            **kwargs,
-        )
+        rows = self.fetch(*attrs, log_export=log_export, as_dict=True, **kwargs)
         if not rows:
             raise DataJointError(
                 f"fetch1 matched {n} row(s) by count but could not retrieve "
@@ -634,9 +625,8 @@ class Merge(ExportMixin, dj.Manual):
                 "Verify that the attributes exist in the relevant part table."
             )
         row = rows[0]
-        if "KEY" in attrs:
-            with _master_fetch():
-                row = {**row, "KEY": super().fetch1("KEY")}
+        if "KEY" in attrs:  # as_dict returns KEY as its column, merge_id
+            row["KEY"] = {RESERVED_PRIMARY_KEY: row[RESERVED_PRIMARY_KEY]}
         if not attrs:
             return row
         if len(attrs) == 1:
@@ -859,9 +849,18 @@ class Merge(ExportMixin, dj.Manual):
 
     @classmethod
     def _merge_repr(
-        cls, restriction: str = True, include_empties=False
-    ) -> dj.expression.Union:
+        cls, restriction: str = True, include_empties=False, sources=None
+    ) -> dj.expression.QueryExpression:
         """Merged view, including null entries for columns unique to one part.
+
+        DataJoint does not unite operands that share a secondary column, so
+        every column is made primary for the union, and a union reads its
+        column types from its first operand. The union is therefore wrapped
+        in a subquery whose heading is rebuilt from the tables: ``merge_id``
+        alone is primary, and each column has the type its own table
+        declares. DataJoint's ``fetch`` then gives its usual result for
+        ``KEY``, ``format="frame"``, ``uuid`` columns, ordering and empty
+        selections.
 
         Parameters
         ---------
@@ -869,29 +868,58 @@ class Merge(ExportMixin, dj.Manual):
             Restriction to apply to the merged view
         include_empties: bool, optional
             Default False. Add columns for empty parts.
+        sources: list of str, optional
+            CamelCase part names. Default None, every part. Build the view
+            from these parts only.
 
         Returns
         ------
-        datajoint.expression.Union
+        datajoint.expression.QueryExpression
+            None when no part has a matching row and not include_empties.
         """
 
+        master = cls()
         parts = [  # join with master to include sec key (i.e., 'source')
-            cls().join(p, log_export=False)
+            master.join(p, log_export=False)
             for p in cls._merge_restrict_parts(
                 restriction=restriction,
                 add_invalid_restrict=False,
                 return_empties=include_empties,
             )
+            if sources is None or cls._part_name(p) in sources
         ]
         if not parts:
-            cls()._warn_msg("No parts found. Try adjusting restriction.")
+            master._warn_msg("No parts found. Try adjusting restriction.")
             return
 
-        attr_dict = {  # NULL for non-numeric, 0 for numeric
-            attr.name: "0" if attr.numeric else "NULL"
-            for attr in iter_chain.from_iterable(
-                part.heading.attributes.values() for part in parts
+        def decoding(attr):
+            """How DataJoint converts a fetched value of this column."""
+            return (
+                attr.dtype,
+                attr.uuid,
+                attr.json,
+                attr.is_blob,
+                attr.is_attachment,
+                attr.is_filepath,
+                attr.is_external,
+                attr.store,
+                attr.adapter,
             )
+
+        declared = {}  # each column as its own table declares it
+        untyped = dict(dj.heading.default_attribute_properties)
+        for part in parts:
+            for name, attr in part.heading.attributes.items():
+                first = declared.setdefault(name, attr)
+                if decoding(first) != decoding(attr):
+                    # Parts disagree: one conversion cannot be right for all
+                    # rows, so return the value as the database gives it
+                    declared[name] = dj.heading.Attribute(
+                        **dict(untyped, name=name, numeric=first.numeric)
+                    )
+        attr_dict = {  # NULL for non-numeric, 0 for numeric
+            name: "0" if attr.numeric else "NULL"
+            for name, attr in declared.items()
         }
 
         def _proj_part(part):
@@ -909,7 +937,13 @@ class Merge(ExportMixin, dj.Manual):
         for part in parts[1:]:  # add remaining parts
             query += _proj_part(part)
 
-        return query
+        names = query.heading.names
+        view = query.make_subquery()
+        view._heading = dj.heading.Heading(
+            dict(declared[name].todict(), in_key=name == RESERVED_PRIMARY_KEY)
+            for name in names
+        )
+        return view
 
     @classmethod
     def _merge_insert(cls, rows: list, part_name: str = None, **kwargs) -> None:
@@ -1183,8 +1217,10 @@ class Merge(ExportMixin, dj.Manual):
         return HTML(repr_html(cls._merge_repr(restriction=restriction)))
 
     @classmethod
-    def merge_restrict(cls, restriction: str = True) -> dj.U:
-        """Return a merged Union view with restriction applied.
+    def merge_restrict(
+        cls, restriction: str = True
+    ) -> dj.expression.QueryExpression:
+        """Return the merged view with restriction applied.
 
         .. deprecated:: 0.7.0
             Use ``MergeTable & restriction`` instead. The ``&`` operator now
@@ -1197,7 +1233,7 @@ class Merge(ExportMixin, dj.Manual):
 
         Returns
         -------
-        datajoint.Union
+        datajoint.expression.QueryExpression
             Merged view with restriction applied.
         """
         cls._deprecate("merge_restrict", "T & restriction")
@@ -1225,12 +1261,7 @@ class Merge(ExportMixin, dj.Manual):
         query = cls._merge_repr(restriction=restriction)
         if query is None:
             return  # No parts, nothing to delete
-        uuids = [
-            {k: v}
-            for entry in query.fetch("KEY")
-            for k, v in entry.items()
-            if k == RESERVED_PRIMARY_KEY
-        ]
+        uuids = query.fetch("KEY")
         if not uuids:
             return  # Nothing to delete
         (cls() & uuids).delete(**kwargs)
@@ -1614,14 +1645,11 @@ class Merge(ExportMixin, dj.Manual):
         DataJointError
             If no part table has every named attribute.
         """
-        query = self._merge_repr(restriction=restriction)
-
         # A part without a requested column has no value for it. Keep only
         # the rows of parts that have every requested column, rather than
         # return the NULL or 0 that _merge_repr fills in.
         wanted = set(attrs) - self._DJ_SPECIAL_ATTRS - set(self.heading.names)
-        # An attribute no part has at all gets DataJoint's own error,
-        # "Attribute `x` not found", here or below when no row matches.
+        sources = None
         if wanted and wanted <= self._get_all_heading_fields():
             sources = [  # from the cache: no part table is built to decide
                 name
@@ -1633,63 +1661,31 @@ class Merge(ExportMixin, dj.Manual):
                     f"No part table has every column in {sorted(wanted)}. "
                     "Fetch them in separate calls, or restrict to one source."
                 )
-            if query is None or not wanted <= set(query.heading.names):
-                # No selected row is from a part with these columns.
-                # Return the empty result a plain table gives.
-                logger.info(
-                    f"No selected row comes from a part with {sorted(wanted)}."
-                )
-                part = getattr(self, sources[0])()
-                empty = self.join(part, log_export=False) & False
-                return empty.fetch(*attrs, **kwargs)
-            query = query & [{RESERVED_SECONDARY_KEY: name} for name in sources]
 
-        if query is None:  # no part matched the restriction
-            if unknown := wanted - self._get_all_heading_fields():
-                raise DataJointError(
-                    f"Attribute `{sorted(unknown)[0]}` not found."
+        # A named column is read from the parts that have it. If none of
+        # them has a selected row, the empty parts give DataJoint's empty
+        # result, with the columns of the request. A name that no part has
+        # is read from every part, empty or not, so that DataJoint's own
+        # error names it.
+        unknown = bool(wanted) and sources is None
+        query = self._merge_repr(
+            restriction=restriction, include_empties=unknown, sources=sources
+        )
+        if query is None:
+            if not wanted:
+                logger.info(
+                    "No merge fetch results.\n\t"
+                    + "If restricting by source, use a dict: "
+                    + "`M.fetch({'source':'X'})`"
                 )
-            logger.info(
-                "No merge fetch results.\n\t"
-                + "If restricting by source, use a dict: "
-                + "`M.fetch({'source':'X'})`"
+            query = self._merge_repr(
+                restriction=restriction, include_empties=True, sources=sources
             )
-            return []
 
         if log_export and self.export_id:
-            self._log_fetch(  # Transforming restriction to merge_id
-                restriction=query.fetch(RESERVED_PRIMARY_KEY, as_dict=True)
-            )
-
-        if isinstance(query, dj.expression.Union) and (
-            kwargs.get("limit") is not None
-            or kwargs.get("offset")
-            or kwargs.get("order_by")
-        ):
-            # DataJoint builds a Union's SQL with the ORDER BY and LIMIT
-            # inside the subquery alias, as `` as `_u0 ORDER BY ...` ``
-            # (datajoint/expression.py:806), which MySQL rejects. Wrapping
-            # the union in a plain subquery puts the clauses outside it.
-            query = query.make_subquery()
-
-        if "KEY" in attrs:
-            # dj.U in _merge_repr makes every union column primary, so the
-            # union's own KEY would carry the whole row and its fill values.
-            # Read merge_id in its place and rebuild, as fetch1 does.
-            names = [RESERVED_PRIMARY_KEY if a == "KEY" else a for a in attrs]
-            if kwargs.get("as_dict"):  # each row already holds merge_id
-                return query.fetch(*dict.fromkeys(names), **kwargs)
-            fetched = query.fetch(*names, **kwargs)
-            if len(attrs) == 1:  # one sequence, not one per attribute
-                return [{RESERVED_PRIMARY_KEY: mid} for mid in fetched]
-            return [
-                (
-                    [{RESERVED_PRIMARY_KEY: mid} for mid in column]
-                    if attr == "KEY"
-                    else column
-                )
-                for attr, column in zip(attrs, fetched)
-            ]
+            merge_ids = query.fetch(RESERVED_PRIMARY_KEY, as_dict=True)
+            if merge_ids:  # Transforming restriction to merge_id
+                self._log_fetch(restriction=merge_ids)
 
         return query.fetch(*attrs, **kwargs)
 
