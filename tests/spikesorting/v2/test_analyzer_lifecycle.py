@@ -9,38 +9,14 @@ from spyglass.spikesorting.v2._core.observed_time import OBSERVATION_VERSION
 from spyglass.spikesorting.v2._core.recipe_catalog import (
     CORTEX_DISPLAY_WAVEFORMS,
 )
-from tests.spikesorting.v2._ingest_helpers import foreign_key_checks_off
+from tests.spikesorting.v2._ingest_helpers import (
+    _fresh_unit_producing_selection,
+    foreign_key_checks_off,
+)
 
 # The 'default' preprocessing recipe maps to the cortex display recipe,
 # which keys the analyzer cache folder.
 _DISPLAY = CORTEX_DISPLAY_WAVEFORMS
-
-
-def _fresh_unit_producing_selection(populated_sorting):
-    """Build a fresh MS5 ``SortingSelection`` on the fixture's
-    recording+artifact (NOT yet populated); return its ``{"sorting_id"}``.
-
-    MS5 yields units on the smoke fixture, so an analyzer folder is written.
-    Artifact-free, so it is distinct from the shared artifact-backed sort
-    that destructive tests must not delete. The caller owns populate and
-    teardown.
-    """
-    from spyglass.spikesorting.v2.sorting import (
-        SorterParameters,
-        SortingSelection,
-    )
-
-    recording_id = SortingSelection.resolve_source(populated_sorting).key[
-        "recording_id"
-    ]
-    SorterParameters.insert_default()
-    return SortingSelection.insert_selection(
-        {
-            "recording_id": recording_id,
-            "sorter": "mountainsort5",
-            "sorter_params_name": "franklab_30khz_ms5_2026_06",
-        }
-    )
 
 
 def _record_lock_acquisitions(monkeypatch):

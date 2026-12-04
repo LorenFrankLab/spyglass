@@ -9,31 +9,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-
-def _fresh_unit_producing_selection(populated_sorting):
-    """Build a fresh MS5 ``SortingSelection`` on the fixture's
-    recording+artifact (NOT yet populated); return its ``{"sorting_id"}``.
-
-    MS5 yields units on the smoke fixture. Artifact-free, so it is distinct
-    from the shared artifact-backed sort. The caller owns populate and
-    teardown.
-    """
-    from spyglass.spikesorting.v2.sorting import (
-        SorterParameters,
-        SortingSelection,
-    )
-
-    recording_id = SortingSelection.resolve_source(populated_sorting).key[
-        "recording_id"
-    ]
-    SorterParameters.insert_default()
-    return SortingSelection.insert_selection(
-        {
-            "recording_id": recording_id,
-            "sorter": "mountainsort5",
-            "sorter_params_name": "franklab_30khz_ms5_2026_06",
-        }
-    )
+from tests.spikesorting.v2._ingest_helpers import (
+    _fresh_unit_producing_selection,
+)
 
 
 def test_filtering_description_reflects_actual_steps():

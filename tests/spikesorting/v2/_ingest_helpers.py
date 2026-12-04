@@ -870,6 +870,33 @@ def write_processed_recording_nwb(
     return out_path, f"acquisition/{series_name}"
 
 
+def _fresh_unit_producing_selection(populated_sorting):
+    """Insert an MS5 ``SortingSelection`` on ``populated_sorting``'s recording.
+
+    Not yet populated; returns its ``{"sorting_id"}``. MS5 yields units on
+    the smoke fixture, so populating it writes an analyzer folder. It has no
+    artifact detection, so it is distinct from the shared artifact-backed
+    sort that destructive tests must not delete. The caller owns populate and
+    teardown.
+    """
+    from spyglass.spikesorting.v2.sorting import (
+        SorterParameters,
+        SortingSelection,
+    )
+
+    recording_id = SortingSelection.resolve_source(populated_sorting).key[
+        "recording_id"
+    ]
+    SorterParameters.insert_default()
+    return SortingSelection.insert_selection(
+        {
+            "recording_id": recording_id,
+            "sorter": "mountainsort5",
+            "sorter_params_name": "franklab_30khz_ms5_2026_06",
+        }
+    )
+
+
 def _plant_concat_sorting_selection(sid):
     """Land a minimal concat-source ``SortingSelection`` via FK-checks-off.
 
