@@ -576,6 +576,23 @@ difference.
 - A passing preflight logs one line with the check and warning counts and the
     plan. A blocked one raises `PreflightError`
     (`{caller}: preflight blocked {target}:`, one bullet per problem).
+
+#### Which preflight checks also run at insert or populate
+
+Preflight runs before any row exists, so it repeats checks that inserts and
+populates make later, to report every problem at once before compute starts.
+Its checks fall into four groups:
+
+| Group | Checks | Later counterpart |
+| --- | --- | --- |
+| Row exists | `session_exists`, `raw_exists`, `interval_exists`, `team_exists`, `sort_group_exists`, the `*_params_exist` checks, `session_group_exists` | A foreign key or `_ensure_lookup_row_exists` at insert. Preflight queries the row itself, so the message names the fix rather than an `IntegrityError`. |
+| Scientific rule | `sorter_params_valid`, `manual_exclusions_overlap_sorted_time`, `preprocessing_waveforms_mapped`, `metric_waveform_params_exist`, `motion_source_filtered`, `sorter_motion_correction_off`, `motion_estimate_applicable`, `motion_recipe_exists` | The same function the `insert_selection` or `make_fetch` path calls (`validate_sorter_params_against_wrapper`, `manual_exclusion_problem`, `waveform_params_for_preprocessing`, `_assert_is_metric_recipe`, `preprocessing_filter_problem`, `reject_internal_motion_correction`, `correction_lineage_mismatch`, `resolve_estimation_params`). |
+| Sort-group contents | `sort_group_has_electrodes`, `sort_group_geometry_distinct`, `motion_geometry_supported` | Checked again in `make_fetch` or `make_compute`, on the recording itself. Preflight reads `Probe.Electrode`, so a session that disagrees with its probe can pass preflight and fail at populate ([Contact geometry](#contact-geometry)). |
+| Environment and run arguments | `sorter_installed`, `sorter_runtime_available`, `sorter_execution_backend`, `container_runtime_available`, `pipeline_preset_known`, `motion_request_valid`, `sampling_rate_matches`, `manual_exclusion_members_exist` | None at insert: no table stores the environment, the preset or the run arguments. The run entry rechecks the preset and motion request, and `run_si_sorter` rechecks the execution backend, with the same functions. |
+
+A new rule belongs in one function that the insert or `make_fetch` path calls
+and preflight calls too. Only an environment or run-argument check should exist
+in preflight alone.
 - After the recording stage, computed or reused, the run reads the stored
     `Recording` and adds its advisories to the run warnings: a sort interval
     clipped to the raw coverage, and a requested phase shift that was skipped
