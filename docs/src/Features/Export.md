@@ -62,6 +62,11 @@ MyTable & "a = b AND c > 5"  # Will capture 'a = b AND c > 5'
 MyTable & dj.AndList(["a = b", "c > 5"])  # Will capture 'a = b AND c > 5'
 ```
 
+A fetch with `limit` or `offset` is logged as the keys of the rows it returns.
+So is a table restricted by a `dj.Top`. This holds when the limit orders by the
+primary key, which is the default. With any other `order_by`, the limit is left
+out of the log, and the export takes every row the limit chose from.
+
 An unrestricted fetch of a table in a shared schema is logged as the keys it
 returned, rather than as a restriction matching every row. Older log entries may
 still hold such a restriction, and `Export.populate` rejects a selection
