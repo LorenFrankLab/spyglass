@@ -578,7 +578,9 @@ def test_reexport_deletes_superseded_parts(common, monkeypatch):
         )
         _make_until_cleanup(monkeypatch, new_id)
 
-        assert len(Export.Table & {"export_id": old_id}) == 0
+        assert (
+            len(Export.Table & {"export_id": old_id}) == 0
+        ), "stale Export.Table row leaked after re-export"
         assert (
             len(Export.File & file_key) == 0
         ), "stale Export.File row leaked after re-export"
@@ -610,9 +612,13 @@ def test_reexport_keeps_dandi_referenced_files(common, monkeypatch):
         )
         _make_until_cleanup(monkeypatch, new_id)
 
-        assert len(Export.Table & {"export_id": old_id}) == 0
-        assert len(Export.File & file_key) == 1
-        assert len(DandiPath & file_key) == 1
+        assert (
+            len(Export.Table & {"export_id": old_id}) == 0
+        ), "stale Export.Table row leaked after re-export"
+        assert (
+            len(Export.File & file_key) == 1
+        ), "Export.File row with a DandiPath row was deleted"
+        assert len(DandiPath & file_key) == 1, "DandiPath row was deleted"
     finally:
         (DandiPath & {"dandiset_id": "000001"}).delete_quick()
         (ExportSelection & {"paper_id": paper}).super_delete(
