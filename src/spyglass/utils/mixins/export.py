@@ -272,25 +272,25 @@ class ExportMixin(FetchMixin):
         if set(banned) & self._called_funcs():
             return
 
-        # Log the query DataJoint built, so the restriction is read only once.
-        # DataJoint's own `restrict` neither logs nor warns of a no-op.
+        # Read the query DataJoint built, not the restriction: a generator
+        # cannot be read twice
         if selected is None:
+            # DataJoint's own `restrict` skips the export log and the no-op
+            # warning
             selected = (
                 self
                 if restriction is None
                 else QueryExpression.restrict(self, restriction)
             )
 
-        # DataJoint stores each condition of a query already rendered, or as
-        # `False`. Restricting a projection, or a table that carries a
-        # `dj.Top`, gives a subquery that holds only the new condition.
-        conditions = list(selected.restriction)
+        conditions = list(selected.restriction)  # rendered strings, or False
         if not isinstance(selected, ExportMixin):
+            # DataJoint made a subquery of `self` (a projection, or a table
+            # with a `dj.Top`). It holds only the new condition.
             conditions = [*self.restriction, *conditions]
         if any(cond is False for cond in conditions):
-            return  # Matches no row, so there is nothing to export
-        # A condition that matches every row adds nothing. Kept, it would
-        # hide a whole-table restriction from the checks below.
+            return  # No row matches, so there is nothing to export
+        # An always-true condition would hide a whole-table restriction below
         conditions = [c for c in conditions if not is_trivially_true(c)]
         restr_str = "AND".join(f"({cond})" for cond in conditions) or "True"
 
