@@ -7,7 +7,7 @@ from inspect import stack as inspect_stack
 from os import environ
 from typing import List
 
-from datajoint.condition import AndList, Top, make_condition
+from datajoint.condition import Top, make_condition
 from datajoint.expression import QueryExpression
 from datajoint.table import Table
 from packaging.version import parse as version_parse
@@ -228,8 +228,21 @@ class ExportMixin(FetchMixin):
         ret = {i.function for i in inspect_stack()} - ignore
         return ret
 
-    def _log_fetch(self, restriction=None, *args, **kwargs):
-        """Logs the fetch for export."""
+    def _log_fetch(self, restriction=None, selected=None):
+        """Log the rows a fetch, restrict or join selects, for the export.
+
+        Parameters
+        ----------
+        restriction : any DataJoint restriction, optional
+            Restriction the call applies on top of the one `self` carries.
+        selected : QueryExpression, optional
+            `self` with `restriction` applied, if the caller already has it.
+
+        Raises
+        ------
+        RuntimeError
+            If `restriction` is a `dj.Top`.
+        """
         if (
             not self.export_id
             or self.database == "common_usage"
@@ -256,28 +269,32 @@ class ExportMixin(FetchMixin):
         if set(banned) & self._called_funcs():
             return
 
-        restr = restriction or self.restriction or True
-        limit = kwargs.get("limit")
-        offset = kwargs.get("offset")
-        if limit or offset:  # Use result as restr if limit/offset
-            restr = self.restrict(restr).fetch(
-                log_export=False, as_dict=True, limit=limit, offset=offset
+        if selected is None:
+            # DataJoint's own `restrict`: no export log, no no-op warning
+            selected = (
+                self
+                if restriction is None
+                else QueryExpression.restrict(self, restriction)
             )
 
-        restr_str = make_condition(self, restr, set())
+        conditions = list(selected.restriction)  # rendered strings, or False
+        if not isinstance(selected, ExportMixin):
+            # DataJoint made a subquery of `self` (a projection, or a table
+            # with a `dj.Top`). It holds only the new condition.
+            conditions = [*self.restriction, *conditions]
+        if any(cond is False for cond in conditions):
+            return  # No row matches, so there is nothing to export
+        # Without its always-true conditions, a whole-table query is "True"
+        conditions = [c for c in conditions if not is_trivially_true(c)]
+        restr_str = "AND".join(f"({cond})" for cond in conditions) or "True"
 
-        if restr_str is True:
-            restr_str = "True"  # otherwise stored in table as '1'
-
-        if not (
-            isinstance(restr_str, str)
-            and (
-                (len(restr_str) > self._maximum_export_restriction_size)
-                or "SELECT" in restr_str
-                or self._is_projected()
-                or (is_trivially_true(restr_str) and self._is_shared_schema)
-            )
-        ):
+        log_by_keys = (
+            len(restr_str) > self._maximum_export_restriction_size
+            or "SELECT" in restr_str
+            or self._is_projected()
+            or (is_trivially_true(restr_str) and self._is_shared_schema)
+        )
+        if not log_by_keys:
             self._insert_log(restr_str)
             return
 
@@ -309,16 +326,11 @@ class ExportMixin(FetchMixin):
                 + "Attempting to chunk restriction by subsets of entry keys."
             )
         # get list of entry keys
-        restricted_table = (
-            self.restrict(restriction, log_export=False)
-            if restriction
-            else self
-        )
-        if not bool(restricted_table):
+        if not bool(selected):
             # No export entry needed if no selected entries
             return
 
-        restricted_entries = self._get_restricted_entries(restricted_table)
+        restricted_entries = self._get_restricted_entries(selected)
 
         if is_trivially_true(restr_str):
             self._warn_unrestricted_fetch(len(restricted_entries))
@@ -581,15 +593,15 @@ class ExportMixin(FetchMixin):
             if getattr(method, "__name__", None) == "join":  # special case
                 self._run_join(**kwargs)
             else:
-                restr = kwargs.get("restriction")
-                self._log_fetch(restriction=restr)
+                self._log_fetch(
+                    restriction=kwargs.get("restriction"),
+                    # `restrict` returns the query it built. Pass it on: a
+                    # generator restriction cannot be read a second time.
+                    selected=ret if "restriction" in kwargs else None,
+                )
             self._logger.debug(f"Export: {self._called_funcs()}")
 
         return ret
-
-    def is_restr(self, restr) -> bool:
-        """Check if a restriction is actually restricting."""
-        return bool(restr) and not restr and not isinstance(restr, Top)
 
     # -------------------------- Intercept DJ methods --------------------------
 
@@ -616,12 +628,8 @@ class ExportMixin(FetchMixin):
 
         if log_export is None:
             log_export = "fetch_nwb" not in self._called_funcs()
-        if self.is_restr(restriction) and self.is_restr(self.restriction):
-            combined = AndList([restriction, self.restriction])
-        else:  # Only combine if both are restricting
-            combined = restriction or self.restriction
         return self._run_with_log(
-            super().restrict, restriction=combined, log_export=log_export
+            super().restrict, restriction=restriction, log_export=log_export
         )
 
     def join(self, other, log_export=True, *args, **kwargs):

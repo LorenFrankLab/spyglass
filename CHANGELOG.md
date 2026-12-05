@@ -137,6 +137,15 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Optimize `RestrGraph` generation during export #1673
 - Export logs an unrestricted fetch of a shared table as keys. #1673
 - Export a key whose value holds `%`. #1673
+- Export logs a restriction together with the one its table already carries.
+    `Table & a & b` exports the rows matching `a`, not `a OR b`, and `& True` on
+    a restricted table logs that restriction, not the whole table. Log entries
+    made before this change are kept as they are #1689
+- During an export, `& False`, `& []` and `&` an empty query return no rows,
+    where they returned the table unchanged. Restricting by a generator, a
+    DataFrame or an array of several keys no longer raises, and `& None` raises
+    as it does in DataJoint #1689
+- Remove `ExportMixin.is_restr`, which returned `False` for every input #1689
 - Warn users on dirty installs #1601
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
