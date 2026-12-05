@@ -300,9 +300,10 @@ def fetch_nwb(*attrs, **kwargs):
 def get_child_references(table):
     """Get each child projected to its key plus the parent's key attributes.
 
-    ``table - get_child_references(table)`` leaves the rows that no child
-    matches. Attributes secondary in both tables are dropped because DataJoint
-    refuses to join on them.
+    Use the result to find orphans: ``table - get_child_references(table)``
+    is the rows of ``table`` that have no matching row in any child table.
+    Attributes secondary in both tables are dropped because DataJoint refuses
+    to join on them.
 
     Rows are matched by attribute name, not by foreign key. A child that
     renames a foreign key attribute is matched on the other shared attributes,
