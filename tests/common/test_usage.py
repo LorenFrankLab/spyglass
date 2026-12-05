@@ -380,6 +380,29 @@ def test_export_fetch_with_limit_logs_fetched_rows(
     assert _keys(exported) == fetched
 
 
+@pytest.mark.parametrize("step", ["fetch", "restrict"])
+def test_export_table_with_top_logs_selected_rows(
+    trodes_pos_v1, log_one_step, step
+):
+    """A table that carries a `dj.Top` exports only the rows the Top keeps."""
+    import datajoint as dj
+
+    restricted = trodes_pos_v1 & POS_0
+    top_row = restricted & dj.Top(limit=1)  # no export running yet
+    expected = _keys(top_row)
+    assert len(expected) == 1 and len(restricted) == 2
+
+    both_rows = "trodes_pos_params_name LIKE 'single%'"
+    run_step = {
+        "fetch": lambda: top_row.fetch("KEY"),
+        "restrict": lambda: (top_row & both_rows).fetch("KEY"),
+    }[step]
+    result, _, exported = log_one_step(trodes_pos_v1, run_step)
+
+    assert result == expected
+    assert _keys(exported) == expected
+
+
 def test_export_selection_joins(
     gen_export_selection, export_tbls, common, trodes_pos_v1
 ):

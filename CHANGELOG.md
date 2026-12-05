@@ -144,7 +144,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     `False`, an empty list, an empty query, a generator, an array or a
     DataFrame #1689
 - A fetch with `limit` or `offset` during an export logs the rows it returned,
-    not every row its table selects #1689
+    not every row its table selects. A table that carries a `dj.Top` logs the
+    rows the `Top` keeps #1689
 - Warn users on dirty installs #1601
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so

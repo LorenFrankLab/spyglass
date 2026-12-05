@@ -187,6 +187,10 @@ class ExportMixin(FetchMixin):
             List of keys for restricted table entries
         """
         if not self._is_projected():
+            if not isinstance(restricted_table, ExportMixin):
+                # Restricting a table that carries a `dj.Top` gives a plain
+                # query, whose fetch is not logged
+                return restricted_table.fetch("KEY")
             return restricted_table.fetch("KEY", log_export=False)
 
         # The restricted, projected table is a FreeTable, log_export keyword not relevant
@@ -269,15 +273,16 @@ class ExportMixin(FetchMixin):
         if restriction is not None:
             restr.append(restriction)
 
-        # A row limit is not part of a restriction, so a fetch with a limit
-        # is logged by the keys of its rows.
+        # A row limit is not part of a restriction, so a limited query is
+        # logged by the keys of its rows. The limit comes from
+        # `fetch(limit=...)` or from a `dj.Top` the table already carries.
         limit, offset = kwargs.get("limit"), kwargs.get("offset")
         top = (
             Top(limit, kwargs.get("order_by"), offset)
             if limit or offset
             else None
         )
-        has_row_limit = top is not None
+        has_row_limit = bool(top or self._top)
 
         restr_str = make_condition(self, restr, set())
 
