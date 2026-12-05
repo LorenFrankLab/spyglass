@@ -577,11 +577,8 @@ def add_graph_tables(SpyglassMixin):
 
 @pytest.fixture(scope="module")
 def renamed_fk_tables(SpyglassMixin, dj_conn, teardown):
-    """Children with a renamed foreign key beside the name it renames.
-
-    The name comes from another parent, from the child itself, or from a
-    second foreign key to the same parent.
-    """
+    """Children whose renamed foreign key sits beside the name it renames,
+    or beside a second foreign key to the same parent."""
     schema = dj.Schema("test_renamed_fk", connection=dj_conn)
 
     @schema

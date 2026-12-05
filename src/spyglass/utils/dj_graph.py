@@ -696,6 +696,9 @@ class AbstractGraph(ABC):
         ):
             return ["False"]  # Stop cascade if outside, see #1002
 
+        # `direction` is not read below. It marks `attr_map` as this link's
+        # own. Without it the edge is looked up by table names, which finds
+        # the same link for every foreign key between the two tables
         if not all([direction, attr_map]):
             dir_bool, edge = self._get_edge(table1, table2)
             direction = "up" if dir_bool else "down"
@@ -1035,11 +1038,9 @@ class AbstractGraph(ABC):
 
         for next_table, data in next_tables.items():
             if next_table.isnumeric():  # Skip alias nodes
-                next_table, data = next_func(next_table).popitem()
-                # Keep this link's own attr_map. Without a direction the
-                # bridge looks the edge up by table names, which finds the
-                # same link for every foreign key between the two tables
-                data = {**data, "direction": direction}
+                # Keep `data`: both edges of an alias node carry this link's
+                # attr_map, and this one also has the direction
+                next_table = next(iter(next_func(next_table)))
 
             if (
                 next_table in self.no_visit  # Subclasses can set this
