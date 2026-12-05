@@ -232,8 +232,6 @@ def log_one_step(export_tbls):
                 & {"table_name": table.full_table_name}
             ).fetch("restriction")
         )
-        if not logged:
-            return result, logged, table & False
         exported = table & ExportSelection._condense_restrictions(
             table.full_table_name, logged
         )
@@ -244,7 +242,8 @@ def log_one_step(export_tbls):
     # These rows belong to one test, so they go whatever `teardown` says:
     # left behind, they change the highest export_id other tests read.
     (ExportSelection & paper_key).super_delete(warn=False, safemode=False)
-    ExportSelection._export_cache.clear()  # the freed id may be used again
+    # The freed id may be used again. Tables share the class-level cache.
+    type(ExportSelection)._export_cache.clear()
 
 
 # The two TrodesPosV1 rows share an interval and differ in params
