@@ -282,7 +282,8 @@ class ExportMixin(FetchMixin):
         if set(banned) & self._called_funcs():
             return
 
-        # Log the query DataJoint built, so the restriction is read only once
+        # Log the query DataJoint built, so the restriction is read only once.
+        # DataJoint's own `restrict` neither logs nor warns of a no-op.
         if selected is None:
             selected = (
                 self

@@ -144,9 +144,11 @@ my_lfp_data = (
 ).fetch()
 # -
 
-# **Note**: Compound resrictions (e.g., `Table & a & b`) will be logged separately
-# as `Table & a` or `Table & b`. To fully restrict, use strings (e.g.,
-# `Table & 'a AND b'`) or `dj.AndList([a,b])`.
+# **Note**: Compound restrictions (e.g., `Table & a & b`) are logged at each
+# step: `Table & a`, then `Table & 'a AND b'`. The export takes the rows of every
+# logged step, so this one takes every row matching `a`. To export only the
+# final rows, use one restriction: a string (e.g., `Table & 'a AND b'`) or
+# `dj.AndList([a,b])`.
 
 # We can check that it was logged. The syntax of the restriction will look
 # different from what we see in python, but the `preview_tables` will look
