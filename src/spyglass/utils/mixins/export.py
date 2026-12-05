@@ -268,12 +268,16 @@ class ExportMixin(FetchMixin):
         )
         if restriction is not None:
             restr.append(restriction)
-        limit = kwargs.get("limit")
-        offset = kwargs.get("offset")
-        if limit or offset:  # Use result as restr if limit/offset
-            restr = self.restrict(restr).fetch(
-                log_export=False, as_dict=True, limit=limit, offset=offset
-            )
+
+        # A row limit is not part of a restriction, so a fetch with a limit
+        # is logged by the keys of its rows.
+        limit, offset = kwargs.get("limit"), kwargs.get("offset")
+        top = (
+            Top(limit, kwargs.get("order_by"), offset)
+            if limit or offset
+            else None
+        )
+        has_row_limit = top is not None
 
         restr_str = make_condition(self, restr, set())
 
@@ -285,7 +289,8 @@ class ExportMixin(FetchMixin):
         if not (
             isinstance(restr_str, str)
             and (
-                (len(restr_str) > self._maximum_export_restriction_size)
+                has_row_limit
+                or (len(restr_str) > self._maximum_export_restriction_size)
                 or "SELECT" in restr_str
                 or self._is_projected()
                 or (is_trivially_true(restr_str) and self._is_shared_schema)
@@ -294,7 +299,12 @@ class ExportMixin(FetchMixin):
             self._insert_log(restr_str)
             return
 
-        if "SELECT" in restr_str:
+        if has_row_limit:
+            self._logger.debug(
+                "Query has a row limit. Exporting entry restrictions instead"
+            )
+
+        elif "SELECT" in restr_str:
             self._logger.debug(
                 "Restriction contains subquery. Exporting entry restrictions instead"
             )
@@ -327,6 +337,8 @@ class ExportMixin(FetchMixin):
             if restriction is not None
             else self
         )
+        if top:
+            restricted_table = restricted_table.restrict(top, log_export=False)
         if not bool(restricted_table):
             # No export entry needed if no selected entries
             return
@@ -594,8 +606,12 @@ class ExportMixin(FetchMixin):
             if getattr(method, "__name__", None) == "join":  # special case
                 self._run_join(**kwargs)
             else:
-                restr = kwargs.get("restriction")
-                self._log_fetch(restriction=restr)
+                self._log_fetch(
+                    restriction=kwargs.get("restriction"),
+                    limit=kwargs.get("limit"),
+                    offset=kwargs.get("offset"),
+                    order_by=kwargs.get("order_by"),
+                )
             self._logger.debug(f"Export: {self._called_funcs()}")
 
         return ret

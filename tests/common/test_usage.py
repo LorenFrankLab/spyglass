@@ -356,6 +356,30 @@ def test_export_restrict_after_rename_matches_datajoint(
     assert _keys(exported) == _keys(trodes_pos_v1 & ONE_PARAMS)
 
 
+@pytest.mark.parametrize(
+    "limits",
+    [
+        {"limit": 1},
+        {"limit": 1, "order_by": "trodes_pos_params_name DESC"},
+        {"limit": 1, "offset": 1},
+    ],
+    ids=["limit", "order_by", "offset"],
+)
+def test_export_fetch_with_limit_logs_fetched_rows(
+    trodes_pos_v1, log_one_step, limits
+):
+    """A fetch with a row limit exports the rows it returned, not all rows."""
+    restricted = trodes_pos_v1 & POS_0
+    assert len(restricted) == 2
+
+    fetched, _, exported = log_one_step(
+        trodes_pos_v1, lambda: restricted.fetch("KEY", **limits)
+    )
+
+    assert len(fetched) == 1
+    assert _keys(exported) == fetched
+
+
 def test_export_selection_joins(
     gen_export_selection, export_tbls, common, trodes_pos_v1
 ):
