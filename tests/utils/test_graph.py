@@ -120,7 +120,7 @@ def test_rg_add_list(add_graph_rgs, add_graph_tables):
     ), "Unexpected child restricted table length for union of rg_1 and rg_2."
 
 
-def _renamed_fk_graph(tables, restr, child="UnitPair"):
+def _renamed_fk_graph(tables, restr, child):
     from spyglass.utils.dj_graph import RestrGraph
 
     pair = tables[child]
@@ -135,21 +135,14 @@ def _renamed_fk_graph(tables, restr, child="UnitPair"):
 
 def _restricted_keys(graph, table):
     ft = graph._get_ft(table.full_table_name, with_restr=True)
-    return {
-        (int(s), int(u)) for s, u in zip(*ft.fetch("session_id", "unit_id"))
-    }
-
-
-def test_rg_cascades_renamed_fk_onto_existing_attr(renamed_fk_tables):
-    """Up-cascade does not raise when a rename targets an existing attr."""
-    graph = _renamed_fk_graph(renamed_fk_tables, "unit_id = 10")
-    kept = _restricted_keys(graph, renamed_fk_tables["KeptUnit"])
-    assert kept == {(0, 10), (1, 10)}, "Clean FK path failed to restrict."
+    return {tuple(int(v) for v in key.values()) for key in ft.fetch("KEY")}
 
 
 @pytest.mark.parametrize(
     "child, restr, parent, expected",
     [
+        # the same-name foreign key beside the renamed one
+        ("UnitPair", "unit_id = 10", "KeptUnit", {(0, 10), (1, 10)}),
         # each contributor, in its own session
         ("UnitPair", "unit_id = 10", "Unit", {(0, 1), (1, 2)}),
         # shared key still restricts
@@ -159,16 +152,28 @@ def test_rg_cascades_renamed_fk_onto_existing_attr(renamed_fk_tables):
         # both keys below the `---` line
         ("UnitPairById", "pair_id = 0", "Unit", {(0, 1)}),
         # two renames, one onto a name the child has: session still restricts
-        ("ProbeUnitPair", "pair_id = 0", "ProbeUnit", {(0, 1)}),
+        ("ProbeUnitPair", "pair_id = 0", "ProbeUnit", {(0, 1, 1)}),
     ],
 )
 def test_rg_renamed_fk_restricts_referenced_parents(
     renamed_fk_tables, child, restr, parent, expected
 ):
     """Parent rows equal exactly those referenced through the renamed FK."""
-    graph = _renamed_fk_graph(renamed_fk_tables, restr, child=child)
-    units = _restricted_keys(graph, renamed_fk_tables[parent])
-    assert units == expected, f"Renamed FK restricted {units}"
+    graph = _renamed_fk_graph(renamed_fk_tables, restr, child)
+    keys = _restricted_keys(graph, renamed_fk_tables[parent])
+    assert keys == expected, f"Renamed FK restricted {parent} to {keys}"
+
+
+def test_rg_renamed_fk_ambiguous_orientation_raises(renamed_fk_tables):
+    """A rename that fits both tables in both directions is not guessed."""
+    from spyglass.utils.dj_graph import AbstractGraph
+
+    with pytest.raises(dj.DataJointError, match="Cannot orient"):
+        AbstractGraph._bridge_renamed_values(
+            renamed_fk_tables["UnitPair"],
+            renamed_fk_tables["KeptUnit"],
+            {"unit_id": "session_id"},
+        )
 
 
 def test_rg_revisits_with_expanded_restriction(graph_tables):

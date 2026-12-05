@@ -615,9 +615,9 @@ class AbstractGraph(ABC):
     ) -> QueryExpression:
         """Restrict ft2 by ft1 when ft1 already has both names of a rename.
 
-        Takes the distinct values of ft1's renamed source attributes, plus
-        primary key attributes shared with ft2 that are not renamed, and
-        renames them onto ft2's names.
+        Takes the distinct values of ft1's foreign key attributes, plus any
+        other ft1 primary key attributes ft2 also has, and renames the
+        renamed attributes onto ft2's names.
 
         Parameters
         ----------
@@ -626,39 +626,32 @@ class AbstractGraph(ABC):
         ft2 : QueryExpression
             Table to restrict.
         attr_map : dict
-            Foreign key attribute map between ft1 and ft2.
+            Mapping of ft2 attribute names to ft1 attribute names, as
+            oriented by the caller.
 
         Returns
         -------
         QueryExpression
             ft2 restricted by ft1.
+
+        Raises
+        ------
+        DataJointError
+            If a rename also fits the other way round.
         """
-        renames = dict()  # ft2 name -> ft1 name
-        for name_a, name_b in attr_map.items():
-            if name_a == name_b:
-                continue
-            fits = [
-                (target, source)
-                for target, source in ((name_a, name_b), (name_b, name_a))
-                if target in ft2.heading.names and source in ft1.heading.names
-            ]
-            if len(fits) != 1:
-                raise dj.errors.DataJointError(
-                    f"Cannot orient rename {attr_map} between tables"
-                )
-            renames.update(fits)
-        same = [
-            name_a for name_a, name_b in attr_map.items() if name_a == name_b
-        ]
-        shared = same + [
+        names1, names2 = set(ft1.heading.names), set(ft2.heading.names)
+        renames = {new: old for new, old in attr_map.items() if new != old}
+        if any(new in names1 and old in names2 for new, old in renames.items()):
+            raise dj.errors.DataJointError(
+                f"Cannot orient rename {attr_map} between tables"
+            )
+        mapped = {*attr_map, *attr_map.values()}
+        shared = [
             name
             for name in ft1.primary_key
-            if name in ft2.heading.names
-            and name not in same
-            and name not in renames
-            and name not in renames.values()
+            if name in names2 and name not in mapped
         ]
-        values = dj.U(*renames.values(), *shared) & ft1
+        values = dj.U(*attr_map.values(), *shared) & ft1
         return ft2 & values.proj(**renames)
 
     def _bridge_restr(
