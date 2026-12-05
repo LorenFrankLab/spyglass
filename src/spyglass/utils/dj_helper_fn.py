@@ -1,6 +1,5 @@
 """Helper functions for manipulating information from DataJoint fetch calls."""
 
-import inspect
 import math
 import multiprocessing.pool
 import os
@@ -298,20 +297,38 @@ def fetch_nwb(*attrs, **kwargs):
     )
 
 
-def get_child_tables(table):
-    """Get all child tables of a given table."""
-    table = table() if inspect.isclass(table) else table
-    return [
-        dj.FreeTable(
-            table.connection,
-            (
-                s
-                if not s.isdigit()
-                else next(iter(table.connection.dependencies.children(s)))
-            ),
-        )
-        for s in table.children()
-    ]
+def get_child_references(table):
+    """Get each child projected to its key plus the parent's key attributes.
+
+    Use the result to find orphans: ``table - get_child_references(table)``
+    is the rows of ``table`` that have no matching row in any child table.
+    Attributes secondary in both tables are dropped because DataJoint refuses
+    to join on them.
+
+    Rows are matched by attribute name, not by foreign key. A child that
+    renames a foreign key attribute is matched on the other shared attributes,
+    so it also matches parent rows that it does not reference.
+
+    Parameters
+    ----------
+    table : dj.Table or type
+        Parent table, as an instance or class.
+
+    Returns
+    -------
+    list of QueryExpression
+        One projection per child table.
+    """
+    table = instance_table(table)
+    references = []
+    for child in table.children(as_objects=True):
+        parent_key_attrs = [
+            name
+            for name in child.heading.secondary_attributes
+            if name in table.primary_key
+        ]
+        references.append(child.proj(*parent_key_attrs))
+    return references
 
 
 def _write_external_checksum(filepath, external_table, key):
