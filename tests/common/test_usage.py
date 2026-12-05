@@ -380,6 +380,22 @@ def test_export_fetch_with_limit_logs_fetched_rows(
     assert _keys(exported) == fetched
 
 
+def test_export_restrict_by_query_logs_only_restricted_table(
+    trodes_pos_v1, common, log_one_step
+):
+    """Restricting by a query does not fetch or log the query's own table."""
+    intervals = common.IntervalList & POS_0  # no export running yet
+    expected = _keys(trodes_pos_v1 & intervals)
+    assert len(expected) == 2
+
+    result, logged, _ = log_one_step(
+        common.IntervalList, lambda: trodes_pos_v1 & intervals
+    )
+
+    assert _keys(result) == expected
+    assert logged == []
+
+
 @pytest.mark.parametrize("step", ["fetch", "restrict"])
 def test_export_table_with_top_logs_selected_rows(
     trodes_pos_v1, log_one_step, step

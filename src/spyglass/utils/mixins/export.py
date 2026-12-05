@@ -646,9 +646,12 @@ class ExportMixin(FetchMixin):
 
         if log_export is None:
             log_export = "fetch_nwb" not in self._called_funcs()
-        if isinstance(restriction, Iterator):
+        if isinstance(restriction, Iterator) and not isinstance(
+            restriction, QueryExpression
+        ):
             # DataJoint reads the restriction, then the log reads it again.
-            # A generator would be empty the second time.
+            # A generator would be empty the second time. A query is also an
+            # iterator, but it can be read again and must stay a query.
             restriction = list(restriction)
         return self._run_with_log(
             super().restrict, restriction=restriction, log_export=log_export
