@@ -120,10 +120,10 @@ def test_rg_add_list(add_graph_rgs, add_graph_tables):
     ), "Unexpected child restricted table length for union of rg_1 and rg_2."
 
 
-def _renamed_fk_graph(tables, restr):
+def _renamed_fk_graph(tables, restr, child="UnitPair"):
     from spyglass.utils.dj_graph import RestrGraph
 
-    pair = tables["UnitPair"]
+    pair = tables[child]
     return RestrGraph(
         seed_table=pair,
         leaves={pair.full_table_name: restr},
@@ -148,18 +148,26 @@ def test_rg_cascades_renamed_fk_onto_existing_attr(renamed_fk_tables):
 
 
 @pytest.mark.parametrize(
-    "restr, expected",
+    "child, restr, parent, expected",
     [
-        ("unit_id = 10", {(0, 1), (1, 2)}),  # each contributor, own session
-        ("session_id = 1", {(1, 2)}),  # shared key still restricts
+        # each contributor, in its own session
+        ("UnitPair", "unit_id = 10", "Unit", {(0, 1), (1, 2)}),
+        # shared key still restricts
+        ("UnitPair", "session_id = 1", "Unit", {(1, 2)}),
+        # renamed key below the `---` line
+        ("UnitPairSecondary", "unit_id = 10", "Unit", {(0, 1), (1, 2)}),
+        # both keys below the `---` line
+        ("UnitPairById", "pair_id = 0", "Unit", {(0, 1)}),
+        # two renames, one onto a name the child has: session still restricts
+        ("ProbeUnitPair", "pair_id = 0", "ProbeUnit", {(0, 1)}),
     ],
 )
 def test_rg_renamed_fk_restricts_referenced_parents(
-    renamed_fk_tables, restr, expected
+    renamed_fk_tables, child, restr, parent, expected
 ):
     """Parent rows equal exactly those referenced through the renamed FK."""
-    graph = _renamed_fk_graph(renamed_fk_tables, restr)
-    units = _restricted_keys(graph, renamed_fk_tables["Unit"])
+    graph = _renamed_fk_graph(renamed_fk_tables, restr, child=child)
+    units = _restricted_keys(graph, renamed_fk_tables[parent])
     assert units == expected, f"Renamed FK restricted {units}"
 
 

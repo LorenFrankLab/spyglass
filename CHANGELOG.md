@@ -146,9 +146,10 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Fix `Export` re-export cleanup, which deleted superseded `Export.Table` rows
     twice and never `Export.File` rows. `File` rows still referenced by
     `DandiPath` are kept #1714
-- Fix `RestrGraph` cascade abort ("already exists") across a renamed foreign
-    key whose target name the table already has; restrict by the renamed
-    values instead #1714
+- Fix `RestrGraph` up-cascade across a renamed foreign key when the table gets
+    the key's original name from elsewhere (another parent or its own
+    attribute). The cascade raised "already exists" or selected parent rows by
+    the other shared attributes only #1714
 
 ### Pipelines
 

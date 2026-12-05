@@ -647,10 +647,14 @@ class AbstractGraph(ABC):
                     f"Cannot orient rename {attr_map} between tables"
                 )
             renames.update(fits)
-        shared = [
+        same = [
+            name_a for name_a, name_b in attr_map.items() if name_a == name_b
+        ]
+        shared = same + [
             name
             for name in ft1.primary_key
             if name in ft2.heading.names
+            and name not in same
             and name not in renames
             and name not in renames.values()
         ]
@@ -715,7 +719,11 @@ class AbstractGraph(ABC):
             self._log_truncate(f"Bridge Link: {path}: result EMPTY INPUT")
             return ["False"]
 
-        if bool(set(attr_map.values()) - set(ft1.heading.names)):
+        # Orient as {table2 name: table1 name}. table1 can hold both names of
+        # a rename, so table2's names are checked as well
+        if set(attr_map.values()) - set(ft1.heading.names) or (
+            set(attr_map) - set(ft2.heading.names)
+        ):
             attr_map = {v: k for k, v in attr_map.items()}  # reverse
 
         if self._fast_bridge and self._can_copy_restr(

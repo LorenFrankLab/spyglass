@@ -604,7 +604,62 @@ def renamed_fk_tables(SpyglassMixin, dj_conn, teardown):
         """
         contents = [(0, 10, 1), (1, 10, 2), (0, 12, 2)]
 
-    yield {"Unit": Unit(), "KeptUnit": KeptUnit(), "UnitPair": UnitPair()}
+    pairs = [
+        dict(session_id=0, unit_id=10, contributor_id=1),
+        dict(session_id=1, unit_id=10, contributor_id=2),
+        dict(session_id=0, unit_id=12, contributor_id=2),
+    ]
+
+    @schema
+    class UnitPairSecondary(SpyglassMixin, dj.Lookup):
+        definition = """
+        -> KeptUnit
+        ---
+        -> Unit.proj(contributor_id='unit_id')
+        """
+        contents = pairs
+
+    @schema
+    class UnitPairById(SpyglassMixin, dj.Lookup):
+        definition = """
+        pair_id: int
+        ---
+        -> KeptUnit
+        -> Unit.proj(contributor_id='unit_id')
+        """
+        contents = [dict(pair, pair_id=i) for i, pair in enumerate(pairs)]
+
+    @schema
+    class ProbeUnit(SpyglassMixin, dj.Lookup):
+        definition = """
+        session_id: int
+        unit_id: int
+        probe_id: int
+        """
+        contents = [(s, u, 0) for s in range(2) for u in range(4)]
+
+    @schema
+    class ProbeUnitPair(SpyglassMixin, dj.Lookup):
+        definition = """
+        pair_id: int
+        unit_id: int
+        ---
+        -> ProbeUnit.proj(contributor_id='unit_id', source_probe_id='probe_id')
+        """
+        contents = [
+            dict(pair, pair_id=i, source_probe_id=0)
+            for i, pair in enumerate(pairs)
+        ]
+
+    yield {
+        "Unit": Unit(),
+        "KeptUnit": KeptUnit(),
+        "UnitPair": UnitPair(),
+        "UnitPairSecondary": UnitPairSecondary(),
+        "UnitPairById": UnitPairById(),
+        "ProbeUnit": ProbeUnit(),
+        "ProbeUnitPair": ProbeUnitPair(),
+    }
 
     if teardown:
         schema.drop(force=True)
