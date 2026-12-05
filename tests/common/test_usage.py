@@ -209,17 +209,15 @@ def test_export_selection_tables(gen_export_selection, export_tbls):
 def log_one_step(export_tbls):
     """Yield `run(table, step)`, which runs `step` under its own export.
 
-    `run` returns the result of `step`, the restriction strings the step
-    logged for `table`, and the rows an export would take from `table` for
-    them.
+    `run` returns the result of `step`, the restrictions it logged for
+    `table`, and the rows an export would take from `table` for them. Build a
+    query before `run` to keep it out of the log.
     """
     ExportSelection, _ = export_tbls
     paper_key = {"paper_id": "restrict_logging"}
 
     def run(table, step):
-        # Deleting the rows below frees their export_id for the next test,
-        # and the cache of what is already logged is keyed by that id.
-        table._export_cache.clear()
+        table._export_cache.clear()  # a reused export_id finds stale entries
         ExportSelection.start_export(**paper_key, analysis_id="one_step")
         try:
             result = step()
@@ -239,11 +237,9 @@ def log_one_step(export_tbls):
 
     yield run
 
-    # These rows belong to one test, so they go whatever `teardown` says:
-    # left behind, they change the highest export_id other tests read.
+    # Delete whatever `teardown` says: other tests read the highest export_id
     (ExportSelection & paper_key).super_delete(warn=False, safemode=False)
-    # The freed id may be used again. Tables share the class-level cache.
-    type(ExportSelection)._export_cache.clear()
+    type(ExportSelection)._export_cache.clear()  # shared by all tables
 
 
 # The two TrodesPosV1 rows share an interval and differ in params
@@ -338,7 +334,7 @@ def test_export_fetch_of_table_restricted_to_nothing_logs_nothing(
     trodes_pos_v1, log_one_step
 ):
     """Fetching from a table restricted by an empty list logs nothing."""
-    no_rows = trodes_pos_v1 & []  # no export running yet
+    no_rows = trodes_pos_v1 & []
 
     fetched, logged, _ = log_one_step(
         trodes_pos_v1, lambda: no_rows.fetch("KEY")
@@ -380,7 +376,7 @@ def test_export_restrict_by_collection_of_keys(
 
 def test_export_restrict_by_array_of_keys(trodes_pos_v1, log_one_step):
     """An array of several keys selects and logs the rows with those keys."""
-    keys = (trodes_pos_v1 & POS_0).proj().fetch()  # no export running yet
+    keys = (trodes_pos_v1 & POS_0).proj().fetch()
     assert len(keys) == 2, "Fixture rows changed"
 
     result, _, exported = log_one_step(
@@ -419,11 +415,11 @@ def test_export_restrict_after_rename_matches_datajoint(
 ):
     """Restricting a renamed projection returns and logs DataJoint's rows.
 
-    The inner restriction names an attribute the projection renamed, so the
-    log must read it from the table and not apply it to the renamed query.
+    The carried restriction names an attribute the projection renamed, so
+    it cannot be applied to the renamed query.
     """
     renamed = (trodes_pos_v1 & ONE_PARAMS).proj(params="trodes_pos_params_name")
-    expected = _keys(renamed & POS_0)  # no export running yet
+    expected = _keys(renamed & POS_0)
     assert len(expected) == 1, "Fixture rows changed"
 
     result, _, exported = log_one_step(trodes_pos_v1, lambda: renamed & POS_0)
@@ -440,7 +436,7 @@ def test_export_stacked_whole_table_restrictions_log_keys(
     trodes_pos_v1, log_one_step
 ):
     """Two always-true restrictions on a shared table are logged as keys."""
-    whole_table = trodes_pos_v1 & "True"  # no export running yet
+    whole_table = trodes_pos_v1 & "True"
 
     _, logged, exported = log_one_step(
         trodes_pos_v1, lambda: whole_table & "TRUE"
@@ -458,7 +454,7 @@ def test_export_restrict_by_query_logs_only_restricted_table(
     trodes_pos_v1, common, log_one_step
 ):
     """Restricting by a query does not fetch or log the query's own table."""
-    intervals = common.IntervalList & POS_0  # no export running yet
+    intervals = common.IntervalList & POS_0
     expected = _keys(trodes_pos_v1 & intervals)
     assert len(expected) == 2, "Fixture rows changed"
 
