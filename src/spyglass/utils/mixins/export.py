@@ -298,6 +298,9 @@ class ExportMixin(FetchMixin):
             conditions = [*self.restriction, *conditions]
         if any(cond is False for cond in conditions):
             return  # Matches no row, so there is nothing to export
+        # A condition that matches every row adds nothing. Kept, it would
+        # hide a whole-table restriction from the checks below.
+        conditions = [c for c in conditions if not is_trivially_true(c)]
         restr_str = "AND".join(f"({cond})" for cond in conditions) or "True"
 
         # A row limit is not part of a restriction, so a limited query is

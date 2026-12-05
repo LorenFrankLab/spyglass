@@ -463,6 +463,24 @@ def test_export_limit_without_key_order_logs_all_candidates(
     assert _keys(exported) == _keys(restricted)
 
 
+def test_export_stacked_whole_table_restrictions_log_keys(
+    trodes_pos_v1, log_one_step
+):
+    """Two always-true restrictions on a shared table are logged as keys."""
+    whole_table = trodes_pos_v1 & "True"  # no export running yet
+
+    _, logged, exported = log_one_step(
+        trodes_pos_v1, lambda: whole_table & "TRUE"
+    )
+
+    assert logged and all(
+        "trodes_pos_params_name" in r for r in logged
+    ), "Whole-table restriction was not logged as keys"
+    assert _keys(exported) == _keys(
+        trodes_pos_v1
+    ), "Export does not hold every row"
+
+
 @pytest.mark.parametrize("limited", ["fetch", "top"])
 def test_export_limit_past_last_row_logs_nothing(
     trodes_pos_v1, log_one_step, limited
