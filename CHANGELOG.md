@@ -146,6 +146,9 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     DataFrame or an array of several keys no longer raises, and `& None` raises
     as it does in DataJoint #1689
 - Remove `ExportMixin.is_restr`, which returned `False` for every input #1689
+- During an export, a fetch with `limit` or `offset`, and a table restricted by
+    a `dj.Top`, log the keys of the rows the limit keeps, if the limit orders by
+    the primary key. Restricting by a `dj.Top` no longer raises #1737
 - Warn users on dirty installs #1601
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
