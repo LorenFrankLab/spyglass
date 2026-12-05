@@ -577,7 +577,11 @@ def add_graph_tables(SpyglassMixin):
 
 @pytest.fixture(scope="module")
 def renamed_fk_tables(SpyglassMixin, dj_conn, teardown):
-    """Child whose renamed foreign key targets an attribute it already has."""
+    """Children with a renamed foreign key beside the name it renames.
+
+    The name comes from another parent, from the child itself, or from a
+    second foreign key to the same parent.
+    """
     schema = dj.Schema("test_renamed_fk", connection=dj_conn)
 
     @schema
@@ -653,10 +657,28 @@ def renamed_fk_tables(SpyglassMixin, dj_conn, teardown):
             for i, pair in enumerate(pairs)
         ]
 
+    @schema
+    class DirectAndRenamed(SpyglassMixin, dj.Lookup):
+        definition = """
+        -> Unit
+        -> Unit.proj(contributor_id='unit_id')
+        """
+        contents = [(0, 0, 1), (1, 0, 2), (0, 2, 3)]
+
+    @schema
+    class TwoRenamed(SpyglassMixin, dj.Lookup):
+        definition = """
+        -> Unit.proj(first_id='unit_id')
+        -> Unit.proj(second_id='unit_id')
+        """
+        contents = [dict(session_id=0, first_id=0, second_id=1)]
+
     yield {
         "Unit": Unit(),
         "KeptUnit": KeptUnit(),
         "UnitPair": UnitPair(),
+        "DirectAndRenamed": DirectAndRenamed(),
+        "TwoRenamed": TwoRenamed(),
         "UnitPairSecondary": UnitPairSecondary(),
         "UnitPairById": UnitPairById(),
         "ProbeUnit": ProbeUnit(),

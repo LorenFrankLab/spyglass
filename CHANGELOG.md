@@ -149,8 +149,12 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     `DandiPath` references any of them #1714
 - Fix `RestrGraph` up-cascade from a table with a renamed foreign key (e.g.,
     `-> Unit.proj(contributor_id='unit_id')`) that also has an attribute named
-    `unit_id` from another parent or its own definition. The cascade raised
-    "already exists" or selected extra parent rows #1714
+    `unit_id`. The cascade raised "already exists" or selected extra parent rows
+    #1714
+- Fix `RestrGraph` cascade across two foreign keys from one table to the same
+    parent (e.g., `encoding_interval` and `decoding_interval` in the decoding
+    selection tables). Only one of the two restricted the other table, so an
+    export could miss the rows reached only through the second #1714
 
 ### Pipelines
 

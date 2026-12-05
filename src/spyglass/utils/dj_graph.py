@@ -1036,6 +1036,10 @@ class AbstractGraph(ABC):
         for next_table, data in next_tables.items():
             if next_table.isnumeric():  # Skip alias nodes
                 next_table, data = next_func(next_table).popitem()
+                # Keep this link's own attr_map. Without a direction the
+                # bridge looks the edge up by table names, which finds the
+                # same link for every foreign key between the two tables
+                data = {**data, "direction": direction}
 
             if (
                 next_table in self.no_visit  # Subclasses can set this

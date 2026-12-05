@@ -120,14 +120,14 @@ def test_rg_add_list(add_graph_rgs, add_graph_tables):
     ), "Unexpected child restricted table length for union of rg_1 and rg_2."
 
 
-def _renamed_fk_graph(tables, restr, child):
+def _renamed_fk_graph(tables, restr, leaf, direction="up"):
     from spyglass.utils.dj_graph import RestrGraph
 
-    pair = tables[child]
+    table = tables[leaf]
     return RestrGraph(
-        seed_table=pair,
-        leaves={pair.full_table_name: restr},
-        direction="up",
+        seed_table=table,
+        leaves={table.full_table_name: restr},
+        direction=direction,
         cascade=True,
         verbose=False,
     )
@@ -153,6 +153,14 @@ def _restricted_keys(graph, table):
         ("UnitPairById", "pair_id = 0", "Unit", {(0, 1)}),
         # two renames, one onto a name the child has: session still restricts
         ("ProbeUnitPair", "pair_id = 0", "ProbeUnit", {(0, 1, 1)}),
+        # two foreign keys to one parent: both links restrict it
+        (
+            "DirectAndRenamed",
+            "unit_id = 0",
+            "Unit",
+            {(0, 0), (1, 0), (0, 1), (1, 2)},
+        ),
+        ("TwoRenamed", "session_id = 0", "Unit", {(0, 0), (0, 1)}),
     ],
 )
 def test_rg_renamed_fk_restricts_referenced_parents(
@@ -162,6 +170,19 @@ def test_rg_renamed_fk_restricts_referenced_parents(
     graph = _renamed_fk_graph(renamed_fk_tables, restr, child)
     keys = _restricted_keys(graph, renamed_fk_tables[parent])
     assert keys == expected, f"Renamed FK restricted {parent} to {keys}"
+
+
+@pytest.mark.parametrize("child", ["DirectAndRenamed", "TwoRenamed"])
+def test_rg_two_fks_to_one_parent_cascade_down(renamed_fk_tables, child):
+    """A parent row reaches the child rows that reference it by either FK."""
+    graph = _renamed_fk_graph(
+        renamed_fk_tables,
+        "session_id = 0 AND unit_id = 1",
+        "Unit",
+        direction="down",
+    )
+    keys = _restricted_keys(graph, renamed_fk_tables[child])
+    assert keys == {(0, 0, 1)}, f"Second FK did not restrict {child}: {keys}"
 
 
 def test_rg_renamed_fk_ambiguous_orientation_raises(renamed_fk_tables):
