@@ -1,7 +1,6 @@
 from atexit import register as exit_register
 from atexit import unregister as exit_unregister
 from collections import defaultdict
-from collections.abc import Iterator
 from contextvars import ContextVar
 from copy import copy
 from functools import cached_property
@@ -187,15 +186,14 @@ class ExportMixin(FetchMixin):
         List[dict]
             List of keys for restricted table entries
         """
-        if not self._is_projected():
-            if not isinstance(restricted_table, ExportMixin):
-                # Restricting a table that carries a `dj.Top` gives a plain
-                # query, whose fetch is not logged
-                return restricted_table.fetch("KEY")
+        if self._is_projected():
+            # The restricted, projected table is a FreeTable, log_export keyword not relevant
+            return (self.undo_projection(restricted_table)).fetch("KEY")
+        if isinstance(restricted_table, ExportMixin):
             return restricted_table.fetch("KEY", log_export=False)
-
-        # The restricted, projected table is a FreeTable, log_export keyword not relevant
-        return (self.undo_projection(restricted_table)).fetch("KEY")
+        # A subquery of a table that carries a `dj.Top` is a plain query,
+        # whose fetch is not logged
+        return restricted_table.fetch("KEY")
 
     # ------------------------------- Log Fetch -------------------------------
 
@@ -234,8 +232,30 @@ class ExportMixin(FetchMixin):
         ret = {i.function for i in inspect_stack()} - ignore
         return ret
 
-    def _log_fetch(self, restriction=None, *args, **kwargs):
-        """Logs the fetch for export."""
+    def _log_fetch(
+        self,
+        restriction=None,
+        selected=None,
+        limit=None,
+        offset=None,
+        order_by=None,
+    ):
+        """Log the rows a fetch, restrict or join selects, for the export.
+
+        Parameters
+        ----------
+        restriction : any DataJoint restriction, optional
+            Restriction the call applies on top of the one `self` carries.
+        selected : QueryExpression, optional
+            `self` with `restriction` applied, if the caller already has it.
+        limit, offset, order_by : optional
+            Row limit of a `fetch`, as DataJoint takes them.
+
+        Raises
+        ------
+        RuntimeError
+            If `restriction` is a `dj.Top`.
+        """
         if (
             not self.export_id
             or self.database == "common_usage"
@@ -262,17 +282,23 @@ class ExportMixin(FetchMixin):
         if set(banned) & self._called_funcs():
             return
 
-        # Log what this call selects: the table's own restriction AND the
-        # one passed in. DataJoint stores the table's conditions already
-        # rendered, with each `%` doubled, and `make_condition` below doubles
-        # them again, so un-double the strings first. A table restricted by
-        # `False` stores the bool, not a string.
-        restr = AndList(
-            cond.replace("%%", "%") if isinstance(cond, str) else cond
-            for cond in self.restriction
-        )
-        if restriction is not None:
-            restr.append(restriction)
+        # Log the query DataJoint built, so the restriction is read only once
+        if selected is None:
+            selected = (
+                self
+                if restriction is None
+                else QueryExpression.restrict(self, restriction)
+            )
+
+        # DataJoint stores each condition of a query already rendered, or as
+        # `False`. Restricting a projection, or a table that carries a
+        # `dj.Top`, gives a subquery that holds only the new condition.
+        conditions = list(selected.restriction)
+        if not isinstance(selected, ExportMixin):
+            conditions = [*self.restriction, *conditions]
+        if any(cond is False for cond in conditions):
+            return  # Matches no row, so there is nothing to export
+        restr_str = "AND".join(f"({cond})" for cond in conditions) or "True"
 
         # A row limit is not part of a restriction, so a limited query is
         # logged by the keys of its rows, read with the same limit. The limit
@@ -280,35 +306,21 @@ class ExportMixin(FetchMixin):
         # `dj.Top` the table already carries. A limit that does not order by
         # the primary key can return tied rows differently the second time,
         # so it is left out and the log covers every row it chose from.
-        limit, offset = kwargs.get("limit"), kwargs.get("offset")
-        top = (
-            Top(limit, kwargs.get("order_by"), offset)
-            if limit or offset
-            else None
-        )
+        top = Top(limit, order_by, offset) if limit or offset else None
         tops = [t for t in (self._top, top) if t]
         limit_by_key = bool(tops) and all(
             any(order.split()[:1] == ["KEY"] for order in t.order_by)
             for t in tops
         )
 
-        restr_str = make_condition(self, restr, set())
-
-        if restr_str is False:
-            return  # Matches no row, so there is nothing to export
-        if restr_str is True:
-            restr_str = "True"  # otherwise stored in table as '1'
-
-        if not (
-            isinstance(restr_str, str)
-            and (
-                limit_by_key
-                or (len(restr_str) > self._maximum_export_restriction_size)
-                or "SELECT" in restr_str
-                or self._is_projected()
-                or (is_trivially_true(restr_str) and self._is_shared_schema)
-            )
-        ):
+        log_by_keys = (
+            limit_by_key
+            or len(restr_str) > self._maximum_export_restriction_size
+            or "SELECT" in restr_str
+            or self._is_projected()
+            or (is_trivially_true(restr_str) and self._is_shared_schema)
+        )
+        if not log_by_keys:
             self._insert_log(restr_str)
             return
 
@@ -345,16 +357,17 @@ class ExportMixin(FetchMixin):
                 + "Attempting to chunk restriction by subsets of entry keys."
             )
         # get list of entry keys
-        restricted_table = self
+        restricted_table = selected
         if self._top and not limit_by_key:
+            # Leave the carried limit out. If DataJoint put the limited table
+            # in a subquery, build the same subquery on the table without it.
             restricted_table = copy(self)
             restricted_table._top = None
-        if restriction is not None:
-            restricted_table = restricted_table.restrict(
-                restriction, log_export=False
-            )
+            if selected is not self:
+                restricted_table = restricted_table.make_subquery()
+                restricted_table._restriction = AndList(selected.restriction)
         if top and limit_by_key:
-            restricted_table = restricted_table.restrict(top, log_export=False)
+            restricted_table = QueryExpression.restrict(restricted_table, top)
 
         restricted_entries = self._get_restricted_entries(restricted_table)
         if not restricted_entries:
@@ -624,6 +637,8 @@ class ExportMixin(FetchMixin):
             else:
                 self._log_fetch(
                     restriction=kwargs.get("restriction"),
+                    # `restrict` returns the query it built
+                    selected=ret if "restriction" in kwargs else None,
                     limit=kwargs.get("limit"),
                     offset=kwargs.get("offset"),
                     order_by=kwargs.get("order_by"),
@@ -657,13 +672,6 @@ class ExportMixin(FetchMixin):
 
         if log_export is None:
             log_export = "fetch_nwb" not in self._called_funcs()
-        if isinstance(restriction, Iterator) and not isinstance(
-            restriction, QueryExpression
-        ):
-            # DataJoint reads the restriction, then the log reads it again.
-            # A generator would be empty the second time. A query is also an
-            # iterator, but it can be read again and must stay a query.
-            restriction = list(restriction)
         return self._run_with_log(
             super().restrict, restriction=restriction, log_export=log_export
         )

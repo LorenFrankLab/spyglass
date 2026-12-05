@@ -341,11 +341,15 @@ def test_export_fetch_of_table_restricted_to_nothing_logs_nothing(
     assert logged == []
 
 
-@pytest.mark.parametrize("kind", ["generator", "DataFrame"])
+@pytest.mark.parametrize(
+    "kind",
+    ["generator", "DataFrame", "generator_in_list", "generator_in_AndList"],
+)
 def test_export_restrict_by_collection_of_keys(
     trodes_pos_v1, log_one_step, kind
 ):
     """Keys in a generator or DataFrame select and log the same rows."""
+    import datajoint as dj
     import pandas as pd
 
     keys = (trodes_pos_v1 & ONE_PARAMS).fetch("KEY")
@@ -353,6 +357,8 @@ def test_export_restrict_by_collection_of_keys(
     restriction = {
         "generator": (key for key in keys),
         "DataFrame": pd.DataFrame(keys),
+        "generator_in_list": [(key for key in keys)],
+        "generator_in_AndList": dj.AndList([(key for key in keys)]),
     }[kind]
 
     result, _, exported = log_one_step(
@@ -361,6 +367,22 @@ def test_export_restrict_by_collection_of_keys(
 
     assert _keys(result) == keys
     assert _keys(exported) == keys
+
+
+def test_export_restrict_minus_generator_logs_remaining_rows(
+    trodes_pos_v1, log_one_step
+):
+    """`table - generator` logs the rows left, not the rows it started from."""
+    restricted = trodes_pos_v1 & POS_0
+    keys = (restricted & ONE_PARAMS).fetch("KEY")
+    assert len(keys) == 1 and len(restricted) == 2
+
+    result, _, exported = log_one_step(
+        trodes_pos_v1, lambda: restricted - (key for key in keys)
+    )
+
+    assert len(result) == 1
+    assert _keys(exported) == _keys(result)
 
 
 def test_export_restrict_after_rename_matches_datajoint(
@@ -406,9 +428,11 @@ def test_export_fetch_with_limit_logs_fetched_rows(
     assert _keys(exported) == fetched
 
 
-@pytest.mark.parametrize("limited", ["fetch", "top", "top_of_whole_table"])
+@pytest.mark.parametrize(
+    "limited", ["fetch", "top", "top_of_whole_table", "top_then_query"]
+)
 def test_export_limit_without_key_order_logs_all_candidates(
-    trodes_pos_v1, log_one_step, limited
+    trodes_pos_v1, common, log_one_step, limited
 ):
     """A limit ordered by a non-key attribute exports every row it chose from.
 
@@ -421,10 +445,12 @@ def test_export_limit_without_key_order_logs_all_candidates(
     by_params = "trodes_pos_params_name DESC"
     top = dj.Top(limit=1, order_by=by_params)
     top_row, top_of_all = restricted & top, trodes_pos_v1 & top  # no export yet
+    intervals = common.IntervalList & POS_0
     step = {
         "fetch": lambda: restricted.fetch("KEY", limit=1, order_by=by_params),
         "top": lambda: top_row.fetch("KEY"),
         "top_of_whole_table": lambda: top_of_all.fetch("KEY"),
+        "top_then_query": lambda: (top_of_all & intervals).fetch("KEY"),
     }[limited]
     assert len(trodes_pos_v1) == 2
 
