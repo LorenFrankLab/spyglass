@@ -209,8 +209,9 @@ def test_export_selection_tables(gen_export_selection, export_tbls):
 def log_one_step(export_tbls):
     """Yield `run(table, step)`, which runs `step` under its own export.
 
-    `run` returns the result of `step` and the rows the export would take
-    from `table` for what that step logged.
+    `run` returns the result of `step`, the restriction strings the step
+    logged for `table`, and the rows an export would take from `table` for
+    them.
     """
     ExportSelection, _ = export_tbls
     paper_key = {"paper_id": "restrict_logging"}
@@ -243,6 +244,7 @@ def log_one_step(export_tbls):
     # These rows belong to one test, so they go whatever `teardown` says:
     # left behind, they change the highest export_id other tests read.
     (ExportSelection & paper_key).super_delete(warn=False, safemode=False)
+    ExportSelection._export_cache.clear()  # the freed id may be used again
 
 
 # The two TrodesPosV1 rows share an interval and differ in params
@@ -274,21 +276,29 @@ def test_export_restrict_true_keeps_existing_restriction(
     assert not is_trivially_true(logged[0])
 
 
-def test_export_restrict_logs_both_restrictions(trodes_pos_v1, log_one_step):
+@pytest.mark.parametrize(
+    "carried, added",
+    [(ONE_PARAMS, POS_0), (POS_0, ONE_PARAMS)],
+    ids=["narrow_then_wide", "wide_then_narrow"],
+)
+def test_export_restrict_logs_both_restrictions(
+    trodes_pos_v1, log_one_step, carried, added
+):
     """A second restriction is logged AND-ed with the one already carried."""
-    restricted = trodes_pos_v1 & ONE_PARAMS
-    assert len(restricted) == 1 and len(trodes_pos_v1 & POS_0) == 2
+    restricted = trodes_pos_v1 & carried
+    expected = _keys(trodes_pos_v1 & ONE_PARAMS)
+    assert len(expected) == 1 and len(trodes_pos_v1 & POS_0) == 2
 
     result, logged, exported = log_one_step(
-        trodes_pos_v1, lambda: restricted & POS_0
+        trodes_pos_v1, lambda: restricted & added
     )
 
     assert len(logged) == 1
-    assert _keys(exported) == _keys(result) == _keys(restricted)
+    assert _keys(exported) == _keys(result) == expected
 
 
 def test_export_restrict_logs_percent_once(trodes_pos_v1, log_one_step):
-    """A `%` in the restriction a table carries is stored as one `%%`."""
+    """A `%` in the restriction a table carries is logged doubled once."""
     restricted = trodes_pos_v1 & "trodes_pos_params_name LIKE 'single%'"
 
     _, logged, _ = log_one_step(trodes_pos_v1, lambda: restricted & POS_0)
@@ -317,6 +327,20 @@ def test_export_restrict_empty_selects_and_logs_nothing(
     assert logged == []
 
 
+def test_export_fetch_of_table_restricted_to_nothing_logs_nothing(
+    trodes_pos_v1, log_one_step
+):
+    """Fetching from a table already restricted by an empty list logs nothing."""
+    no_rows = trodes_pos_v1 & []  # no export running yet
+
+    fetched, logged, _ = log_one_step(
+        trodes_pos_v1, lambda: no_rows.fetch("KEY")
+    )
+
+    assert fetched == []
+    assert logged == []
+
+
 @pytest.mark.parametrize("kind", ["generator", "DataFrame"])
 def test_export_restrict_by_collection_of_keys(
     trodes_pos_v1, log_one_step, kind
@@ -325,6 +349,7 @@ def test_export_restrict_by_collection_of_keys(
     import pandas as pd
 
     keys = (trodes_pos_v1 & ONE_PARAMS).fetch("KEY")
+    assert len(keys) == 1
     restriction = {
         "generator": (key for key in keys),
         "DataFrame": pd.DataFrame(keys),
@@ -343,8 +368,8 @@ def test_export_restrict_after_rename_matches_datajoint(
 ):
     """Restricting a renamed projection returns and logs DataJoint's rows.
 
-    The inner restriction names an attribute the projection renamed, so it
-    cannot be applied again to the outer query.
+    The inner restriction names an attribute the projection renamed, so the
+    log must read it from the table and not apply it to the renamed query.
     """
     renamed = (trodes_pos_v1 & ONE_PARAMS).proj(params="trodes_pos_params_name")
     expected = _keys(renamed & POS_0)  # no export running yet
@@ -457,7 +482,7 @@ def test_export_restrict_by_query_logs_only_restricted_table(
     assert logged == []
 
 
-@pytest.mark.parametrize("step", ["fetch", "restrict"])
+@pytest.mark.parametrize("step", ["fetch", "restrict", "restrict_other_row"])
 def test_export_table_with_top_logs_selected_rows(
     trodes_pos_v1, log_one_step, step
 ):
@@ -466,13 +491,15 @@ def test_export_table_with_top_logs_selected_rows(
 
     restricted = trodes_pos_v1 & POS_0
     top_row = restricted & dj.Top(limit=1)  # no export running yet
-    expected = _keys(top_row)
-    assert len(expected) == 1 and len(restricted) == 2
+    kept = _keys(top_row)
+    assert kept == _keys(restricted & ONE_PARAMS) and len(restricted) == 2
 
     both_rows = "trodes_pos_params_name LIKE 'single%'"
-    run_step = {
-        "fetch": lambda: top_row.fetch("KEY"),
-        "restrict": lambda: (top_row & both_rows).fetch("KEY"),
+    other_row = "trodes_pos_params_name != 'single_led'"
+    run_step, expected = {
+        "fetch": (lambda: top_row.fetch("KEY"), kept),
+        "restrict": (lambda: (top_row & both_rows).fetch("KEY"), kept),
+        "restrict_other_row": (lambda: (top_row & other_row).fetch("KEY"), []),
     }[step]
     result, _, exported = log_one_step(trodes_pos_v1, run_step)
 
