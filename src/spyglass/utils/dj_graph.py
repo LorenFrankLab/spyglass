@@ -668,8 +668,8 @@ class AbstractGraph(ABC):
 
         Similar to ((table1 & restr) * table2).fetch(*table2.primary_key)
         but with the ability to resolve aliases across tables. One table should
-        be the parent of the other. If direction or attr_map are not provided,
-        they will be inferred from the graph.
+        be the parent of the other. If direction or attr_map is not provided,
+        attr_map is taken from the graph.
 
         Parameters
         ----------
@@ -700,8 +700,7 @@ class AbstractGraph(ABC):
         # own. Without it the edge is looked up by table names, which finds
         # the same link for every foreign key between the two tables
         if not all([direction, attr_map]):
-            dir_bool, edge = self._get_edge(table1, table2)
-            direction = "up" if dir_bool else "down"
+            _, edge = self._get_edge(table1, table2)
             attr_map = edge.get("attr_map")
 
         # May return empty table if outside imported and outside spyglass
