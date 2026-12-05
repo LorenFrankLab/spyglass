@@ -303,14 +303,13 @@ class ExportMixin(FetchMixin):
         # A row limit is not part of a restriction, so a limited query is
         # logged by the keys of its rows, read with the same limit. The limit
         # comes from `limit` or `offset` passed to `fetch`, or from a
-        # `dj.Top` the table already carries. A limit that does not order by
-        # the primary key can return tied rows differently the second time,
-        # so it is left out and the log covers every row it chose from.
+        # `dj.Top` the table already carries. A limit that orders by anything
+        # but the primary key can return tied rows differently the second
+        # time, so it is left out and the log covers every row it chose from.
         top = Top(limit, order_by, offset) if limit or offset else None
         tops = [t for t in (self._top, top) if t]
         limit_by_key = bool(tops) and all(
-            any(order.split()[:1] == ["KEY"] for order in t.order_by)
-            for t in tops
+            order.split()[:1] == ["KEY"] for t in tops for order in t.order_by
         )
 
         log_by_keys = (

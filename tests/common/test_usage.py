@@ -406,7 +406,7 @@ def test_export_restrict_after_rename_matches_datajoint(
     "limits",
     [
         {"limit": 1},
-        {"limit": 1, "order_by": ["trodes_pos_params_name DESC", "KEY"]},
+        {"limit": 1, "order_by": "KEY DESC"},
         {"limit": 1, "offset": 1},
         {"offset": 1},
     ],
@@ -428,7 +428,8 @@ def test_export_fetch_with_limit_logs_fetched_rows(
 
 
 @pytest.mark.parametrize(
-    "limited", ["fetch", "top", "top_of_whole_table", "top_then_query"]
+    "limited",
+    ["fetch", "fetch_then_key", "top", "top_of_whole_table", "top_then_query"],
 )
 def test_export_limit_without_key_order_logs_all_candidates(
     trodes_pos_v1, common, log_one_step, limited
@@ -447,6 +448,9 @@ def test_export_limit_without_key_order_logs_all_candidates(
     intervals = common.IntervalList & POS_0
     step = {
         "fetch": lambda: restricted.fetch("KEY", limit=1, order_by=by_params),
+        "fetch_then_key": lambda: restricted.fetch(
+            "KEY", limit=1, order_by=[by_params, "KEY"]
+        ),
         "top": lambda: top_row.fetch("KEY"),
         "top_of_whole_table": lambda: top_of_all.fetch("KEY"),
         "top_then_query": lambda: (top_of_all & intervals).fetch("KEY"),
