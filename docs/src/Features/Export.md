@@ -14,9 +14,9 @@ To export data with the current implementation, you must do the following:
 - All custom tables must inherit from either `SpyglassMixin` or `ExportMixin`
     (e.g., `class MyTable(SpyglassMixin, dj.ManualOrOther):`)
 - Only one export can be active at a time for a given Python instance.
-- Start the export process with `ExportSelection.start_export()`, run all
+- Start the export process with `ExportSelection().start_export()`, run all
     functions associated with a given analysis, and end the export process with
-    `ExportSelection.stop_export()`.
+    `ExportSelection().stop_export()`.
 
 ## How
 
