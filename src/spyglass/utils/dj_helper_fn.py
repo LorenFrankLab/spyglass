@@ -1,6 +1,5 @@
 """Helper functions for manipulating information from DataJoint fetch calls."""
 
-import inspect
 import math
 import multiprocessing.pool
 import os
@@ -299,11 +298,15 @@ def fetch_nwb(*attrs, **kwargs):
 
 
 def get_child_references(table):
-    """Get each child table projected to the attributes it shares with table.
+    """Get each child projected to its key plus the parent's key attributes.
 
-    ``table - get_child_references(table)`` leaves unreferenced rows.
-    Attributes secondary in both tables are dropped because DataJoint refuses
-    to join on them.
+    ``table - get_child_references(table)`` leaves the rows that no child
+    matches. Attributes secondary in both tables are dropped because DataJoint
+    refuses to join on them.
+
+    Rows are matched by attribute name, not by foreign key. A child that
+    renames a foreign key attribute is matched on the other shared attributes,
+    so it also matches parent rows that it does not reference.
 
     Parameters
     ----------
@@ -315,16 +318,15 @@ def get_child_references(table):
     list of QueryExpression
         One projection per child table.
     """
-    table = table() if inspect.isclass(table) else table
-    parent_secondary = set(table.heading.secondary_attributes)
+    table = instance_table(table)
     references = []
     for child in table.children(as_objects=True):
-        shared_secondary = [
+        parent_key_attrs = [
             name
             for name in child.heading.secondary_attributes
-            if name in table.heading.names and name not in parent_secondary
+            if name in table.primary_key
         ]
-        references.append(child.proj(*shared_secondary))
+        references.append(child.proj(*parent_key_attrs))
     return references
 
 
