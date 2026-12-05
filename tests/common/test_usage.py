@@ -436,6 +436,87 @@ def test_export_restrict_after_rename_matches_datajoint(
     ), "Export does not match the restricted rows"
 
 
+@pytest.mark.parametrize(
+    "limits",
+    [
+        {"limit": 1},
+        {"limit": 1, "order_by": "KEY DESC"},
+        {"limit": 1, "offset": 1},
+        {"offset": 1},
+    ],
+    ids=["limit", "order_by", "offset", "offset_only"],
+)
+def test_export_fetch_with_limit_logs_fetched_rows(
+    trodes_pos_v1, log_one_step, limits
+):
+    """A fetch with a row limit exports the rows it returned, not all rows."""
+    restricted = trodes_pos_v1 & POS_0
+    assert len(restricted) == 2, "Fixture rows changed"
+
+    fetched, _, exported = log_one_step(
+        trodes_pos_v1, lambda: restricted.fetch("KEY", **limits)
+    )
+
+    assert len(fetched) == 1, "Limit did not apply to the fetch"
+    assert _keys(exported) == fetched, "Export does not match the fetched rows"
+
+
+@pytest.mark.parametrize(
+    "limited",
+    ["fetch", "fetch_then_key", "top", "top_of_whole_table", "top_then_query"],
+)
+def test_export_limit_without_key_order_logs_all_candidates(
+    trodes_pos_v1, common, log_one_step, limited
+):
+    """A limit ordered by a non-key attribute exports every row it chose from.
+
+    Rows that tie in such an order can come back differently from a second
+    query, so the log cannot read the limited rows again.
+    """
+    import datajoint as dj
+
+    restricted = trodes_pos_v1 & POS_0
+    by_params = "trodes_pos_params_name DESC"
+    top = dj.Top(limit=1, order_by=by_params)
+    top_row, top_of_all = restricted & top, trodes_pos_v1 & top  # no export yet
+    intervals = common.IntervalList & POS_0
+    step = {
+        "fetch": lambda: restricted.fetch("KEY", limit=1, order_by=by_params),
+        "fetch_then_key": lambda: restricted.fetch(
+            "KEY", limit=1, order_by=[by_params, "KEY"]
+        ),
+        "top": lambda: top_row.fetch("KEY"),
+        "top_of_whole_table": lambda: top_of_all.fetch("KEY"),
+        "top_then_query": lambda: (top_of_all & intervals).fetch("KEY"),
+    }[limited]
+    assert len(trodes_pos_v1) == 2, "Fixture rows changed"
+
+    fetched, _, exported = log_one_step(trodes_pos_v1, step)
+
+    assert len(fetched) == 1, "Limit did not apply to the fetch"
+    assert _keys(exported) == _keys(
+        restricted
+    ), "Export left out rows the limit chose from"
+
+
+def test_export_fetch_limit_on_table_with_top_logs_fetched_row(
+    trodes_pos_v1, log_one_step
+):
+    """A fetch limit on a table that carries a `dj.Top` logs the row fetched."""
+    import datajoint as dj
+
+    top_two = (trodes_pos_v1 & POS_0) & dj.Top(limit=2)  # no export running yet
+
+    fetched, _, exported = log_one_step(
+        trodes_pos_v1, lambda: top_two.fetch("KEY", limit=1, offset=1)
+    )
+
+    assert (
+        fetched == _keys(trodes_pos_v1 & POS_0)[1:]
+    ), "Fetch limit did not apply after the Top"
+    assert _keys(exported) == fetched, "Export does not match the fetched row"
+
+
 def test_export_stacked_whole_table_restrictions_log_keys(
     trodes_pos_v1, log_one_step
 ):
@@ -454,6 +535,40 @@ def test_export_stacked_whole_table_restrictions_log_keys(
     ), "Export does not hold every row"
 
 
+@pytest.mark.parametrize("limited", ["fetch", "top"])
+def test_export_limit_past_last_row_logs_nothing(
+    trodes_pos_v1, log_one_step, limited
+):
+    """A row limit that starts past the last row gives no rows and no log."""
+    import datajoint as dj
+
+    restricted = trodes_pos_v1 & POS_0
+    past_end = restricted & dj.Top(limit=1, offset=5)  # no export running yet
+    step = {
+        "fetch": lambda: restricted.fetch("KEY", limit=1, offset=5),
+        "top": lambda: past_end.fetch("KEY"),
+    }[limited]
+
+    fetched, logged, _ = log_one_step(trodes_pos_v1, step)
+
+    assert fetched == [], "Limit past the last row returned rows"
+    assert logged == [], "Limit past the last row was logged"
+
+
+def test_export_limited_fetch_does_not_warn_of_whole_table(
+    trodes_pos_v1, log_one_step, caplog
+):
+    """A limited fetch of a whole table does not warn of a whole-table log."""
+    fetched, _, exported = log_one_step(
+        trodes_pos_v1, lambda: trodes_pos_v1.fetch("KEY", limit=1)
+    )
+
+    assert _keys(exported) == fetched, "Export does not match the fetched rows"
+    assert (
+        "Unrestricted fetch" not in caplog.text
+    ), "Limited fetch warned of a whole-table fetch"
+
+
 def test_export_restrict_by_query_logs_only_restricted_table(
     trodes_pos_v1, common, log_one_step
 ):
@@ -470,6 +585,37 @@ def test_export_restrict_by_query_logs_only_restricted_table(
         _keys(result) == expected
     ), "Restriction returned different rows during export"
     assert logged == [], "The table of the restricting query was logged"
+
+
+@pytest.mark.parametrize("step", ["fetch", "restrict", "restrict_other_row"])
+def test_export_table_with_top_logs_selected_rows(
+    trodes_pos_v1, log_one_step, step
+):
+    """A table that carries a `dj.Top` exports only the rows the Top keeps."""
+    import datajoint as dj
+
+    restricted = trodes_pos_v1 & POS_0
+    top_row = restricted & dj.Top(limit=1)  # no export running yet
+    kept = _keys(top_row)
+    assert (
+        kept == _keys(restricted & ONE_PARAMS) and len(restricted) == 2
+    ), "Fixture rows changed"
+
+    both_rows = "trodes_pos_params_name LIKE 'single%'"
+    other_row = "trodes_pos_params_name != 'single_led'"
+    run_step, expected = {
+        "fetch": (lambda: top_row.fetch("KEY"), kept),
+        "restrict": (lambda: (top_row & both_rows).fetch("KEY"), kept),
+        "restrict_other_row": (lambda: (top_row & other_row).fetch("KEY"), []),
+    }[step]
+    result, _, exported = log_one_step(trodes_pos_v1, run_step)
+
+    assert (
+        result == expected
+    ), "Table with a Top returned different rows during export"
+    assert (
+        _keys(exported) == expected
+    ), "Export does not match the rows the Top keeps"
 
 
 def test_export_selection_joins(

@@ -2,12 +2,13 @@ from atexit import register as exit_register
 from atexit import unregister as exit_unregister
 from collections import defaultdict
 from contextvars import ContextVar
+from copy import copy
 from functools import cached_property
 from inspect import stack as inspect_stack
 from os import environ
 from typing import List
 
-from datajoint.condition import Top, make_condition
+from datajoint.condition import AndList, Top, make_condition
 from datajoint.expression import QueryExpression
 from datajoint.table import Table
 from packaging.version import parse as version_parse
@@ -171,25 +172,28 @@ class ExportMixin(FetchMixin):
         return table_to_undo.proj(**anti_alias_dict)
 
     def _get_restricted_entries(self, restricted_table):
-        """Get set of keys for restricted table entries
-
-        Keys apply to original table definition
+        """Get the keys of the rows to log, in the table's own attribute names
 
         Parameters
         ----------
-        restricted_table : Table
-            Table restricted to the entries to log
+        restricted_table : QueryExpression
+            `self` narrowed to the rows to log. It can be a plain DataJoint
+            query, not a Spyglass table: for example, a subquery of a table
+            that is projected or carries a `dj.Top`.
 
         Returns
         -------
         List[dict]
             List of keys for restricted table entries
         """
-        if not self._is_projected():
+        if self._is_projected():
+            # The restricted, projected table is a FreeTable, log_export keyword not relevant
+            return (self.undo_projection(restricted_table)).fetch("KEY")
+        if isinstance(restricted_table, ExportMixin):
             return restricted_table.fetch("KEY", log_export=False)
-
-        # The restricted, projected table is a FreeTable, log_export keyword not relevant
-        return (self.undo_projection(restricted_table)).fetch("KEY")
+        # A subquery of a table that carries a `dj.Top` is a plain query,
+        # whose fetch is not logged
+        return restricted_table.fetch("KEY")
 
     # ------------------------------- Log Fetch -------------------------------
 
@@ -228,7 +232,14 @@ class ExportMixin(FetchMixin):
         ret = {i.function for i in inspect_stack()} - ignore
         return ret
 
-    def _log_fetch(self, restriction=None, selected=None):
+    def _log_fetch(
+        self,
+        restriction=None,
+        selected=None,
+        limit=None,
+        offset=None,
+        order_by=None,
+    ):
         """Log the rows a fetch, restrict or join selects, for the export.
 
         Parameters
@@ -237,6 +248,8 @@ class ExportMixin(FetchMixin):
             Restriction the call applies on top of the one `self` carries.
         selected : QueryExpression, optional
             `self` with `restriction` applied, if the caller already has it.
+        limit, offset, order_by : optional
+            Row limit of a `fetch`, as DataJoint takes them.
 
         Raises
         ------
@@ -291,8 +304,21 @@ class ExportMixin(FetchMixin):
         conditions = [c for c in conditions if not is_trivially_true(c)]
         restr_str = "AND".join(f"({cond})" for cond in conditions) or "True"
 
+        # A row limit is not part of a restriction, so a limited query is
+        # logged by the keys of its rows, read with the same limit. The limit
+        # comes from `limit` or `offset` passed to `fetch`, or from a
+        # `dj.Top` the table already carries. A limit that orders by anything
+        # but the primary key can return tied rows differently the second
+        # time, so it is left out and the log covers every row it chose from.
+        top = Top(limit, order_by, offset) if limit or offset else None
+        tops = [t for t in (self._top, top) if t]
+        limit_by_key = bool(tops) and all(
+            order.split()[:1] == ["KEY"] for t in tops for order in t.order_by
+        )
+
         log_by_keys = (
-            len(restr_str) > self._maximum_export_restriction_size
+            limit_by_key
+            or len(restr_str) > self._maximum_export_restriction_size
             or "SELECT" in restr_str
             or self._is_projected()
             or (is_trivially_true(restr_str) and self._is_shared_schema)
@@ -301,7 +327,12 @@ class ExportMixin(FetchMixin):
             self._insert_log(restr_str)
             return
 
-        if "SELECT" in restr_str:
+        if limit_by_key:
+            self._logger.debug(
+                "Query has a row limit. Exporting entry restrictions instead"
+            )
+
+        elif "SELECT" in restr_str:
             self._logger.debug(
                 "Restriction contains subquery. Exporting entry restrictions instead"
             )
@@ -329,13 +360,24 @@ class ExportMixin(FetchMixin):
                 + "Attempting to chunk restriction by subsets of entry keys."
             )
         # get list of entry keys
-        if not bool(selected):
+        restricted_table = selected
+        if self._top and not limit_by_key:
+            # Leave the carried limit out. If DataJoint put the limited table
+            # in a subquery, build the same subquery on the table without it.
+            restricted_table = copy(self)
+            restricted_table._top = None
+            if selected is not self:
+                restricted_table = restricted_table.make_subquery()
+                restricted_table._restriction = AndList(selected.restriction)
+        if top and limit_by_key:
+            restricted_table = QueryExpression.restrict(restricted_table, top)
+
+        restricted_entries = self._get_restricted_entries(restricted_table)
+        if not restricted_entries:
             # No export entry needed if no selected entries
             return
 
-        restricted_entries = self._get_restricted_entries(selected)
-
-        if is_trivially_true(restr_str):
+        if is_trivially_true(restr_str) and not limit_by_key:
             self._warn_unrestricted_fetch(len(restricted_entries))
 
         self._insert_entries_log(restricted_entries)
@@ -600,6 +642,9 @@ class ExportMixin(FetchMixin):
                     restriction=kwargs.get("restriction"),
                     # `restrict` returns the query it built
                     selected=ret if "restriction" in kwargs else None,
+                    limit=kwargs.get("limit"),
+                    offset=kwargs.get("offset"),
+                    order_by=kwargs.get("order_by"),
                 )
             self._logger.debug(f"Export: {self._called_funcs()}")
 
