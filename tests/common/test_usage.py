@@ -626,6 +626,39 @@ def test_reexport_keeps_dandi_referenced_files(common, monkeypatch):
         )
 
 
+def test_reexport_deletes_validation_rows(common, monkeypatch):
+    """DANDI validation of a superseded export goes with its File rows."""
+    from spyglass.common.common_dandi import (
+        DandiValidation,
+        DandiValidationSelection,
+    )
+    from spyglass.common.common_usage import Export, ExportSelection
+
+    paper = "export_validation_cleanup_test"
+    try:
+        old_id, new_id, file_key = _insert_superseded_export(
+            paper, "/tmp/validated.nwb"
+        )
+        validation_key = {k: file_key[k] for k in ("export_id", "file_id")}
+        DandiValidationSelection.insert1(validation_key)
+        DandiValidation.insert1(validation_key, allow_direct_insert=True)
+        _make_until_cleanup(monkeypatch, new_id)
+
+        assert (
+            len(Export.File & file_key) == 0
+        ), "validated Export.File row leaked after re-export"
+        assert (
+            len(DandiValidationSelection & validation_key) == 0
+        ), "validation selection of a superseded export was kept"
+        assert (
+            len(DandiValidation & validation_key) == 0
+        ), "validation of a superseded export was kept"
+    finally:
+        (ExportSelection & {"paper_id": paper}).super_delete(
+            warn=False, safemode=False
+        )
+
+
 def test_invalid_export_id(export_tbls):
     ExportSelection, _ = export_tbls
     ExportSelection.start_export(paper_id=2, analysis_id=1)
