@@ -172,14 +172,14 @@ class ExportMixin(FetchMixin):
         return table_to_undo.proj(**anti_alias_dict)
 
     def _get_restricted_entries(self, restricted_table):
-        """Get set of keys for restricted table entries
-
-        Keys apply to original table definition
+        """Get the keys of the rows to log, in the table's own attribute names
 
         Parameters
         ----------
-        restricted_table : Table
-            Table restricted to the entries to log
+        restricted_table : QueryExpression
+            `self` narrowed to the rows to log. It can be a plain DataJoint
+            query, not a Spyglass table: for example, a subquery of a table
+            that is projected or carries a `dj.Top`.
 
         Returns
         -------

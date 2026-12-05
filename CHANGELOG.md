@@ -138,14 +138,14 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Export logs an unrestricted fetch of a shared table as keys. #1673
 - Export a key whose value holds `%`. #1673
 - Export logs a restriction together with the one its table already carries.
-    A chained restriction exports no more than its first step, and `& True`
-    no longer logs a whole table #1689
-- Restricting during an export returns the same rows as without one, for
-    `False`, an empty list, an empty query, a generator, an array or a
-    DataFrame #1689
-- A fetch with `limit` or `offset` during an export logs the rows it returned,
-    not every row its table selects. A table that carries a `dj.Top` logs the
-    rows the `Top` keeps #1689
+    `Table & a & b` exports the rows matching `a`, not `a OR b`, and `& True` on
+    a restricted table logs that restriction, not the whole table #1689
+- During an export, `& False`, `& []` and `&` an empty query return no rows,
+    where they returned the table unchanged. Restricting by a generator, an
+    array or a DataFrame no longer raises #1689
+- During an export, a fetch with `limit` or `offset`, and a table that already
+    carries a `dj.Top`, log the keys of the rows the limit keeps, if the limit
+    orders by the primary key. Restricting by a `dj.Top` still raises #1689
 - Warn users on dirty installs #1601
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so

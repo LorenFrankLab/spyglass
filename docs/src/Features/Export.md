@@ -50,9 +50,9 @@ missing a way that Spyglass is accessed in your pipeline, please let us know.
 
 Note that logging every step may log more than is necessary. Each `&` is logged
 when it runs, together with the restriction its table already carries. For
-example, `MyTable & restr1 & restr2` logs `restr1`, then `restr1 AND restr2`.
-An export takes every row that any logged restriction matches, so this one
-takes every row matching `restr1`. To export only the final rows, combine the
+example, `MyTable & restr1 & restr2` logs `restr1`, then `restr1 AND restr2`. An
+export takes every row that any logged restriction matches, so this one takes
+every row matching `restr1`. To export only the final rows, combine the
 restrictions before using the `&` operator, or build the first step before the
 export starts.
 
@@ -61,6 +61,13 @@ MyTable & "a = b" & "c > 5"  # Will capture 'a = b'
 MyTable & "a = b AND c > 5"  # Will capture 'a = b AND c > 5'
 MyTable & dj.AndList(["a = b", "c > 5"])  # Will capture 'a = b AND c > 5'
 ```
+
+A fetch with `limit` or `offset` is logged as the keys of the rows it returns.
+So is a fetch from a table that already carries a `dj.Top` when the export
+starts. This holds when the limit orders by the primary key, which is the
+default. With any other `order_by`, the limit is left out of the log, and the
+export takes every row the limit chose from. Restricting by a `dj.Top` while an
+export is running raises an error.
 
 An unrestricted fetch of a table in a shared schema is logged as the keys it
 returned, rather than as a restriction matching every row. Older log entries may
