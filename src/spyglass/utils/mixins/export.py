@@ -191,8 +191,7 @@ class ExportMixin(FetchMixin):
             return (self.undo_projection(restricted_table)).fetch("KEY")
         if isinstance(restricted_table, ExportMixin):
             return restricted_table.fetch("KEY", log_export=False)
-        # A subquery of a table that carries a `dj.Top` is a plain query,
-        # whose fetch is not logged
+        # A plain DataJoint query: its fetch takes no `log_export`
         return restricted_table.fetch("KEY")
 
     # ------------------------------- Log Fetch -------------------------------
@@ -294,13 +293,9 @@ class ExportMixin(FetchMixin):
         conditions = [c for c in conditions if not is_trivially_true(c)]
         restr_str = "AND".join(f"({cond})" for cond in conditions) or "True"
 
-        # A row limit is not part of a restriction, so a limited query is
-        # logged by the keys of its rows, read with the same limit. The limit
-        # comes from `limit` or `offset` passed to `fetch`, or from a
-        # `dj.Top` that the table carries or the call restricts by. A limit
-        # that orders by anything but the primary key can return tied rows
-        # differently the second time, so it is left out and the log covers
-        # every row it chose from.
+        # A limited query is logged by the keys of its rows, read again with
+        # the same limits. Any order but the primary key can return tied rows
+        # differently in that second read, so then the limits are left out.
         top = Top(limit, order_by, offset) if limit or offset else None
         tops = [t for t in (self._top, selected._top, top) if t]
         limit_by_key = bool(tops) and all(
@@ -353,9 +348,8 @@ class ExportMixin(FetchMixin):
         # get list of entry keys
         restricted_table = selected
         if tops and not limit_by_key:
-            # Leave the limits out. A plain query here is the subquery
-            # DataJoint made of a limited table: build the same subquery on
-            # the table without its limit.
+            # A plain query is DataJoint's subquery of a limited table.
+            # Build it again on the table without its limit.
             if isinstance(selected, ExportMixin):
                 restricted_table = copy(selected)
             else:

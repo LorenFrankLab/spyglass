@@ -474,7 +474,7 @@ def test_export_limit_without_key_order_logs_all_candidates(
     restricted = trodes_pos_v1 & POS_0
     by_params = "trodes_pos_params_name DESC"
     top = dj.Top(limit=1, order_by=by_params)
-    top_row, top_of_all = restricted & top, trodes_pos_v1 & top  # no export yet
+    top_row, top_of_all = restricted & top, trodes_pos_v1 & top
     intervals = common.IntervalList & POS_0
     step = {
         "fetch": lambda: restricted.fetch("KEY", limit=1, order_by=by_params),
@@ -501,7 +501,7 @@ def test_export_fetch_limit_on_table_with_top_logs_fetched_row(
     """A fetch limit on a table that carries a `dj.Top` logs the row fetched."""
     import datajoint as dj
 
-    top_two = (trodes_pos_v1 & POS_0) & dj.Top(limit=2)  # no export running yet
+    top_two = (trodes_pos_v1 & POS_0) & dj.Top(limit=2)
 
     fetched, _, exported = log_one_step(
         trodes_pos_v1, lambda: top_two.fetch("KEY", limit=1, offset=1)
@@ -539,7 +539,7 @@ def test_export_limit_past_last_row_logs_nothing(
     import datajoint as dj
 
     restricted = trodes_pos_v1 & POS_0
-    past_end = restricted & dj.Top(limit=1, offset=5)  # no export running yet
+    past_end = restricted & dj.Top(limit=1, offset=5)
     step = {
         "fetch": lambda: restricted.fetch("KEY", limit=1, offset=5),
         "top": lambda: past_end.fetch("KEY"),
@@ -591,7 +591,7 @@ def test_export_table_with_top_logs_selected_rows(
     import datajoint as dj
 
     restricted = trodes_pos_v1 & POS_0
-    top_row = restricted & dj.Top(limit=1)  # no export running yet
+    top_row = restricted & dj.Top(limit=1)
     kept = _keys(top_row)
     assert (
         kept == _keys(restricted & ONE_PARAMS) and len(restricted) == 2
@@ -629,7 +629,7 @@ def test_export_restrict_by_top_logs_as_a_carried_top(
 
     restricted = trodes_pos_v1 & POS_0
     by_params = dj.Top(limit=1, order_by="trodes_pos_params_name DESC")
-    top_two = restricted & dj.Top(limit=2)  # no export running yet
+    top_two = restricted & dj.Top(limit=2)
     assert len(trodes_pos_v1) == len(restricted) == 2, "Fixture rows changed"
 
     step, exports_all = {
