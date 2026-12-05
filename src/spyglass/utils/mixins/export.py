@@ -271,11 +271,8 @@ class ExportMixin(FetchMixin):
         if set(banned) & self._called_funcs():
             return
 
-        # Read the query DataJoint built, not the restriction: a generator
-        # cannot be read twice
         if selected is None:
-            # DataJoint's own `restrict` skips the export log and the no-op
-            # warning
+            # DataJoint's own `restrict`: no export log, no no-op warning
             selected = (
                 self
                 if restriction is None
@@ -289,7 +286,7 @@ class ExportMixin(FetchMixin):
             conditions = [*self.restriction, *conditions]
         if any(cond is False for cond in conditions):
             return  # No row matches, so there is nothing to export
-        # An always-true condition would hide a whole-table restriction below
+        # Without its always-true conditions, a whole-table query is "True"
         conditions = [c for c in conditions if not is_trivially_true(c)]
         restr_str = "AND".join(f"({cond})" for cond in conditions) or "True"
 
@@ -629,7 +626,8 @@ class ExportMixin(FetchMixin):
             else:
                 self._log_fetch(
                     restriction=kwargs.get("restriction"),
-                    # `restrict` returns the query it built
+                    # `restrict` returns the query it built. Pass it on: a
+                    # generator restriction cannot be read a second time.
                     selected=ret if "restriction" in kwargs else None,
                     limit=kwargs.get("limit"),
                     offset=kwargs.get("offset"),
