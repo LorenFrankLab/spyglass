@@ -250,11 +250,6 @@ class ExportMixin(FetchMixin):
             `self` with `restriction` applied, if the caller already has it.
         limit, offset, order_by : optional
             Row limit of a `fetch`, as DataJoint takes them.
-
-        Raises
-        ------
-        RuntimeError
-            If `restriction` is a `dj.Top`.
         """
         if (
             not self.export_id
@@ -262,11 +257,6 @@ class ExportMixin(FetchMixin):
             or not FETCH_LOG_FLAG.get()
         ):
             return
-        elif isinstance(restriction, Top):
-            raise RuntimeError(
-                "Cannot log fetch with Top() restriction, as it is not "
-                "deterministic.\nUse a specific restriction, like a dict."
-            )
 
         banned = [
             "head",  # Prevents on Table().head() call
@@ -307,11 +297,12 @@ class ExportMixin(FetchMixin):
         # A row limit is not part of a restriction, so a limited query is
         # logged by the keys of its rows, read with the same limit. The limit
         # comes from `limit` or `offset` passed to `fetch`, or from a
-        # `dj.Top` the table already carries. A limit that orders by anything
-        # but the primary key can return tied rows differently the second
-        # time, so it is left out and the log covers every row it chose from.
+        # `dj.Top` that the table carries or the call restricts by. A limit
+        # that orders by anything but the primary key can return tied rows
+        # differently the second time, so it is left out and the log covers
+        # every row it chose from.
         top = Top(limit, order_by, offset) if limit or offset else None
-        tops = [t for t in (self._top, top) if t]
+        tops = [t for t in (self._top, selected._top, top) if t]
         limit_by_key = bool(tops) and all(
             order.split()[:1] == ["KEY"] for t in tops for order in t.order_by
         )
@@ -361,15 +352,19 @@ class ExportMixin(FetchMixin):
             )
         # get list of entry keys
         restricted_table = selected
-        if self._top and not limit_by_key:
-            # Leave the carried limit out. If DataJoint put the limited table
-            # in a subquery, build the same subquery on the table without it.
-            restricted_table = copy(self)
-            restricted_table._top = None
-            if selected is not self:
+        if tops and not limit_by_key:
+            # Leave the limits out. A plain query here is the subquery
+            # DataJoint made of a limited table: build the same subquery on
+            # the table without its limit.
+            if isinstance(selected, ExportMixin):
+                restricted_table = copy(selected)
+            else:
+                restricted_table = copy(self)
+                restricted_table._top = None
                 restricted_table = restricted_table.make_subquery()
                 restricted_table._restriction = AndList(selected.restriction)
-        if top and limit_by_key:
+            restricted_table._top = None
+        elif top:
             restricted_table = QueryExpression.restrict(restricted_table, top)
 
         restricted_entries = self._get_restricted_entries(restricted_table)

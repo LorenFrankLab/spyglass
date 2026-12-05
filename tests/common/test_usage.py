@@ -618,6 +618,37 @@ def test_export_table_with_top_logs_selected_rows(
     ), "Export does not match the rows the Top keeps"
 
 
+@pytest.mark.parametrize(
+    "case", ["key_order", "other_order", "other_order_whole_table", "on_a_top"]
+)
+def test_export_restrict_by_top_logs_as_a_carried_top(
+    trodes_pos_v1, log_one_step, case
+):
+    """Restricting by a `dj.Top` during an export logs as a carried Top does.
+
+    A Top in key order logs the rows it keeps. Any other order logs every
+    row the Top chose from.
+    """
+    import datajoint as dj
+
+    restricted = trodes_pos_v1 & POS_0
+    by_params = dj.Top(limit=1, order_by="trodes_pos_params_name DESC")
+    top_two = restricted & dj.Top(limit=2)  # no export running yet
+    assert len(trodes_pos_v1) == len(restricted) == 2, "Fixture rows changed"
+
+    step, exports_all = {
+        "key_order": (lambda: restricted & dj.Top(limit=1), False),
+        "other_order": (lambda: restricted & by_params, True),
+        "other_order_whole_table": (lambda: trodes_pos_v1 & by_params, True),
+        "on_a_top": (lambda: top_two & dj.Top(limit=1, offset=1), False),
+    }[case]
+    result, _, exported = log_one_step(trodes_pos_v1, step)
+
+    assert len(result) == 1, "Top did not apply during export"
+    expected = _keys(restricted) if exports_all else _keys(result)
+    assert _keys(exported) == expected, "Export does not match the Top"
+
+
 def test_export_selection_joins(
     gen_export_selection, export_tbls, common, trodes_pos_v1
 ):
