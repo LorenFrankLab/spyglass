@@ -270,9 +270,11 @@ def test_export_restrict_true_keeps_existing_restriction(
 
     _, logged, _ = log_one_step(downstream, lambda: restricted & True)
 
-    assert len(logged) == 1
-    assert file_name in logged[0]
-    assert not is_trivially_true(logged[0])
+    assert len(logged) == 1, "Expected one log entry for the no-op restriction"
+    assert file_name in logged[0], "Log entry lost the carried restriction"
+    assert not is_trivially_true(
+        logged[0]
+    ), "No-op restriction logged the whole table"
 
 
 @pytest.mark.parametrize(
@@ -286,14 +288,18 @@ def test_export_restrict_logs_both_restrictions(
     """A second restriction is logged AND-ed with the one already carried."""
     restricted = trodes_pos_v1 & carried
     expected = _keys(trodes_pos_v1 & ONE_PARAMS)
-    assert len(expected) == 1 and len(trodes_pos_v1 & POS_0) == 2
+    assert (
+        len(expected) == 1 and len(trodes_pos_v1 & POS_0) == 2
+    ), "Fixture rows changed"
 
     result, logged, exported = log_one_step(
         trodes_pos_v1, lambda: restricted & added
     )
 
-    assert len(logged) == 1
-    assert _keys(exported) == _keys(result) == expected
+    assert len(logged) == 1, "Expected one log entry for the second restriction"
+    assert (
+        _keys(exported) == _keys(result) == expected
+    ), "Export did not AND the two restrictions"
 
 
 def test_export_restrict_logs_percent_once(trodes_pos_v1, log_one_step):
@@ -302,8 +308,10 @@ def test_export_restrict_logs_percent_once(trodes_pos_v1, log_one_step):
 
     _, logged, _ = log_one_step(trodes_pos_v1, lambda: restricted & POS_0)
 
-    assert len(logged) == 1
-    assert logged[0].count("%") == 2
+    assert len(logged) == 1, "Expected one log entry for the second restriction"
+    assert (
+        logged[0].count("%") == 2
+    ), "`%` in the carried restriction was doubled again"
 
 
 @pytest.mark.parametrize("empty", ["False", "empty_list", "empty_query"])
@@ -322,22 +330,22 @@ def test_export_restrict_empty_selects_and_logs_nothing(
         trodes_pos_v1, lambda: restricted & restriction
     )
 
-    assert len(result) == 0
-    assert logged == []
+    assert len(result) == 0, "Empty restriction returned rows during export"
+    assert logged == [], "Empty restriction was logged"
 
 
 def test_export_fetch_of_table_restricted_to_nothing_logs_nothing(
     trodes_pos_v1, log_one_step
 ):
-    """Fetching from a table already restricted by an empty list logs nothing."""
+    """Fetching from a table restricted by an empty list logs nothing."""
     no_rows = trodes_pos_v1 & []  # no export running yet
 
     fetched, logged, _ = log_one_step(
         trodes_pos_v1, lambda: no_rows.fetch("KEY")
     )
 
-    assert fetched == []
-    assert logged == []
+    assert fetched == [], "Fetched rows from a table restricted to nothing"
+    assert logged == [], "Fetch from a table restricted to nothing was logged"
 
 
 @pytest.mark.parametrize(
@@ -352,7 +360,7 @@ def test_export_restrict_by_collection_of_keys(
     import pandas as pd
 
     keys = (trodes_pos_v1 & ONE_PARAMS).fetch("KEY")
-    assert len(keys) == 1
+    assert len(keys) == 1, "Fixture rows changed"
     restriction = {
         "generator": (key for key in keys),
         "DataFrame": pd.DataFrame(keys),
@@ -364,8 +372,28 @@ def test_export_restrict_by_collection_of_keys(
         trodes_pos_v1, lambda: trodes_pos_v1 & restriction
     )
 
-    assert _keys(result) == keys
-    assert _keys(exported) == keys
+    assert (
+        _keys(result) == keys
+    ), "Restriction returned different rows during export"
+    assert _keys(exported) == keys, "Export does not match the restricted rows"
+
+
+def test_export_restrict_by_array_of_keys(trodes_pos_v1, log_one_step):
+    """An array of several keys selects and logs the rows with those keys."""
+    keys = (trodes_pos_v1 & POS_0).proj().fetch()  # no export running yet
+    assert len(keys) == 2, "Fixture rows changed"
+
+    result, _, exported = log_one_step(
+        trodes_pos_v1, lambda: trodes_pos_v1 & keys
+    )
+
+    expected = _keys(trodes_pos_v1 & POS_0)
+    assert (
+        _keys(result) == expected
+    ), "Restriction returned different rows during export"
+    assert (
+        _keys(exported) == expected
+    ), "Export does not match the restricted rows"
 
 
 def test_export_restrict_minus_generator_logs_remaining_rows(
@@ -374,14 +402,16 @@ def test_export_restrict_minus_generator_logs_remaining_rows(
     """`table - generator` logs the rows left, not the rows it started from."""
     restricted = trodes_pos_v1 & POS_0
     keys = (restricted & ONE_PARAMS).fetch("KEY")
-    assert len(keys) == 1 and len(restricted) == 2
+    assert len(keys) == 1 and len(restricted) == 2, "Fixture rows changed"
 
     result, _, exported = log_one_step(
         trodes_pos_v1, lambda: restricted - (key for key in keys)
     )
 
-    assert len(result) == 1
-    assert _keys(exported) == _keys(result)
+    assert len(result) == 1, "Restriction returned different rows during export"
+    assert _keys(exported) == _keys(
+        result
+    ), "Export does not match the remaining rows"
 
 
 def test_export_restrict_after_rename_matches_datajoint(
@@ -394,12 +424,16 @@ def test_export_restrict_after_rename_matches_datajoint(
     """
     renamed = (trodes_pos_v1 & ONE_PARAMS).proj(params="trodes_pos_params_name")
     expected = _keys(renamed & POS_0)  # no export running yet
-    assert len(expected) == 1
+    assert len(expected) == 1, "Fixture rows changed"
 
     result, _, exported = log_one_step(trodes_pos_v1, lambda: renamed & POS_0)
 
-    assert _keys(result) == expected
-    assert _keys(exported) == _keys(trodes_pos_v1 & ONE_PARAMS)
+    assert (
+        _keys(result) == expected
+    ), "Restriction returned different rows during export"
+    assert _keys(exported) == _keys(
+        trodes_pos_v1 & ONE_PARAMS
+    ), "Export does not match the restricted rows"
 
 
 @pytest.mark.parametrize(
@@ -417,14 +451,14 @@ def test_export_fetch_with_limit_logs_fetched_rows(
 ):
     """A fetch with a row limit exports the rows it returned, not all rows."""
     restricted = trodes_pos_v1 & POS_0
-    assert len(restricted) == 2
+    assert len(restricted) == 2, "Fixture rows changed"
 
     fetched, _, exported = log_one_step(
         trodes_pos_v1, lambda: restricted.fetch("KEY", **limits)
     )
 
-    assert len(fetched) == 1
-    assert _keys(exported) == fetched
+    assert len(fetched) == 1, "Limit did not apply to the fetch"
+    assert _keys(exported) == fetched, "Export does not match the fetched rows"
 
 
 @pytest.mark.parametrize(
@@ -455,12 +489,32 @@ def test_export_limit_without_key_order_logs_all_candidates(
         "top_of_whole_table": lambda: top_of_all.fetch("KEY"),
         "top_then_query": lambda: (top_of_all & intervals).fetch("KEY"),
     }[limited]
-    assert len(trodes_pos_v1) == 2
+    assert len(trodes_pos_v1) == 2, "Fixture rows changed"
 
     fetched, _, exported = log_one_step(trodes_pos_v1, step)
 
-    assert len(fetched) == 1
-    assert _keys(exported) == _keys(restricted)
+    assert len(fetched) == 1, "Limit did not apply to the fetch"
+    assert _keys(exported) == _keys(
+        restricted
+    ), "Export left out rows the limit chose from"
+
+
+def test_export_fetch_limit_on_table_with_top_logs_fetched_row(
+    trodes_pos_v1, log_one_step
+):
+    """A fetch limit on a table that carries a `dj.Top` logs the row fetched."""
+    import datajoint as dj
+
+    top_two = (trodes_pos_v1 & POS_0) & dj.Top(limit=2)  # no export running yet
+
+    fetched, _, exported = log_one_step(
+        trodes_pos_v1, lambda: top_two.fetch("KEY", limit=1, offset=1)
+    )
+
+    assert (
+        fetched == _keys(trodes_pos_v1 & POS_0)[1:]
+    ), "Fetch limit did not apply after the Top"
+    assert _keys(exported) == fetched, "Export does not match the fetched row"
 
 
 def test_export_stacked_whole_table_restrictions_log_keys(
@@ -497,20 +551,22 @@ def test_export_limit_past_last_row_logs_nothing(
 
     fetched, logged, _ = log_one_step(trodes_pos_v1, step)
 
-    assert fetched == []
-    assert logged == []
+    assert fetched == [], "Limit past the last row returned rows"
+    assert logged == [], "Limit past the last row was logged"
 
 
 def test_export_limited_fetch_does_not_warn_of_whole_table(
     trodes_pos_v1, log_one_step, caplog
 ):
-    """A limited fetch of an unrestricted table logs few rows, without a warning."""
+    """A limited fetch of a whole table does not warn of a whole-table log."""
     fetched, _, exported = log_one_step(
         trodes_pos_v1, lambda: trodes_pos_v1.fetch("KEY", limit=1)
     )
 
-    assert _keys(exported) == fetched
-    assert "Unrestricted fetch" not in caplog.text
+    assert _keys(exported) == fetched, "Export does not match the fetched rows"
+    assert (
+        "Unrestricted fetch" not in caplog.text
+    ), "Limited fetch warned of a whole-table fetch"
 
 
 def test_export_restrict_by_query_logs_only_restricted_table(
@@ -519,14 +575,16 @@ def test_export_restrict_by_query_logs_only_restricted_table(
     """Restricting by a query does not fetch or log the query's own table."""
     intervals = common.IntervalList & POS_0  # no export running yet
     expected = _keys(trodes_pos_v1 & intervals)
-    assert len(expected) == 2
+    assert len(expected) == 2, "Fixture rows changed"
 
     result, logged, _ = log_one_step(
         common.IntervalList, lambda: trodes_pos_v1 & intervals
     )
 
-    assert _keys(result) == expected
-    assert logged == []
+    assert (
+        _keys(result) == expected
+    ), "Restriction returned different rows during export"
+    assert logged == [], "The table of the restricting query was logged"
 
 
 @pytest.mark.parametrize("step", ["fetch", "restrict", "restrict_other_row"])
@@ -539,7 +597,9 @@ def test_export_table_with_top_logs_selected_rows(
     restricted = trodes_pos_v1 & POS_0
     top_row = restricted & dj.Top(limit=1)  # no export running yet
     kept = _keys(top_row)
-    assert kept == _keys(restricted & ONE_PARAMS) and len(restricted) == 2
+    assert (
+        kept == _keys(restricted & ONE_PARAMS) and len(restricted) == 2
+    ), "Fixture rows changed"
 
     both_rows = "trodes_pos_params_name LIKE 'single%'"
     other_row = "trodes_pos_params_name != 'single_led'"
@@ -550,8 +610,12 @@ def test_export_table_with_top_logs_selected_rows(
     }[step]
     result, _, exported = log_one_step(trodes_pos_v1, run_step)
 
-    assert result == expected
-    assert _keys(exported) == expected
+    assert (
+        result == expected
+    ), "Table with a Top returned different rows during export"
+    assert (
+        _keys(exported) == expected
+    ), "Export does not match the rows the Top keeps"
 
 
 def test_export_selection_joins(
