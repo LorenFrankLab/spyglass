@@ -145,11 +145,12 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     each row carries its own recompute selections. #1601
 - Fix `Export` re-export cleanup, which deleted superseded `Export.Table` rows
     twice and never `Export.File` rows. `File` rows are now deleted with their
-    DANDI validation rows. `File` rows referenced by `DandiPath` are kept #1714
-- Fix `RestrGraph` up-cascade across a renamed foreign key when the table gets
-    the key's original name from elsewhere (another parent or its own
-    attribute). The cascade raised "already exists" or selected parent rows by
-    the other shared attributes only #1714
+    DANDI validation rows. A superseded export keeps all its `File` rows if
+    `DandiPath` references any of them #1714
+- Fix `RestrGraph` up-cascade from a table with a renamed foreign key (e.g.,
+    `-> Unit.proj(contributor_id='unit_id')`) that also has an attribute named
+    `unit_id` from another parent or its own definition. The cascade raised
+    "already exists" or selected extra parent rows #1714
 
 ### Pipelines
 

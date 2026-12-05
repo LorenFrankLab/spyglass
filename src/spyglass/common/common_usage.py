@@ -632,14 +632,14 @@ class Export(SpyglassMixin, dj.Computed):
     def _delete_superseded_exports(self, all_export_ids, max_export_id):
         """Delete part rows of exported ids superseded by ``max_export_id``.
 
-        ``Table`` rows are always removed. ``File`` rows are removed together
-        with the rows that reference them (e.g., DANDI validation), unless
-        ``DandiPath`` references them: those rows record an upload and are
-        kept.
+        ``Table`` rows are always removed. If ``DandiPath`` references any
+        ``File`` row of a superseded export, all of that export's ``File``
+        rows are kept, because they record an upload. Otherwise they are
+        deleted with the rows that reference them (e.g., DANDI validation).
 
         Parameters
         ----------
-        all_export_ids : list of int
+        all_export_ids : array-like of int
             All export_ids for the paper.
         max_export_id : int
             The export_id being populated.
@@ -653,7 +653,8 @@ class Export(SpyglassMixin, dj.Computed):
             return
         logger.info(f"Overwriting export_ids {overlap}")
         # Named, not imported: common_dandi imports this module, and importing
-        # it here could declare its tables inside the populate transaction
+        # it here would declare any undeclared tables, which DataJoint
+        # refuses inside the populate transaction
         dandi_path = dj.FreeTable(
             self.connection, "`common_dandi`.`dandi_path`"
         )
@@ -673,7 +674,8 @@ class Export(SpyglassMixin, dj.Computed):
                 continue
             # Cascades to the rows that reference these files. Called on
             # `Table` because `Part.delete` takes no `safemode`, and a delete
-            # inside the populate transaction needs it off
+            # inside the populate transaction needs it off. `force_parts`
+            # because the master row stays
             dj.Table.delete(files, safemode=False, force_parts=True)
 
     def make(self, key):
