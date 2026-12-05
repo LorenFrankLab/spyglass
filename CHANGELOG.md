@@ -143,10 +143,6 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     each row carries its own recompute selections. #1601
 - `convert_dataset_type` keeps a chunked dataset's `maxshape` and leaves the
     original dataset in place when the dtype conversion fails #1711
-- `_get_peak_amplitude` reads amplitudes at the waveform extractor's `nbefore`,
-    not the window midpoint, when `estimate_peak_time=False`. v1
-    `UnitWaveformFeatures` amplitude features change for
-    `waveform_extraction_params` whose `ms_before` and `ms_after` differ #1711
 
 ### Pipelines
 
@@ -157,6 +153,12 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Decoding
 
     - Pair waveform-feature units with spike times by label, not position #1678
+    - `_get_peak_amplitude` reads amplitudes at the waveform extractor's
+        `nbefore`, not the window midpoint, when `estimate_peak_time=False`. v1
+        `UnitWaveformFeatures` amplitude features change for
+        `waveform_extraction_params` whose `ms_before` and `ms_after` differ.
+        Existing rows keep the old values; delete and repopulate them to update
+        #1711
 
 - Position
 
