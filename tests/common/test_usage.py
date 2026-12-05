@@ -360,10 +360,11 @@ def test_export_restrict_after_rename_matches_datajoint(
     "limits",
     [
         {"limit": 1},
-        {"limit": 1, "order_by": "trodes_pos_params_name DESC"},
+        {"limit": 1, "order_by": ["trodes_pos_params_name DESC", "KEY"]},
         {"limit": 1, "offset": 1},
+        {"offset": 1},
     ],
-    ids=["limit", "order_by", "offset"],
+    ids=["limit", "order_by", "offset", "offset_only"],
 )
 def test_export_fetch_with_limit_logs_fetched_rows(
     trodes_pos_v1, log_one_step, limits
@@ -378,6 +379,66 @@ def test_export_fetch_with_limit_logs_fetched_rows(
 
     assert len(fetched) == 1
     assert _keys(exported) == fetched
+
+
+@pytest.mark.parametrize("limited", ["fetch", "top", "top_of_whole_table"])
+def test_export_limit_without_key_order_logs_all_candidates(
+    trodes_pos_v1, log_one_step, limited
+):
+    """A limit ordered by a non-key attribute exports every row it chose from.
+
+    Rows that tie in such an order can come back differently from a second
+    query, so the log cannot read the limited rows again.
+    """
+    import datajoint as dj
+
+    restricted = trodes_pos_v1 & POS_0
+    by_params = "trodes_pos_params_name DESC"
+    top = dj.Top(limit=1, order_by=by_params)
+    top_row, top_of_all = restricted & top, trodes_pos_v1 & top  # no export yet
+    step = {
+        "fetch": lambda: restricted.fetch("KEY", limit=1, order_by=by_params),
+        "top": lambda: top_row.fetch("KEY"),
+        "top_of_whole_table": lambda: top_of_all.fetch("KEY"),
+    }[limited]
+    assert len(trodes_pos_v1) == 2
+
+    fetched, _, exported = log_one_step(trodes_pos_v1, step)
+
+    assert len(fetched) == 1
+    assert _keys(exported) == _keys(restricted)
+
+
+@pytest.mark.parametrize("limited", ["fetch", "top"])
+def test_export_limit_past_last_row_logs_nothing(
+    trodes_pos_v1, log_one_step, limited
+):
+    """A row limit that starts past the last row gives no rows and no log."""
+    import datajoint as dj
+
+    restricted = trodes_pos_v1 & POS_0
+    past_end = restricted & dj.Top(limit=1, offset=5)  # no export running yet
+    step = {
+        "fetch": lambda: restricted.fetch("KEY", limit=1, offset=5),
+        "top": lambda: past_end.fetch("KEY"),
+    }[limited]
+
+    fetched, logged, _ = log_one_step(trodes_pos_v1, step)
+
+    assert fetched == []
+    assert logged == []
+
+
+def test_export_limited_fetch_does_not_warn_of_whole_table(
+    trodes_pos_v1, log_one_step, caplog
+):
+    """A limited fetch of an unrestricted table logs few rows, without a warning."""
+    fetched, _, exported = log_one_step(
+        trodes_pos_v1, lambda: trodes_pos_v1.fetch("KEY", limit=1)
+    )
+
+    assert _keys(exported) == fetched
+    assert "Unrestricted fetch" not in caplog.text
 
 
 def test_export_restrict_by_query_logs_only_restricted_table(

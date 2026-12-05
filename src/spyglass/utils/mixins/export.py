@@ -3,6 +3,7 @@ from atexit import unregister as exit_unregister
 from collections import defaultdict
 from collections.abc import Iterator
 from contextvars import ContextVar
+from copy import copy
 from functools import cached_property
 from inspect import stack as inspect_stack
 from os import environ
@@ -274,15 +275,22 @@ class ExportMixin(FetchMixin):
             restr.append(restriction)
 
         # A row limit is not part of a restriction, so a limited query is
-        # logged by the keys of its rows. The limit comes from
-        # `fetch(limit=...)` or from a `dj.Top` the table already carries.
+        # logged by the keys of its rows, read with the same limit. The limit
+        # comes from `limit` or `offset` passed to `fetch`, or from a
+        # `dj.Top` the table already carries. A limit that does not order by
+        # the primary key can return tied rows differently the second time,
+        # so it is left out and the log covers every row it chose from.
         limit, offset = kwargs.get("limit"), kwargs.get("offset")
         top = (
             Top(limit, kwargs.get("order_by"), offset)
             if limit or offset
             else None
         )
-        has_row_limit = bool(top or self._top)
+        tops = [t for t in (self._top, top) if t]
+        limit_by_key = bool(tops) and all(
+            any(order.split()[:1] == ["KEY"] for order in t.order_by)
+            for t in tops
+        )
 
         restr_str = make_condition(self, restr, set())
 
@@ -294,7 +302,7 @@ class ExportMixin(FetchMixin):
         if not (
             isinstance(restr_str, str)
             and (
-                has_row_limit
+                limit_by_key
                 or (len(restr_str) > self._maximum_export_restriction_size)
                 or "SELECT" in restr_str
                 or self._is_projected()
@@ -304,7 +312,7 @@ class ExportMixin(FetchMixin):
             self._insert_log(restr_str)
             return
 
-        if has_row_limit:
+        if limit_by_key:
             self._logger.debug(
                 "Query has a row limit. Exporting entry restrictions instead"
             )
@@ -337,20 +345,23 @@ class ExportMixin(FetchMixin):
                 + "Attempting to chunk restriction by subsets of entry keys."
             )
         # get list of entry keys
-        restricted_table = (
-            self.restrict(restriction, log_export=False)
-            if restriction is not None
-            else self
-        )
-        if top:
+        restricted_table = self
+        if self._top and not limit_by_key:
+            restricted_table = copy(self)
+            restricted_table._top = None
+        if restriction is not None:
+            restricted_table = restricted_table.restrict(
+                restriction, log_export=False
+            )
+        if top and limit_by_key:
             restricted_table = restricted_table.restrict(top, log_export=False)
-        if not bool(restricted_table):
+
+        restricted_entries = self._get_restricted_entries(restricted_table)
+        if not restricted_entries:
             # No export entry needed if no selected entries
             return
 
-        restricted_entries = self._get_restricted_entries(restricted_table)
-
-        if is_trivially_true(restr_str):
+        if is_trivially_true(restr_str) and not limit_by_key:
             self._warn_unrestricted_fetch(len(restricted_entries))
 
         self._insert_entries_log(restricted_entries)
