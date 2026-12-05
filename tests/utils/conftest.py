@@ -573,3 +573,114 @@ def add_graph_tables(SpyglassMixin):
         "B1": B1(),
         "B2": B2(),
     }
+
+
+@pytest.fixture(scope="module")
+def renamed_fk_tables(SpyglassMixin, dj_conn, teardown):
+    """Children whose renamed foreign key sits beside the name it renames,
+    or beside a second foreign key to the same parent."""
+    schema = dj.Schema("test_renamed_fk", connection=dj_conn)
+
+    @schema
+    class Unit(SpyglassMixin, dj.Lookup):
+        definition = """
+        session_id: int
+        unit_id: int
+        """
+        contents = [(s, u) for s in range(2) for u in range(4)]
+
+    @schema
+    class KeptUnit(SpyglassMixin, dj.Lookup):
+        definition = """
+        session_id: int
+        unit_id: int
+        """
+        contents = [(s, u) for s in range(2) for u in range(10, 14)]
+
+    pairs = [
+        dict(session_id=0, unit_id=10, contributor_id=1),
+        dict(session_id=1, unit_id=10, contributor_id=2),
+        dict(session_id=0, unit_id=12, contributor_id=2),
+    ]
+
+    @schema
+    class UnitPair(SpyglassMixin, dj.Lookup):
+        definition = """
+        -> KeptUnit
+        -> Unit.proj(contributor_id='unit_id')
+        """
+        contents = pairs
+
+    @schema
+    class UnitPairSecondary(SpyglassMixin, dj.Lookup):
+        definition = """
+        -> KeptUnit
+        ---
+        -> Unit.proj(contributor_id='unit_id')
+        """
+        contents = pairs
+
+    @schema
+    class UnitPairById(SpyglassMixin, dj.Lookup):
+        definition = """
+        pair_id: int
+        ---
+        -> KeptUnit
+        -> Unit.proj(contributor_id='unit_id')
+        """
+        contents = [dict(pair, pair_id=i) for i, pair in enumerate(pairs)]
+
+    @schema
+    class ProbeUnit(SpyglassMixin, dj.Lookup):
+        definition = """
+        session_id: int
+        unit_id: int
+        probe_id: int
+        """
+        contents = [
+            (s, u, p) for s in range(2) for u in range(4) for p in range(2)
+        ]
+
+    @schema
+    class ProbeUnitPair(SpyglassMixin, dj.Lookup):
+        definition = """
+        pair_id: int
+        unit_id: int
+        ---
+        -> ProbeUnit.proj(contributor_id='unit_id', source_probe_id='probe_id')
+        """
+        contents = [
+            dict(pair, pair_id=i, source_probe_id=1)
+            for i, pair in enumerate(pairs)
+        ]
+
+    @schema
+    class DirectAndRenamed(SpyglassMixin, dj.Lookup):
+        definition = """
+        -> Unit
+        -> Unit.proj(contributor_id='unit_id')
+        """
+        contents = [(0, 0, 1), (1, 0, 2), (0, 2, 3)]
+
+    @schema
+    class TwoRenamed(SpyglassMixin, dj.Lookup):
+        definition = """
+        -> Unit.proj(first_id='unit_id')
+        -> Unit.proj(second_id='unit_id')
+        """
+        contents = [dict(session_id=0, first_id=0, second_id=1)]
+
+    yield {
+        "Unit": Unit(),
+        "KeptUnit": KeptUnit(),
+        "UnitPair": UnitPair(),
+        "DirectAndRenamed": DirectAndRenamed(),
+        "TwoRenamed": TwoRenamed(),
+        "UnitPairSecondary": UnitPairSecondary(),
+        "UnitPairById": UnitPairById(),
+        "ProbeUnit": ProbeUnit(),
+        "ProbeUnitPair": ProbeUnitPair(),
+    }
+
+    if teardown:
+        schema.drop(force=True)

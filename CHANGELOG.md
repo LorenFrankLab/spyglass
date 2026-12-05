@@ -91,6 +91,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Document admin-only table declaration and MySQL role activation #1678
 - Rewrite the Data Sync notebook for the shared-store workflow, keeping kachery
     in an appendix #1686
+- Fix `Export.md` example calls: `stop_export`, quoted key names, and the
+    `list_file_paths` and `populate_paper` arguments #1714
 
 ### Infrastructure
 
@@ -141,6 +143,18 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
+- Fix `Export` re-export cleanup, which deleted superseded `Export.Table` rows
+    twice and never `Export.File` rows. `File` rows are now deleted with their
+    DANDI validation rows. A superseded export keeps all its `File` rows if
+    `DandiPath` references any of them #1714
+- Fix `RestrGraph` up-cascade from a table with a renamed foreign key (e.g.,
+    `-> Unit.proj(contributor_id='unit_id')`) that also has an attribute named
+    `unit_id`. The cascade raised "already exists" or selected extra parent rows
+    #1714
+- Fix `RestrGraph` cascade across two foreign keys from one table to the same
+    parent (e.g., `encoding_interval` and `decoding_interval` in the decoding
+    selection tables). Only one of the two restricted the other table, so an
+    export could miss the rows reached only through the second #1714
 
 ### Pipelines
 

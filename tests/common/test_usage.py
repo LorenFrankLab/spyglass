@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import datajoint as dj
 import pytest
 
 
@@ -520,6 +521,200 @@ def test_intersect_export_populate(populate_intersect_export, common):
     assert (
         len(table & {"table_name": common.Nwbfile.full_table_name}) == 0
     ), "Intersection failed to censor entries"
+
+
+class _StopAfterCleanup(Exception):
+    """Stands in for the restriction graph build that follows cleanup."""
+
+
+def _make_until_cleanup(monkeypatch, export_id):
+    """Run ``Export.make`` up to and including superseded-export cleanup."""
+    from spyglass.common.common_usage import Export, ExportSelection
+
+    def _stop(*args, **kwargs):
+        raise _StopAfterCleanup
+
+    monkeypatch.setattr(ExportSelection, "get_restr_graph", _stop)
+    with pytest.raises(_StopAfterCleanup):
+        Export().make({"export_id": export_id})
+
+
+REEXPORT_PAPER = "reexport_cleanup_test"
+
+
+def _insert_selection(analysis_id):
+    """Insert a selection of the re-export paper and return its export_id."""
+    from spyglass.common.common_usage import ExportSelection
+
+    return ExportSelection().insert1_return_pk(
+        {
+            "paper_id": REEXPORT_PAPER,
+            "analysis_id": analysis_id,
+            "spyglass_version": "test",
+        }
+    )
+
+
+def _insert_export(export_id, n_files=1):
+    """Insert the Export rows of a selection and return its File keys."""
+    from spyglass.common.common_usage import Export
+
+    Export.insert1(
+        {"export_id": export_id, "paper_id": REEXPORT_PAPER},
+        allow_direct_insert=True,
+    )
+    Export.Table.insert1(
+        {
+            "export_id": export_id,
+            "table_id": 0,
+            "table_name": "x",
+            "restriction": "x",
+        },
+        allow_direct_insert=True,
+    )
+    file_keys = [{"export_id": export_id, "file_id": i} for i in range(n_files)]
+    Export.File.insert(
+        [
+            {**key, "file_path": f"/tmp/{key['file_id']}.nwb"}
+            for key in file_keys
+        ],
+        allow_direct_insert=True,
+    )
+    return file_keys
+
+
+def _insert_dandi_path(file_key):
+    """Record a DANDI upload of one exported file."""
+    from spyglass.common.common_dandi import DandiPath
+
+    DandiPath.insert1(
+        {
+            **file_key,
+            "dandiset_id": "000001",
+            "filename": "uploaded.nwb",
+            "dandi_path": "sub-test/uploaded.nwb",
+            "dandi_instance": "dandi",
+        }
+    )
+
+
+@pytest.fixture
+def superseded_export(export_tbls):
+    """An exported selection and a newer selection of the same paper.
+
+    Yields the old export_id, the new export_id, and the old File key.
+    """
+    ExportSelection, _ = export_tbls
+    try:
+        old_id = _insert_selection("a1")
+        (file_key,) = _insert_export(old_id)
+        yield old_id, _insert_selection("a2"), file_key
+    finally:
+        (ExportSelection & {"paper_id": REEXPORT_PAPER}).super_delete(
+            warn=False, safemode=False
+        )
+
+
+def test_reexport_deletes_superseded_parts(superseded_export, monkeypatch):
+    """Re-export removes both Table and File parts of a superseded export."""
+    from spyglass.common.common_usage import Export
+
+    old_id, new_id, file_key = superseded_export
+    _make_until_cleanup(monkeypatch, new_id)
+
+    assert (
+        len(Export.Table & {"export_id": old_id}) == 0
+    ), "stale Export.Table row leaked after re-export"
+    assert (
+        len(Export.File & file_key) == 0
+    ), "stale Export.File row leaked after re-export"
+
+
+def test_reexport_keeps_dandi_referenced_files(superseded_export, monkeypatch):
+    """A superseded File row with DANDI provenance survives cleanup."""
+    from spyglass.common.common_dandi import DandiPath
+    from spyglass.common.common_usage import Export
+
+    old_id, new_id, file_key = superseded_export
+    _insert_dandi_path(file_key)
+    _make_until_cleanup(monkeypatch, new_id)
+
+    assert (
+        len(Export.Table & {"export_id": old_id}) == 0
+    ), "stale Export.Table row leaked after re-export"
+    assert (
+        len(Export.File & file_key) == 1
+    ), "Export.File row with a DandiPath row was deleted"
+    assert len(DandiPath & file_key) == 1, "DandiPath row was deleted"
+
+
+def test_reexport_deletes_validation_rows(superseded_export, monkeypatch):
+    """DANDI validation of a superseded export goes with its File rows."""
+    from spyglass.common.common_dandi import (
+        DandiValidation,
+        DandiValidationSelection,
+    )
+    from spyglass.common.common_usage import Export
+
+    _, new_id, file_key = superseded_export
+    DandiValidationSelection.insert1(file_key)
+    DandiValidation.insert1(file_key, allow_direct_insert=True)
+    _make_until_cleanup(monkeypatch, new_id)
+
+    assert (
+        len(Export.File & file_key) == 0
+    ), "validated Export.File row leaked after re-export"
+    assert (
+        len(DandiValidationSelection & file_key) == 0
+    ), "validation selection of a superseded export was kept"
+    assert (
+        len(DandiValidation & file_key) == 0
+    ), "validation of a superseded export was kept"
+
+
+def test_reexport_cleanup_is_per_export_inside_transaction(
+    superseded_export, monkeypatch
+):
+    """Inside a transaction, one uploaded export does not keep another."""
+    from spyglass.common.common_dandi import (
+        DandiPath,
+        DandiValidationSelection,
+    )
+    from spyglass.common.common_usage import Export
+
+    # Two superseded exports: the first uploaded one of its two files
+    uploaded_id, plain_id, uploaded_key = superseded_export
+    other_key = {"export_id": uploaded_id, "file_id": 1}
+    Export.File.insert1(
+        {**other_key, "file_path": "/tmp/not-uploaded.nwb"},
+        allow_direct_insert=True,
+    )
+    (plain_key,) = _insert_export(plain_id)
+    new_id = _insert_selection("a3")
+    _insert_dandi_path(uploaded_key)
+    DandiValidationSelection.insert([other_key, plain_key])
+
+    # As in populate: an open transaction, and safemode as users have it
+    monkeypatch.setitem(dj.config, "safemode", True)
+    export = Export()
+    with export.connection.transaction:
+        export._delete_superseded_exports(
+            [uploaded_id, plain_id, new_id], new_id
+        )
+
+    assert (
+        len(Export.File & {"export_id": uploaded_id}) == 2
+    ), "uploaded export lost a File row"
+    assert (
+        len(DandiValidationSelection & other_key) == 1
+    ), "uploaded export lost a validation row"
+    assert len(DandiPath & uploaded_key) == 1, "DandiPath row was deleted"
+    assert (
+        len(Export.File & plain_key) == 0
+    ), "another export's upload kept a stale Export.File row"
+    assert (
+        len(DandiValidationSelection & plain_key) == 0
+    ), "another export's upload kept a stale validation row"
 
 
 def test_invalid_export_id(export_tbls):

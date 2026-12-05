@@ -629,6 +629,55 @@ class Export(SpyglassMixin, dj.Computed):
             }
         )
 
+    def _delete_superseded_exports(self, all_export_ids, max_export_id):
+        """Delete part rows of exported ids superseded by ``max_export_id``.
+
+        ``Table`` rows are always removed. If ``DandiPath`` references any
+        ``File`` row of a superseded export, all of that export's ``File``
+        rows are kept, because they record an upload. Otherwise they are
+        deleted with the rows that reference them (e.g., DANDI validation).
+
+        Parameters
+        ----------
+        all_export_ids : array-like of int
+            All export_ids for the paper.
+        max_export_id : int
+            The export_id being populated.
+        """
+        processed_ids = set(
+            list(self.Table.fetch("export_id"))
+            + list(self.File.fetch("export_id"))
+        )
+        overlap = (set(all_export_ids) - {max_export_id}) & processed_ids
+        if not overlap:
+            return
+        logger.info(f"Overwriting export_ids {overlap}")
+        # Named, not imported: common_dandi imports this module, and importing
+        # it here would declare any undeclared tables, which DataJoint
+        # refuses inside the populate transaction
+        dandi_path = dj.FreeTable(
+            self.connection, "`common_dandi`.`dandi_path`"
+        )
+        has_dandi_path = (
+            dandi_path.database in dj.list_schemas(self.connection)
+            and dandi_path.is_declared
+        )
+        for export_id in overlap:
+            id_dict = {"export_id": export_id}
+            (self.Table & id_dict).delete_quick()
+            files = self.File & id_dict
+            if has_dandi_path and dandi_path & files:
+                logger.info(
+                    "Keeping Export.File rows for superseded export_id "
+                    f"{export_id}: uploaded to DANDI"
+                )
+                continue
+            # Cascades to the rows that reference these files. Called on
+            # `Table` because `Part.delete` takes no `safemode`, and a delete
+            # inside the populate transaction needs it off. `force_parts`
+            # because the master row stays
+            dj.Table.delete(files, safemode=False, force_parts=True)
+
     def make(self, key):
         """Populate Export table with the latest export for a given paper."""
         logger.debug(f"Populating Export for {key}")
@@ -659,16 +708,7 @@ class Export(SpyglassMixin, dj.Computed):
             return
 
         # If lesser ids are present, delete parts yielding null entries
-        processed_ids = set(
-            list(self.Table.fetch("export_id"))
-            + list(self.File.fetch("export_id"))
-        )
-        if overlap := set(all_export_ids) - {max_export_id} & processed_ids:
-            logger.info(f"Overwriting export_ids {overlap}")
-            for export_id in overlap:
-                id_dict = {"export_id": export_id}
-                (self.Table & id_dict).delete_quick()
-                (self.Table & id_dict).delete_quick()
+        self._delete_superseded_exports(all_export_ids, max_export_id)
 
         logger.debug(f"Building restr graph for {key['export_id']}")
 

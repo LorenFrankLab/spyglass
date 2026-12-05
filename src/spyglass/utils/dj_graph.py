@@ -607,6 +607,53 @@ class AbstractGraph(ABC):
 
     # ---------------------------- Graph Traversal -----------------------------
 
+    @staticmethod
+    def _bridge_renamed_values(
+        ft1: QueryExpression,
+        ft2: QueryExpression,
+        attr_map: dict,
+    ) -> QueryExpression:
+        """Restrict ft2 by ft1 when ft1 already has both names of a rename.
+
+        Takes the distinct values of ft1's foreign key attributes, plus any
+        other ft1 primary key attributes ft2 also has, and renames the
+        renamed attributes onto ft2's names.
+
+        Parameters
+        ----------
+        ft1 : QueryExpression
+            Restricted table the restriction comes from.
+        ft2 : QueryExpression
+            Table to restrict.
+        attr_map : dict
+            Mapping of ft2 attribute names to ft1 attribute names, as
+            oriented by the caller.
+
+        Returns
+        -------
+        QueryExpression
+            ft2 restricted by ft1.
+
+        Raises
+        ------
+        DataJointError
+            If a rename also fits the other way round.
+        """
+        names1, names2 = set(ft1.heading.names), set(ft2.heading.names)
+        renames = {new: old for new, old in attr_map.items() if new != old}
+        if any(new in names1 and old in names2 for new, old in renames.items()):
+            raise dj.errors.DataJointError(
+                f"Cannot orient rename {attr_map} between tables"
+            )
+        mapped = {*attr_map, *attr_map.values()}
+        shared = [
+            name
+            for name in ft1.primary_key
+            if name in names2 and name not in mapped
+        ]
+        values = dj.U(*attr_map.values(), *shared) & ft1
+        return ft2 & values.proj(**renames)
+
     def _bridge_restr(
         self,
         table1: str,
@@ -621,8 +668,8 @@ class AbstractGraph(ABC):
 
         Similar to ((table1 & restr) * table2).fetch(*table2.primary_key)
         but with the ability to resolve aliases across tables. One table should
-        be the parent of the other. If direction or attr_map are not provided,
-        they will be inferred from the graph.
+        be the parent of the other. If direction or attr_map is not provided,
+        attr_map is taken from the graph.
 
         Parameters
         ----------
@@ -649,9 +696,11 @@ class AbstractGraph(ABC):
         ):
             return ["False"]  # Stop cascade if outside, see #1002
 
+        # `direction` is not read below. It marks `attr_map` as this link's
+        # own. Without it the edge is looked up by table names, which finds
+        # the same link for every foreign key between the two tables
         if not all([direction, attr_map]):
-            dir_bool, edge = self._get_edge(table1, table2)
-            direction = "up" if dir_bool else "down"
+            _, edge = self._get_edge(table1, table2)
             attr_map = edge.get("attr_map")
 
         # May return empty table if outside imported and outside spyglass
@@ -665,7 +714,11 @@ class AbstractGraph(ABC):
             self._log_truncate(f"Bridge Link: {path}: result EMPTY INPUT")
             return ["False"]
 
-        if bool(set(attr_map.values()) - set(ft1.heading.names)):
+        # Orient as {table2 name: table1 name}. table1 can hold both names of
+        # a rename, so table2's names are checked as well
+        if set(attr_map.values()) - set(ft1.heading.names) or (
+            set(attr_map) - set(ft2.heading.names)
+        ):
             attr_map = {v: k for k, v in attr_map.items()}  # reverse
 
         if self._fast_bridge and self._can_copy_restr(
@@ -674,7 +727,12 @@ class AbstractGraph(ABC):
             self._log_truncate(f"Bridge Copy: {path}")
             return restr
 
-        ret = ft2 & (ft1.proj(**attr_map))
+        try:
+            ret = ft2 & (ft1.proj(**attr_map))
+        except dj.errors.DataJointError as err:
+            if "already exists" not in str(err):
+                raise
+            ret = self._bridge_renamed_values(ft1, ft2, attr_map)
 
         if self.verbose:  # For debugging. Not required for typical use.
             self._log_truncate(
@@ -979,7 +1037,9 @@ class AbstractGraph(ABC):
 
         for next_table, data in next_tables.items():
             if next_table.isnumeric():  # Skip alias nodes
-                next_table, data = next_func(next_table).popitem()
+                # Keep `data`: both edges of an alias node carry this link's
+                # attr_map, and this one also has the direction
+                next_table = next(iter(next_func(next_table)))
 
             if (
                 next_table in self.no_visit  # Subclasses can set this
