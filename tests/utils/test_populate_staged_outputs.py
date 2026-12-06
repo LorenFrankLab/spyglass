@@ -335,33 +335,11 @@ def test_direct_compute_outside_populate_records_nothing(tmp_path):
     assert (tmp_path / "a.nwb").exists()
 
 
-def test_wrapping_keeps_generator_make_and_signatures(tmp_path):
-    """The tri-part dispatch and the insert signature survive wrapping."""
-    import inspect
-
-    table_cls = _table_class(tmp_path)
-
-    assert inspect.isgeneratorfunction(table_cls.make)
-    assert list(inspect.signature(table_cls.make_insert).parameters) == [
-        "self",
-        "key",
-        "analysis_file_name",
-        "args",
-    ]
-
-    class Child(table_cls):
-        pass
-
-    # A subclass that does not redefine the methods is not wrapped twice.
-    assert Child.make_compute is table_cls.make_compute
-
-
 def test_hook_on_subclass_covers_inherited_methods(tmp_path, analysis_files):
     """A subclass that only adds the hook still gets its outputs removed."""
     parent = _table_class(
         tmp_path, insert_error=RuntimeError("duplicate"), hook=False
     )
-    inherited = (parent.make_compute, parent.make_insert)
 
     class Child(parent):
         _staged_outputs = _staged_outputs
@@ -370,8 +348,6 @@ def test_hook_on_subclass_covers_inherited_methods(tmp_path, analysis_files):
         _populate1(Child(), {"id": "a"})
 
     assert _none_left(tmp_path, "a")
-    # The parent, which has no hook, keeps its own methods.
-    assert (parent.make_compute, parent.make_insert) == inherited
 
 
 @pytest.mark.parametrize("child_fails", [True, False])
@@ -398,30 +374,24 @@ def test_insert_calling_super_releases_when_outermost_returns(
     assert table.owners["a.nwb"].closed == int(child_fails)
 
 
-def test_tables_without_hook_are_not_wrapped():
-    """Tables that do not define ``_staged_outputs`` keep their methods."""
-    from datajoint.autopopulate import AutoPopulate
+def test_table_without_hook_removes_nothing(tmp_path):
+    """A table that does not define ``_staged_outputs`` keeps its files."""
+    table = _table_class(
+        tmp_path, insert_error=RuntimeError("duplicate"), hook=False
+    )()
 
-    from spyglass.utils.mixins.populate import PopulateMixin
+    with pytest.raises(RuntimeError, match="duplicate"):
+        _populate1(table, {"id": "a"})
 
-    def compute(self, key):
-        return ()
-
-    def insert(self, key):
-        pass
-
-    class Defined(PopulateMixin, AutoPopulate):
-        make_compute = compute
-        make_insert = insert
-
-    assert Defined.make_compute is compute
-    assert Defined.make_insert is insert
+    assert all(_staged(tmp_path, "a").values())
+    assert "_staged_output_scopes" not in vars(table)
 
 
 @pytest.mark.parametrize("present", [False, True])
 def test_staged_analysis_cleanup_is_idempotent(
     tmp_path, analysis_files, present
 ):
+    """Removing a staged analysis file twice, or a missing one, is safe."""
     from spyglass.utils.mixins.populate import unlink_staged_analysis_file
 
     staged = tmp_path / "attempt.nwb"
@@ -463,10 +433,12 @@ def test_cleanup_failure_preserves_populate_error(
         _populate1(table, {"id": "a"})
 
     assert error.value is original_error
-    assert (tmp_path / "a.nwb").exists()
-    assert not (tmp_path / "a.build").exists()
-    assert not (tmp_path / "a.nc").exists()
-    assert not (tmp_path / "a.bundle").exists()
+    assert _staged(tmp_path, "a") == {
+        ".nwb": True,
+        ".build": False,
+        ".nc": False,
+        ".bundle": False,
+    }
     assert "Table.populate" in caplog.text
     assert "a.nwb" in caplog.text
     assert f"{failure} denied" in caplog.text

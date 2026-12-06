@@ -1,6 +1,5 @@
 """Mixin for tables with custom populate behavior."""
 
-import functools
 import shutil
 from pathlib import Path
 from typing import Any, NamedTuple, Tuple, Union
@@ -9,18 +8,8 @@ from spyglass.utils.dj_helper_fn import NonDaemonPool, populate_pass_function
 from spyglass.utils.logging import logger
 from spyglass.utils.mixins.base import BaseMixin
 
-# Instance attribute: one ``_Scope`` per active ``_populate1``.
+# Instance attribute: one list of recorded outputs per active ``_populate1``.
 _SCOPES_ATTR = "_staged_output_scopes"
-# Set on the wrappers so an inherited one is not wrapped a second time.
-_WRAPPED_ATTR = "_records_staged_outputs"
-
-
-class _Scope:
-    """Outputs one ``_populate1`` call recorded and has not yet registered."""
-
-    def __init__(self):
-        self.outputs = []
-        self.insert_depth = 0  # make_insert calls running, through super()
 
 
 class StagedOutputs(NamedTuple):
@@ -64,8 +53,16 @@ def unlink_staged_analysis_file(analysis_file_name: str, *, context: str):
         )
 
 
-def _remove_staged_path(path: Union[str, Path], *, context: str):
-    """Remove a staged file or folder; log, never raise, on failure."""
+def remove_staged_path(path: Union[str, Path], *, context: str):
+    """Remove a staged file or folder; log, never raise, on failure.
+
+    Parameters
+    ----------
+    path : str or Path
+        File or folder to remove. A missing path is not an error.
+    context : str
+        Caller name used in the log message.
+    """
     path = Path(path)
     try:
         if path.is_dir() and not path.is_symlink():
@@ -78,47 +75,6 @@ def _remove_staged_path(path: Union[str, Path], *, context: str):
         logger.error(f"{context}: failed to remove staged {path}: {exc!r}")
 
 
-def _recording_compute(compute):
-    """Wrap ``make_compute`` to record the outputs its result staged."""
-
-    @functools.wraps(compute)
-    def make_compute(self, key, *args, **kwargs):
-        computed = compute(self, key, *args, **kwargs)
-        scopes = self.__dict__.get(_SCOPES_ATTR)
-        if scopes:
-            scopes[-1].outputs.append(self._staged_outputs(computed))
-        return computed
-
-    setattr(make_compute, _WRAPPED_ATTR, True)
-    return make_compute
-
-
-def _releasing_insert(insert):
-    """Wrap ``make_insert`` to forget the outputs it registered.
-
-    A subclass ``make_insert`` can call ``super().make_insert()``, so the
-    outputs are forgotten only when the outermost call returns.
-    """
-
-    @functools.wraps(insert)
-    def make_insert(self, key, *args, **kwargs):
-        scopes = self.__dict__.get(_SCOPES_ATTR)
-        if not scopes:
-            insert(self, key, *args, **kwargs)
-            return
-        scope = scopes[-1]
-        scope.insert_depth += 1
-        try:
-            insert(self, key, *args, **kwargs)
-        finally:
-            scope.insert_depth -= 1
-        if scope.insert_depth == 0:
-            scope.outputs.clear()
-
-    setattr(make_insert, _WRAPPED_ATTR, True)
-    return make_insert
-
-
 class PopulateMixin(BaseMixin):
 
     _parallel_make = False  # Tables that use parallel processing in make
@@ -127,27 +83,6 @@ class PopulateMixin(BaseMixin):
     # Tri-part tables whose make_compute writes files define
     # _staged_outputs(self, computed) -> StagedOutputs to opt in to cleanup.
     _staged_outputs = None
-
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-        if cls._staged_outputs is None:
-            return
-        for name, wrap in (
-            ("make_compute", _recording_compute),
-            ("make_insert", _releasing_insert),
-        ):
-            # Look through the bases too: the hook can be defined on a
-            # subclass of the table that defines the methods.
-            method = next(
-                (
-                    vars(base)[name]
-                    for base in cls.__mro__
-                    if name in vars(base)
-                ),
-                None,
-            )
-            if method is not None and not getattr(method, _WRAPPED_ATTR, False):
-                setattr(cls, name, wrap(method))
 
     # -------------------------------- populate --------------------------------
 
@@ -215,19 +150,42 @@ class PopulateMixin(BaseMixin):
             return super()._populate1(key, jobs, *args, **kwargs)
 
         scopes = self.__dict__.setdefault(_SCOPES_ATTR, [])
-        scope = _Scope()
-        scopes.append(scope)
-        pending = scope.outputs
+        pending = []
+        scopes.append(pending)
+        status = None
         try:
             status = super()._populate1(key, jobs, *args, **kwargs)
-        except BaseException:
-            self._discard_staged_outputs(pending)
-            raise
+            return status
         finally:
             scopes.pop()
-        if status is not True:
-            self._discard_staged_outputs(pending)
-        return status
+            if status is not True:
+                self._discard_staged_outputs(pending)
+
+    def make(self, key, **kwargs):
+        """Run DataJoint's tri-part ``make``, recording what compute staged.
+
+        DataJoint drives this generator twice: it sends nothing to run
+        ``make_compute``, then sends the computed result to run
+        ``make_insert`` inside the transaction. The outputs are recorded
+        after the first and forgotten after the second. A table that defines
+        its own ``make`` does not use this method, so its outputs are not
+        recorded.
+        """
+        scopes = self.__dict__.get(_SCOPES_ATTR)
+        if self._staged_outputs is None or not scopes:
+            yield from super().make(key, **kwargs)
+            return
+
+        tri_part = super().make(key, **kwargs)
+        computed = yield next(tri_part)  # make_fetch
+        if computed is None:
+            computed = next(tri_part)  # make_compute
+            scopes[-1].append(self._staged_outputs(computed))
+            yield computed
+        else:
+            tri_part.send(computed)  # make_insert
+            scopes[-1].clear()
+            yield
 
     def _discard_staged_outputs(self, pending):
         """Remove every recorded output; log, never raise, on failure."""
@@ -244,4 +202,4 @@ class PopulateMixin(BaseMixin):
                         f"{owner!r}: {exc!r}"
                     )
             for path in outputs.paths:
-                _remove_staged_path(path, context=context)
+                remove_staged_path(path, context=context)

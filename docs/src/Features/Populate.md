@@ -153,15 +153,21 @@ Outputs are recorded when `make_compute` returns. If `make_compute` raises after
 it wrote a file, it must remove that file itself:
 
 ```python
+from spyglass.utils.mixins.populate import remove_staged_path
+
+
 def make_compute(self, key, data, params):
     results_path = new_results_path(key)
     try:
         save_results(heavy_analysis(data, params), results_path)
     except BaseException:
-        results_path.unlink(missing_ok=True)
+        remove_staged_path(results_path, context="MyTable.make_compute")
         raise
     return [results_path]
 ```
+
+A table that defines its own `make` is not covered: the outputs are recorded by
+the `make` that `SpyglassMixin` provides for tri-part tables.
 
 ## `_parallel_make`
 
