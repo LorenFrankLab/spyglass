@@ -71,6 +71,7 @@ class Interval:
             "valid_times" and "interval_list_name" for times and name.
         """
 
+        valid_times = kwargs.pop("valid_times", None)  # only for this object
         self.kwargs = dict(  # Returned objects will set this behavior
             kwargs,
             no_overlap=no_overlap,
@@ -82,7 +83,7 @@ class Interval:
         self.name = name or kwargs.get("interval_list_name")
         self.pipeline = kwargs.get("pipeline")
         self.nwb_file_name = kwargs.get("nwb_file_name")
-        self.times = kwargs.get("valid_times") or interval_list
+        self.times = interval_list if valid_times is None else valid_times
         self.times = self._extract(self.times, from_inds=from_inds)
 
         if warn or no_duplicates:
@@ -320,12 +321,16 @@ class Interval:
 
     def _union_consolidate(self, interval_list: IntervalLike) -> T:
         kwargs = dict(self.kwargs, no_overlap=False)
+        if not len(interval_list):  # reduce needs at least one row
+            return Interval(interval_list, **kwargs)
         return Interval(reduce(self._union_concat, interval_list), **kwargs)
 
     def union_consolidate(self) -> T:
         return Interval(self._union_consolidate(self.times), **self.kwargs)
 
-    def _consolidate(self, interval_list: IntervalLike) -> T:
+    def _consolidate(
+        self, interval_list: IntervalLike, *, merge_touching: bool = False
+    ) -> T:
         """Consolidate overlapping intervals in an interval list."""
         if not isinstance(interval_list, np.ndarray):
             interval_list = np.asarray(interval_list)
@@ -333,13 +338,39 @@ class Interval:
             return self._expand_1d(interval_list)
 
         interval_list = interval_list[np.argsort(interval_list[:, 0])]
+        if merge_touching:
+            return self._merge_touching(interval_list)
+        if self._is_disjoint(interval_list):  # nothing to merge
+            return interval_list
         interval_list = self._union_consolidate(interval_list).times
 
         # reduce may convert to 1D, so check and expand
         return self._expand_1d(interval_list)
 
-    def consolidate(self) -> T:
-        return Interval(self._consolidate(self.times), **self.kwargs)
+    @staticmethod
+    def _merge_touching(rows: np.ndarray) -> np.ndarray:
+        """Merge start-sorted (n, 2) rows that overlap or touch."""
+        if not len(rows):
+            return rows
+        # A row opens a new interval only if it starts after every earlier stop
+        reach = np.maximum.accumulate(rows[:, 1])
+        first = np.flatnonzero(np.r_[True, rows[1:, 0] > reach[:-1]])
+        stops = np.maximum.reduceat(rows[:, 1], first)
+        return np.column_stack((rows[first, 0], stops))
+
+    def consolidate(self, *, merge_touching: bool = False) -> T:
+        """Merge overlapping intervals.
+
+        Parameters
+        ----------
+        merge_touching : bool, optional
+            If True, also merge intervals that share an endpoint, so no two
+            output intervals touch. Defaults to False.
+        """
+        return Interval(
+            self._consolidate(self.times, merge_touching=merge_touching),
+            **self.kwargs,
+        )
 
     @staticmethod
     def _set_intersect(
@@ -355,20 +386,30 @@ class Interval:
         interval1: IntervalLike,
         interval2: IntervalLike,
         min_length: Optional[float] = 0,
+        *,
+        merge_touching: bool = False,
     ) -> T:
         """Finds the intersection of two interval lists."""
 
         # Consolidate interval lists to disjoint by sorting & applying union
-        interval_list1 = self._consolidate(interval1)
-        interval_list2 = self._consolidate(interval2)
+        interval_list1 = self._consolidate(
+            interval1, merge_touching=merge_touching
+        )
+        interval_list2 = self._consolidate(
+            interval2, merge_touching=merge_touching
+        )
 
-        # then do pairwise comparison and collect intersections
-        intersection = [
-            self._set_intersect(i2, i1)
-            for i2 in interval_list2
-            for i1 in interval_list1
-            if self._set_intersect(i1, i2) is not None
-        ]
+        if self._is_disjoint(interval_list1) and self._is_disjoint(
+            interval_list2
+        ):
+            intersection = self._sweep_intersect(interval_list1, interval_list2)
+        else:  # pairwise comparison to collect intersections
+            intersection = [
+                self._set_intersect(i2, i1)
+                for i2 in interval_list2
+                for i1 in interval_list1
+                if self._set_intersect(i1, i2) is not None
+            ]
 
         # if no intersection, then return an empty list
         if not intersection:
@@ -379,8 +420,40 @@ class Interval:
 
         return self._by_length(intersection, min_length=min_length)
 
+    @staticmethod
+    def _is_disjoint(interval_list: np.ndarray) -> bool:
+        """Whether each row starts at or after the previous row's stop."""
+        return len(interval_list) < 2 or bool(
+            np.all(interval_list[1:, 0] >= interval_list[:-1, 1])
+        )
+
+    @staticmethod
+    def _sweep_intersect(
+        interval_list1: np.ndarray, interval_list2: np.ndarray
+    ) -> List[np.ndarray]:
+        """Positive-length overlaps of two sorted, disjoint interval lists."""
+        # NumPy scalars, so each overlap keeps its endpoints' dtype
+        starts1, stops1 = map(list, interval_list1.reshape(-1, 2).T)
+        starts2, stops2 = map(list, interval_list2.reshape(-1, 2).T)
+        intersection, i, j = [], 0, 0
+        while i < len(starts1) and j < len(starts2):
+            row1 = (starts1[i], stops1[i])
+            row2 = (starts2[j], stops2[j])
+            # same argument orders as the pairwise path (int/float ties)
+            if Interval._set_intersect(row1, row2) is not None:
+                intersection.append(Interval._set_intersect(row2, row1))
+            if stops1[i] < stops2[j]:
+                i += 1
+            else:
+                j += 1
+        return intersection
+
     def intersect(
-        self, other: IntervalLike, min_length: Optional[float] = 0
+        self,
+        other: IntervalLike,
+        min_length: Optional[float] = 0,
+        *,
+        merge_touching: bool = False,
     ) -> T:
         """Finds the intersections between this and another interval list.
 
@@ -392,13 +465,21 @@ class Interval:
             Interval list to intersect with self.
         min_length : float, optional.
             Minimum length of intervals to include, default 0
+        merge_touching : bool, optional
+            If True, first merge the intervals of each list that overlap or
+            touch, so touching intervals come out as one. Defaults to False.
 
         Returns
         -------
         interval_list: np.array, (N,2)
         """
         return Interval(
-            self._intersect(self.times, self._extract(other), min_length),
+            self._intersect(
+                self.times,
+                self._extract(other),
+                min_length,
+                merge_touching=merge_touching,
+            ),
             **self.kwargs,
         )
 
