@@ -2,7 +2,7 @@
 
 import shutil
 from pathlib import Path
-from typing import Any, NamedTuple, Tuple, Union
+from typing import Any, Callable, Generator, NamedTuple, Optional, Tuple, Union
 
 from spyglass.utils.dj_helper_fn import NonDaemonPool, populate_pass_function
 from spyglass.utils.logging import logger
@@ -14,6 +14,9 @@ _SCOPES_ATTR = "_staged_output_scopes"
 
 class StagedOutputs(NamedTuple):
     """Outputs a ``make_compute`` wrote for its ``make_insert`` to register.
+
+    Each field is a tuple or list. A bare string or path is refused, because
+    it would be read one character at a time.
 
     Attributes
     ----------
@@ -31,8 +34,35 @@ class StagedOutputs(NamedTuple):
     owners: Tuple[Any, ...] = ()
 
 
-def unlink_staged_analysis_file(analysis_file_name: str, *, context: str):
+def _check_staged_outputs(outputs: Any, table_name: str) -> StagedOutputs:
+    """Return ``outputs`` if it is a well-formed ``StagedOutputs``.
+
+    Raises
+    ------
+    TypeError
+        If ``outputs`` is not a ``StagedOutputs``, or a field is not a tuple
+        or list.
+    """
+    if not isinstance(outputs, StagedOutputs):
+        raise TypeError(
+            f"{table_name}._staged_outputs must return a StagedOutputs, "
+            f"got {type(outputs).__name__}"
+        )
+    for field, value in outputs._asdict().items():
+        if not isinstance(value, (tuple, list)):
+            raise TypeError(
+                f"{table_name}._staged_outputs: {field} must be a tuple or "
+                f"list, got {type(value).__name__}: {value!r}"
+            )
+    return outputs
+
+
+def unlink_staged_analysis_file(
+    analysis_file_name: str, *, context: str
+) -> None:
     """Remove an unregistered analysis file; log, never raise, on failure.
+
+    A file that has an ``AnalysisNwbfile`` row is kept.
 
     Parameters
     ----------
@@ -44,16 +74,22 @@ def unlink_staged_analysis_file(analysis_file_name: str, *, context: str):
     try:
         from spyglass.common.common_nwbfile import AnalysisNwbfile
 
+        if AnalysisNwbfile() & {"analysis_file_name": analysis_file_name}:
+            logger.error(
+                f"{context}: kept staged analysis file "
+                f"{analysis_file_name!r}: it has an AnalysisNwbfile row"
+            )
+            return
         abs_path = AnalysisNwbfile.get_abs_path(analysis_file_name)
         Path(abs_path).unlink(missing_ok=True)
     except Exception as exc:  # keep the populate's own error
         logger.error(
             f"{context}: failed to remove staged analysis file "
-            f"{analysis_file_name!r}: {exc!r}"
+            f"{analysis_file_name!r}, left on disk: {exc!r}"
         )
 
 
-def remove_staged_path(path: Union[str, Path], *, context: str):
+def remove_staged_path(path: Union[str, Path], *, context: str) -> None:
     """Remove a staged file or folder; log, never raise, on failure.
 
     Parameters
@@ -63,16 +99,18 @@ def remove_staged_path(path: Union[str, Path], *, context: str):
     context : str
         Caller name used in the log message.
     """
-    path = Path(path)
     try:
+        path = Path(path)
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
         else:
             path.unlink(missing_ok=True)
     except FileNotFoundError:
         pass
-    except OSError as exc:
-        logger.error(f"{context}: failed to remove staged {path}: {exc!r}")
+    except Exception as exc:  # keep the caller's own error
+        logger.error(
+            f"{context}: failed to remove staged {path}, left on disk: {exc!r}"
+        )
 
 
 class PopulateMixin(BaseMixin):
@@ -82,7 +120,7 @@ class PopulateMixin(BaseMixin):
 
     # Tri-part tables whose make_compute writes files define
     # _staged_outputs(self, computed) -> StagedOutputs to opt in to cleanup.
-    _staged_outputs = None
+    _staged_outputs: Optional[Callable[[Any], StagedOutputs]] = None
 
     # -------------------------------- populate --------------------------------
 
@@ -135,12 +173,12 @@ class PopulateMixin(BaseMixin):
 
     # ----------------------------- staged outputs -----------------------------
 
-    def _populate1(self, key, jobs, *args, **kwargs):
+    def _populate1(self, key: dict, jobs, *args, **kwargs):
         """Run DataJoint's ``_populate1``; remove outputs left unregistered.
 
         DataJoint runs a tri-part ``make_compute`` outside the transaction, so
         files it writes outlive a populate that fails before ``make_insert``
-        commits. For tables that define ``_staged_outputs``, the outputs of
+        returns. For tables that define ``_staged_outputs``, the outputs of
         each ``make_compute`` are recorded, forgotten once ``make_insert``
         returns, and removed on a raise or a non-``True`` status (``False`` for
         a skipped key, ``(key, error)`` under ``suppress_errors``). A failed
@@ -161,15 +199,15 @@ class PopulateMixin(BaseMixin):
             if status is not True:
                 self._discard_staged_outputs(pending)
 
-    def make(self, key, **kwargs):
+    def make(self, key: dict, **kwargs) -> Generator:
         """Run DataJoint's tri-part ``make``, recording what compute staged.
 
-        DataJoint drives this generator twice: it sends nothing to run
-        ``make_compute``, then sends the computed result to run
-        ``make_insert`` inside the transaction. The outputs are recorded
-        after the first and forgotten after the second. A table that defines
-        its own ``make`` does not use this method, so its outputs are not
-        recorded.
+        DataJoint calls ``make`` twice, for a new generator each time. The
+        first is advanced with nothing sent, which runs ``make_compute``. The
+        second, inside the transaction, is sent the computed result, which
+        runs ``make_insert``. The outputs are recorded in the first call and
+        forgotten in the second. A table that defines its own ``make`` does
+        not use this method, so its outputs are not recorded.
         """
         scopes = self.__dict__.get(_SCOPES_ATTR)
         if self._staged_outputs is None or not scopes:
@@ -180,15 +218,25 @@ class PopulateMixin(BaseMixin):
         computed = yield next(tri_part)  # make_fetch
         if computed is None:
             computed = next(tri_part)  # make_compute
-            scopes[-1].append(self._staged_outputs(computed))
+            scopes[-1].append(
+                _check_staged_outputs(
+                    self._staged_outputs(computed), type(self).__name__
+                )
+            )
             yield computed
         else:
             tri_part.send(computed)  # make_insert
             scopes[-1].clear()
             yield
 
-    def _discard_staged_outputs(self, pending):
-        """Remove every recorded output; log, never raise, on failure."""
+    def _discard_staged_outputs(self, pending: list) -> None:
+        """Remove every recorded output; log, never raise, on failure.
+
+        Parameters
+        ----------
+        pending : list of StagedOutputs
+            The outputs one ``_populate1`` call recorded.
+        """
         context = f"{type(self).__name__}.populate"
         for outputs in pending:
             for name in outputs.analysis_file_names:

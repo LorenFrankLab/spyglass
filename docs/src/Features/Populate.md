@@ -98,6 +98,9 @@ method returns:
 ```python
 from typing import NamedTuple
 
+import datajoint as dj
+import numpy as np
+
 
 class MyTableFetched(NamedTuple):
     data: np.ndarray
@@ -145,12 +148,14 @@ class MyTable(SpyglassMixin, dj.Computed):
 With a [named result](#named-results-optional), read the fields by name:
 `computed.analysis_file_name`.
 
-Only list outputs unique to this attempt: they are deleted if the populate does
-not succeed. Outputs are kept once `make_insert` returns, so a failed commit
-after it, or a killed process, can still leave a file behind.
+Each `StagedOutputs` field is a tuple or list; a bare string or path raises a
+`TypeError`. Only list outputs unique to this attempt: they are deleted if the
+populate does not succeed. Outputs are kept once `make_insert` returns, so a
+failed commit after it, or a killed process, can still leave a file behind.
 
-Outputs are recorded when `make_compute` returns. If `make_compute` raises after
-it wrote a file, it must remove that file itself:
+Outputs are recorded when `make_compute` returns, so files are left behind if
+`_staged_outputs` itself raises. If `make_compute` raises after it wrote a file,
+it must remove that file itself:
 
 ```python
 from spyglass.utils.mixins.populate import remove_staged_path

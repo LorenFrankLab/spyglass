@@ -14,9 +14,8 @@ import pytest
 class _Connection:
     """Transaction bookkeeping DataJoint's ``_populate1`` calls."""
 
-    def __init__(self, commit_error=None):
+    def __init__(self):
         self.in_transaction = False
-        self.commit_error = commit_error
 
     def start_transaction(self):
         self.in_transaction = True
@@ -26,8 +25,6 @@ class _Connection:
 
     def commit_transaction(self):
         self.in_transaction = False
-        if self.commit_error is not None:
-            raise self.commit_error
 
 
 class _Owner:
@@ -36,9 +33,12 @@ class _Owner:
     def __init__(self, folder: Path):
         self.folder = folder
         self.closed = 0
+        self.close_error = None
 
     def close(self):
         self.closed += 1
+        if self.close_error is not None:
+            raise self.close_error
         if self.folder.exists():
             self.folder.rmdir()
 
@@ -50,6 +50,11 @@ def analysis_files(tmp_path, monkeypatch):
     from types import ModuleType
 
     class AnalysisNwbfile:
+        registered = set()  # names that have a table row
+
+        def __and__(self, key):
+            return key["analysis_file_name"] in self.registered
+
         @staticmethod
         def get_abs_path(name):
             return str(tmp_path / name)
@@ -72,7 +77,10 @@ def _staged_outputs(self, computed):
 
 
 def _table_class(tmp_path, *, fetch=None, insert_error=None, hook=True):
-    """Build a stand-in tri-part table staging a file, owner and folder.
+    """Build a stand-in tri-part table.
+
+    Its compute stages an analysis file, an owner with its folder, a results
+    file and a bundle folder.
 
     ``hook=False`` leaves ``_staged_outputs`` for a subclass to define.
     """
@@ -186,7 +194,7 @@ def test_changed_second_fetch_removes_staged_outputs(tmp_path, analysis_files):
     assert table._staged_output_scopes == []
 
 
-@pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt])
+@pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt, SystemExit])
 def test_failing_second_fetch_removes_staged_outputs(
     tmp_path, analysis_files, error
 ):
@@ -325,17 +333,80 @@ def test_nested_populate_removes_only_its_own_outputs(
     assert table._staged_output_scopes == []
 
 
-def test_direct_compute_outside_populate_records_nothing(tmp_path):
-    """Only ``_populate1`` records; a direct ``make_compute`` is untouched."""
+def test_earlier_success_survives_a_later_failure(tmp_path, analysis_files):
+    """A failed key removes nothing an earlier key registered."""
+
+    def fetch(call):
+        # Key "a" is fetched on calls 1-2, key "b" on 3-4 (changed).
+        return ("parent", "changed" if call == 4 else "same")
+
+    table = _table_class(tmp_path, fetch=fetch)()
+
+    assert _populate1(table, {"id": "a"}) is True
+    key_b, _ = _populate1(table, {"id": "b"}, suppress_errors=True)
+
+    assert key_b == {"id": "b"}
+    assert all(_staged(tmp_path, "a").values())
+    assert table.owners["a.nwb"].closed == 0
+    assert _none_left(tmp_path, "b")
+
+
+def test_make_outside_populate_records_nothing(tmp_path, analysis_files):
+    """``make`` driven by hand, after a populate, records and removes nothing."""
     table = _table_class(tmp_path)()
+    assert _populate1(table, {"id": "a"}) is True
 
-    table.make_compute({"id": "a"}, "parent")
+    make = table.make({"id": "b"})
+    next(make)  # make_fetch
+    next(make)  # make_compute
+    make.close()
 
-    assert "_staged_output_scopes" not in vars(table)
-    assert (tmp_path / "a.nwb").exists()
+    assert table._staged_output_scopes == []
+    assert all(_staged(tmp_path, "b").values())
 
 
-def test_hook_on_subclass_covers_inherited_methods(tmp_path, analysis_files):
+def test_table_without_hook_populates(tmp_path):
+    """A table that does not define ``_staged_outputs`` populates as before."""
+    table = _table_class(tmp_path, hook=False)()
+
+    assert _populate1(table, {"id": "a"}) is True
+
+    assert table.registered == ["a.nwb"]
+    assert all(_staged(tmp_path, "a").values())
+
+
+@pytest.mark.parametrize(
+    "returned",
+    ["paths_string", "paths_path", "names_string", "none", "plain_tuple"],
+)
+def test_malformed_hook_result_is_refused_when_recorded(tmp_path, returned):
+    """A hook result that cleanup could misread fails the populate at once."""
+    from spyglass.utils.mixins.populate import StagedOutputs
+
+    results = str(tmp_path / "a.nc")
+    malformed = {
+        "paths_string": StagedOutputs(paths=results),
+        "paths_path": StagedOutputs(paths=Path(results)),
+        "names_string": StagedOutputs(analysis_file_names="a.nwb"),
+        "none": None,
+        "plain_tuple": ((), (results,), ()),
+    }[returned]
+
+    class Table(_table_class(tmp_path, hook=False)):
+        def _staged_outputs(self, computed):
+            return malformed
+
+    table = Table()
+
+    with pytest.raises(TypeError, match="Table._staged_outputs"):
+        _populate1(table, {"id": "a"})
+
+    # Refused before the insert, and nothing was removed by a misread path.
+    assert table.registered == []
+    assert all(_staged(tmp_path, "a").values())
+
+
+def test_hook_on_subclass_removes_outputs(tmp_path, analysis_files):
     """A subclass that only adds the hook still gets its outputs removed."""
     parent = _table_class(
         tmp_path, insert_error=RuntimeError("duplicate"), hook=False
@@ -351,10 +422,10 @@ def test_hook_on_subclass_covers_inherited_methods(tmp_path, analysis_files):
 
 
 @pytest.mark.parametrize("child_fails", [True, False])
-def test_insert_calling_super_releases_when_outermost_returns(
+def test_insert_failing_after_super_removes_outputs(
     tmp_path, analysis_files, child_fails
 ):
-    """Outputs stay recorded until a ``make_insert`` using ``super`` returns."""
+    """A ``make_insert`` that raises after ``super().make_insert`` removes them."""
 
     class Child(_table_class(tmp_path)):
         def make_insert(self, key, *args):
@@ -404,48 +475,102 @@ def test_staged_analysis_cleanup_is_idempotent(
     assert not staged.exists()
 
 
-@pytest.mark.parametrize("failure", ["lookup", "unlink"])
+def test_registered_analysis_file_is_kept(tmp_path, analysis_files, caplog):
+    """A staged name that has a table row is logged and not removed."""
+    from spyglass.utils.mixins.populate import unlink_staged_analysis_file
+
+    registered = tmp_path / "registered.nwb"
+    registered.write_bytes(b"has a row")
+    analysis_files.registered.add(registered.name)
+
+    unlink_staged_analysis_file(registered.name, context="writer failed")
+
+    assert registered.exists()
+    assert "registered.nwb" in caplog.text
+
+
+def test_remove_staged_path_handles_each_kind_of_path(tmp_path, caplog):
+    """Files and folders go; a link's target stays; a bad entry is logged."""
+    from spyglass.utils.mixins.populate import remove_staged_path
+
+    file = tmp_path / "results.nc"
+    file.write_text("staged")
+    folder = tmp_path / "bundle"
+    folder.mkdir()
+    (folder / "index.html").write_text("staged")
+    target = tmp_path / "shared"
+    target.mkdir()
+    (target / "keep.txt").write_text("not staged")
+    link = tmp_path / "link"
+    link.symlink_to(target, target_is_directory=True)
+
+    for path in (file, str(folder), link, tmp_path / "missing", None):
+        remove_staged_path(path, context="test")
+
+    assert not file.exists()
+    assert not folder.exists()
+    assert not link.is_symlink()
+    assert (target / "keep.txt").exists()
+    assert "failed to remove staged None" in caplog.text
+
+
+@pytest.mark.parametrize("failure", ["lookup", "unlink", "owner", "path"])
 def test_cleanup_failure_preserves_populate_error(
     tmp_path, monkeypatch, analysis_files, caplog, failure
 ):
     """Cleanup failure is logged while the populate's original error escapes."""
     cleanup_error = PermissionError(f"{failure} denied")
+    # Which output the failing step leaves on disk.
+    left = {
+        "lookup": ".nwb",
+        "unlink": ".nwb",
+        "owner": ".build",
+        "path": ".nc",
+    }[failure]
+    original_error = RuntimeError("insert failed")
+    table_cls = _table_class(tmp_path, insert_error=original_error)
+
     if failure == "lookup":
 
         def deny_lookup(name):
             raise cleanup_error
 
         monkeypatch.setattr(analysis_files, "get_abs_path", deny_lookup)
+    elif failure == "owner":
+        make_compute = table_cls.make_compute
+
+        def compute(self, key, *fetched):
+            computed = make_compute(self, key, *fetched)
+            computed.owner.close_error = cleanup_error
+            return computed
+
+        monkeypatch.setattr(table_cls, "make_compute", compute)
     else:
         unlink = Path.unlink
 
         def deny_unlink(path, *args, **kwargs):
-            if path == tmp_path / "a.nwb":
+            if path == tmp_path / f"a{left}":
                 raise cleanup_error
             return unlink(path, *args, **kwargs)
 
         monkeypatch.setattr(Path, "unlink", deny_unlink)
 
-    original_error = RuntimeError("insert failed")
-    table = _table_class(tmp_path, insert_error=original_error)()
-
     with pytest.raises(RuntimeError, match="insert failed") as error:
-        _populate1(table, {"id": "a"})
+        _populate1(table_cls(), {"id": "a"})
 
     assert error.value is original_error
     assert _staged(tmp_path, "a") == {
-        ".nwb": True,
-        ".build": False,
-        ".nc": False,
-        ".bundle": False,
+        suffix: suffix == left
+        for suffix in (".nwb", ".build", ".nc", ".bundle")
     }
     assert "Table.populate" in caplog.text
-    assert "a.nwb" in caplog.text
     assert f"{failure} denied" in caplog.text
 
 
-def test_removes_unregistered_analysis_nwbfile(common, mini_insert, mini_dict):
-    """The real ``AnalysisNwbfile`` resolves a created, unregistered file."""
+def test_real_analysis_nwbfile_removed_only_while_unregistered(
+    common, mini_insert, mini_dict
+):
+    """With the real table: an unregistered file goes, a registered one stays."""
     from spyglass.utils.mixins.populate import unlink_staged_analysis_file
 
     _ = mini_insert
@@ -458,3 +583,11 @@ def test_removes_unregistered_analysis_nwbfile(common, mini_insert, mini_dict):
     unlink_staged_analysis_file(name, context="test")
 
     assert not path.exists()
+
+    registered = analysis_nwbfile.create(mini_dict["nwb_file_name"])
+    analysis_nwbfile.add(mini_dict["nwb_file_name"], registered)
+    registered_path = Path(analysis_nwbfile.get_abs_path(registered))
+
+    unlink_staged_analysis_file(registered, context="test")
+
+    assert registered_path.exists()
