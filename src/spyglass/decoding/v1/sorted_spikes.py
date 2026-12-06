@@ -577,7 +577,7 @@ class SortedSpikesDecodingV1(SpyglassMixin, dj.Computed):
         return_unit_ids : bool, optional
             if True, return the unit_ids along with the spike times, by default
             False Unit ids defined as a list of dictionaries with keys
-            'spikesorting_merge_id' and 'unit_number'
+            'spikesorting_merge_id' and 'unit_id'
 
         Returns
         -------

@@ -309,7 +309,7 @@ class SortedSpikesGroup(SpyglassMixin, dj.Manual):
         return_unit_ids : bool, optional
             if True, return the unit_ids along with the spike times, by default
             False. Unit ids defined as a list of dictionaries with keys
-            'spikesorting_merge_id' and 'unit_number'
+            'spikesorting_merge_id' and 'unit_id'
 
         Returns
         -------
@@ -388,7 +388,7 @@ class SortedSpikesGroup(SpyglassMixin, dj.Manual):
                     include_labels,
                     exclude_labels,
                 )
-            elif group_col is None:
+            else:
                 # Unlabeled curations omit the label column: no unit has labels.
                 include_unit &= SortedSpikesGroup.filter_units(
                     [[] for _ in sorting_spike_times],
@@ -458,7 +458,7 @@ class SortedSpikesGroup(SpyglassMixin, dj.Manual):
         return_unit_ids : bool, optional
             if True, return the unit ids along with the spike indicator matrix,
             by default False. Unit ids defined as a list of dictionaries with
-            keys 'spikesorting_merge_id' and 'unit_number'
+            keys 'spikesorting_merge_id' and 'unit_id'
 
         Returns
         -------
@@ -466,7 +466,7 @@ class SortedSpikesGroup(SpyglassMixin, dj.Manual):
             spike indicator matrix with shape (len(time), n_units)
         list of dict, optional
             if return_unit_ids is True, returns a list of dictionaries with
-            keys 'spikesorting_merge_id' and 'unit_number' for each unit
+            keys 'spikesorting_merge_id' and 'unit_id' for each unit
         """
         time = np.asarray(time)
         min_time, max_time = time[[0, -1]]
@@ -513,7 +513,7 @@ class SortedSpikesGroup(SpyglassMixin, dj.Manual):
         return_unit_ids : bool, optional
             if True, return the unit ids along with the firing rate, by default
             False. Unit ids defined as a list of dictionaries with keys
-            'spikesorting_merge_id' and 'unit_number'
+            'spikesorting_merge_id' and 'unit_id'
 
         Returns
         -------
@@ -521,7 +521,7 @@ class SortedSpikesGroup(SpyglassMixin, dj.Manual):
             time-dependent firing rate with shape (len(time), n_units)
         list of dict, optional
             if return_unit_ids is True, returns a list of dictionaries with
-            keys 'spikesorting_merge_id' and 'unit_number' for each unit
+            keys 'spikesorting_merge_id' and 'unit_id' for each unit
         """
         spike_indicator, unit_ids = cls.get_spike_indicator(
             key, time, return_unit_ids=True

@@ -45,8 +45,10 @@ def spikes_for_requested_units(
                 f"{valid}). UnitAnnotation.unit_id is the NWB units-table id, "
                 "not a positional index into the spike-times list; a row "
                 "written under the older positional contract can miss or "
-                "mis-resolve on a sparse or merge-applied curation. Re-derive "
-                "the annotation against the current true unit ids."
+                "mis-resolve on a sparse or merge-applied curation. Run "
+                "UnitAnnotation.audit_positional_unit_ids() and "
+                "UnitAnnotation.migrate_positional_unit_ids(dry_run=False), "
+                "or replace the row with one that uses a valid unit id."
             )
         selected.append(unit_id_to_spike_times[key])
     return selected
