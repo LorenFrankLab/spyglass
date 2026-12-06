@@ -108,6 +108,24 @@ defined in `tests/conftest.py`.
 - `lfp`: spyglass.lfp module
 - `sgl`: spyglass.linearization module
 
+### Requesting the Database
+
+`mini_insert` ingests the sample NWB file. `common`, `data_import`, `settings`
+and `pos_merge_tables` request it, so every fixture built on them does too. If
+your test reads ingested rows, request one of these fixtures, or add
+`pytestmark = pytest.mark.usefixtures("mini_insert")` to the module. A test that
+only needs a connection should request `dj_conn`, which also loads the test
+config.
+
+The MySQL container starts on the first DataJoint connection, so importing a
+Spyglass table module starts it even without `dj_conn`, and tests that connect
+to nothing run without one. Once the session has stopped the container, a later
+query fails to connect; the container is not started again.
+
+A run that never connects still needs a Docker daemon, because the session
+removes any container left by an earlier run before it starts. Pass
+`--no-docker` to run such tests with Docker stopped.
+
 ______________________________________________________________________
 
 ## Mocking Infrastructure

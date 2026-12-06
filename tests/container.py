@@ -61,6 +61,8 @@ class DockerMySQLManager:
         self.host = "localhost"
         self.branch_name = None
         self._ran_container = None
+        self._stopped = False  # set by stop(); wait() then starts nothing
+        self._start_error = None  # set when the container never got healthy
         self.logger = logger
         self.logger.setLevel("INFO" if verbose else "ERROR")
 
@@ -77,8 +79,7 @@ class DockerMySQLManager:
             if shutdown:
                 atexit.register(self.stop)  # stop container on python exit
             if restart:
-                self.stop()  # stop container if it exists
-            self.start()
+                self._remove_container()  # left by an earlier run
 
     def _get_existing_container_port(self, container_name: str) -> int:
         """Get port of existing container with given name, if it exists.
@@ -301,9 +302,21 @@ class DockerMySQLManager:
             Timeout in seconds. Default 120.
         wait : int
             Time to wait between checks in seconds. Default 5.
+
+        Starts the container on first use. After ``stop()`` it does nothing,
+        so a late query fails to connect rather than starting an empty
+        database.
+
+        Raises
+        ------
+        RuntimeError
+            If the container is not healthy within ``timeout``. Later calls
+            raise the same error at once, without waiting again.
         """
-        if self.null_server:
+        if self.null_server or self._stopped:
             return None
+        if self._start_error:
+            raise RuntimeError(self._start_error)
         if not self.container_status or self.container_status == "exited":
             self.start()
         if self.container.health == "healthy":
@@ -316,9 +329,14 @@ class DockerMySQLManager:
                 break
             print(".", end="")
             time.sleep(wait)
-        self.logger.info(
-            f"Container {self.container_name}, {self.container.health}."
-        )
+        health = self.container.health
+        self.logger.info(f"Container {self.container_name}, {health}.")
+        if health != "healthy":
+            self._start_error = (
+                f"Container {self.container_name} was {health} after "
+                f"{timeout} s. See `docker logs {self.container_name}`."
+            )
+            raise RuntimeError(self._start_error)
 
     @property
     def _add_sql(self) -> str:
@@ -397,7 +415,11 @@ class DockerMySQLManager:
         """
         if self.null_server:
             return None
+        self._stopped = True
+        self._remove_container(remove=remove)
 
+    def _remove_container(self, remove=True) -> None:
+        """Stop the container if present, and remove it and its data dir."""
         if self.container_status:  # present, whether running or exited
             if self.container_status != "exited":
                 self.container.stop()  # Logger I/O closes during teardown

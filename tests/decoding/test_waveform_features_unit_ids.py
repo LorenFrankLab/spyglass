@@ -108,8 +108,11 @@ def write_features_func():
 
 
 @pytest.fixture(scope="module")
-def read_written_units(mini_copy_name):
-    """Return a helper that runs the writer and reads the result back."""
+def read_written_units(mini_copy_name, mini_insert):
+    """Return a helper that runs the writer and reads the result back.
+
+    The writer registers analysis files against the ingested sample session.
+    """
     from spyglass.common.common_nwbfile import AnalysisNwbfile
 
     def _run(write_func, waveforms, spike_times, features):
