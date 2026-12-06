@@ -127,11 +127,12 @@ def test_delete_positional_with_force_permission(table):
     assert checked == [], "force_permission=True still ran the check"
 
 
-def test_cautious_delete_dry_run_positional(table):
+@pytest.mark.parametrize("method", ["delete", "cautious_delete"])
+def test_dry_run_positional(table, method):
     """A dry run with a positional restriction checks those rows only."""
     tbl, checked = table
 
-    ret = tbl.cautious_delete({"id": 1}, dry_run=True)
+    ret = getattr(tbl, method)({"id": 1}, dry_run=True)
 
     assert ret is not None, "Dry run did not return its summary"
     assert _ids(tbl) == {1, 2, 3}, "Dry run deleted rows"
@@ -180,16 +181,6 @@ def test_no_effect_restriction_raises(table, del_schema, method, restriction):
 
     assert _ids(tbl) == {1, 2, 3}, "Rows deleted despite the ValueError"
     assert checked == [], "Permission check ran on the unrestricted table"
-
-
-def test_delete_returns_dry_run_summary(table):
-    """``delete`` returns the dry-run summary, as ``cautious_delete`` does."""
-    tbl, _ = table
-
-    ret = tbl.delete({"id": 1}, dry_run=True)
-
-    assert ret is not None, "delete dropped the dry-run summary"
-    assert _ids(tbl) == {1, 2, 3}, "Dry run deleted rows"
 
 
 @pytest.fixture
