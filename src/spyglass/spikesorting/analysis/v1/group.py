@@ -335,6 +335,8 @@ class SortedSpikesGroup(SpyglassMixin, dj.Manual):
         filter_params = (UnitSelectionParams & key).fetch1()
         include_labels = filter_params["include_labels"]
         exclude_labels = filter_params["exclude_labels"]
+        include_labels = [] if include_labels is None else include_labels
+        exclude_labels = [] if exclude_labels is None else exclude_labels
         unit_criteria = filter_params.get("unit_criteria")
 
         # where each criteria column was, and was not, applied, as criteria
@@ -380,22 +382,17 @@ class SortedSpikesGroup(SpyglassMixin, dj.Manual):
                 (c for c in units_df.columns if c in CURATION_LABEL_COLUMNS),
                 None,
             )
-            if test_mode:
-                pass  # label filters are off in test mode
-            elif group_col is not None:
-                include_unit &= SortedSpikesGroup.filter_units(
-                    units_df[group_col].to_list(),
-                    include_labels,
-                    exclude_labels,
-                )
-            else:
+            if not test_mode:
                 # Unlabeled curations omit the label column: no unit has labels.
-                include_unit &= SortedSpikesGroup.filter_units(
-                    [[] for _ in sorting_spike_times],
-                    [] if include_labels is None else include_labels,
-                    [] if exclude_labels is None else exclude_labels,
+                unit_labels = (
+                    [[] for _ in sorting_spike_times]
+                    if group_col is None
+                    else units_df[group_col].to_list()
                 )
-                if include_labels is not None and len(include_labels) > 0:
+                include_unit &= SortedSpikesGroup.filter_units(
+                    unit_labels, include_labels, exclude_labels
+                )
+                if group_col is None and len(include_labels) > 0:
                     logger.warning(
                         f"include_labels removed all units of {merge_id}: "
                         + "its curation has no labels."
@@ -613,3 +610,8 @@ def _get_nwb_unit_ids(nwb_file, nwb_field_name) -> list[int]:
     Merged sortings have sparse ids, so positions do not map to ids.
     """
     return [int(uid) for uid in nwb_file[nwb_field_name].index]
+
+
+def _ids_are_positional(unit_ids: list[int]) -> bool:
+    """True if the ids are ``0..n-1`` in order, so each id is its position."""
+    return unit_ids == list(range(len(unit_ids)))
