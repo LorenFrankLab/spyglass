@@ -148,7 +148,10 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 
     - Run `UserEnvironment` pip freeze via the active interpreter #1678
     - Fix `Interval.subtract` applying an interval that spans several base
-        intervals to the first one only #1730
+        intervals to the first one only, and missing intervals passed out of
+        order. `IntervalList` rows with `pipeline="spikesorting_artifact_v1"` made
+        before this fix can keep artifact time where an artifact crossed a gap in
+        the sort interval #1730
 
 - Decoding
 
