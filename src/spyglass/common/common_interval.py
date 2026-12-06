@@ -872,7 +872,9 @@ class Interval:
         Works on indices:
             intervals1 = [(0, 5), (8, 10)]
             intervals2 = [(1, 2), (3, 4), (6, 9)]
-            result = [(0, 1), (4, 5), (9, 10)]
+            result = [(0, 1), (2, 3), (4, 5), (9, 10)]
+
+        The intervals in self and other can be in any order and can overlap.
 
         Parameters
         ----------
@@ -893,24 +895,32 @@ class Interval:
         intervals1 = self.times if not reverse else self._extract(other)
         intervals2 = self._extract(other) if not reverse else self.times
 
+        # Merge the intervals to remove into sorted, separate spans. A span
+        # starts where an interval begins after every earlier one has ended.
+        intervals2 = np.reshape(intervals2, (-1, 2))
+        intervals2 = intervals2[np.argsort(intervals2[:, 0])]
+        latest_end = np.maximum.accumulate(intervals2[:, 1])
+        is_span_start = np.ones(len(intervals2), dtype=bool)
+        is_span_start[1:] = intervals2[1:, 0] > latest_end[:-1]
+        span_starts = intervals2[is_span_start, 0]
+        # A span ends at the row before the next span starts
+        span_ends = latest_end[np.roll(is_span_start, -1)]
+
         result = []
-        i, j = 0, 0
-        while i < len(intervals1):
-            start1, end1 = intervals1[i]
-            while j < len(intervals2) and intervals2[j][1] <= start1:
-                j += 1  # Skip intervals2 that end before start1
+        for start1, end1 in intervals1:
             current_start = start1
-            while j < len(intervals2) and intervals2[j][0] < end1:
-                start2, end2 = intervals2[j]
-                # Add the non-overlap before the current interval in intervals2
-                if current_start < start2:
-                    result.append((current_start, min(start2, end1)))
+            # Begin at the first span that ends after start1. A span can
+            # overlap several intervals in intervals1, so look it up each time
+            k = np.searchsorted(span_ends, start1, side="right")
+            while k < len(span_starts) and span_starts[k] < end1:
+                # Add the non-overlap before this span
+                if current_start < span_starts[k]:
+                    result.append((current_start, span_starts[k]))
                 # Update the current start to exclude the overlapping part
-                current_start = max(current_start, end2)
-                j += 1  # next interval in intervals2
+                current_start = max(current_start, span_ends[k])
+                k += 1  # next span
             if current_start < end1:  # if non-overlap btwn last part and end1
                 result.append((current_start, end1))
-            i += 1  # next interval in intervals1
 
         if min_length is not None or max_length is not None:
             result = self._by_length(
