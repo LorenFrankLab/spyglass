@@ -59,7 +59,7 @@ def make_annotation_tables(dj_conn, schema_name):
         ``(table, schema)``. ``table`` is the annotation table, bound to the
         production ``add_annotation``, ``fetch_unit_spikes``,
         ``audit_positional_unit_ids`` and ``migrate_positional_unit_ids``, with
-        ``_positional_id_migration_table`` pointing at the test marker table.
+        ``_migration_marker_table`` returning the test marker table.
         ``schema`` is handed to :func:`drop_annotation_tables` on teardown.
     """
     from spyglass.spikesorting.analysis.v1.unit_annotation import (
@@ -84,9 +84,11 @@ def make_annotation_tables(dj_conn, schema_name):
 
         add_annotation = UnitAnnotation.add_annotation
         fetch_unit_spikes = UnitAnnotation.fetch_unit_spikes
-        _migration_marker_table = classmethod(
-            UnitAnnotation._migration_marker_table.__func__
-        )
+
+        @classmethod
+        def _migration_marker_table(cls):
+            return cls._positional_id_migration_table
+
         audit_positional_unit_ids = classmethod(
             UnitAnnotation.audit_positional_unit_ids.__func__
         )

@@ -55,11 +55,7 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
     @classmethod
     def _migration_marker_table(cls):
         """Return the table marking merges already on the true-id contract."""
-        return getattr(
-            cls,
-            "_positional_id_migration_table",
-            UnitAnnotationPositionalIdMigration,
-        )
+        return UnitAnnotationPositionalIdMigration
 
     def add_annotation(self, key, **kwargs):
         """Add an annotation to a unit. Creates the unit if it does not exist.
