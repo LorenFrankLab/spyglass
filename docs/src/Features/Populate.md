@@ -81,8 +81,8 @@ class MyHeavyTable(SpyglassMixin, dj.Computed):
     data.
 3. `make_compute` must not access the database at all.
 4. `make_insert` is the only method that writes to the database.
-5. Each method returns a list or tuple; the next method receives those values
-    as positional arguments after `key`.
+5. Each method returns a list or tuple; the next method receives those values as
+    positional arguments after `key`.
 6. `make_compute` must not return `None`. DataJoint tests the result against
     `None` to decide whether to compute, so a `None` return computes a second
     time — inside the transaction — and then skips `make_insert`. Return `[]`
@@ -91,9 +91,9 @@ class MyHeavyTable(SpyglassMixin, dj.Computed):
 ### Named results (optional)
 
 A method can return a `NamedTuple` in place of a list. DataJoint still unpacks
-it by position, so the field order must match the next method's parameters
-after `key`. The return site names each value, and the annotation states what
-the method returns:
+it by position, so the field order must match the next method's parameters after
+`key`. The return site names each value, and the annotation states what the
+method returns:
 
 ```python
 from typing import NamedTuple
@@ -148,6 +148,20 @@ With a [named result](#named-results-optional), read the fields by name:
 Only list outputs unique to this attempt: they are deleted if the populate does
 not succeed. Outputs are kept once `make_insert` returns, so a failed commit
 after it, or a killed process, can still leave a file behind.
+
+Outputs are recorded when `make_compute` returns. If `make_compute` raises after
+it wrote a file, it must remove that file itself:
+
+```python
+def make_compute(self, key, data, params):
+    results_path = new_results_path(key)
+    try:
+        save_results(heavy_analysis(data, params), results_path)
+    except BaseException:
+        results_path.unlink(missing_ok=True)
+        raise
+    return [results_path]
+```
 
 ## `_parallel_make`
 

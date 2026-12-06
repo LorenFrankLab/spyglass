@@ -179,3 +179,29 @@ def test_clusterless_refused_populate_removes_result_files(
     assert len(saved) == 2
     assert not table & selection_key
     assert [p for p in saved if Path(p).exists()] == []
+
+
+def test_clusterless_failed_save_removes_result_files(
+    decode_v1, mini_dict, mock_save_decoder_results_globally
+):
+    """A save that fails after writing the results leaves neither file."""
+    real_save = mock_save_decoder_results_globally
+    written = []
+
+    class Classifier:
+        def save_results(self, results, path):
+            path.write_text("results")
+            written.append(path)
+
+        def save_model(self, path):
+            path.write_text("partial model")
+            written.append(path)
+            raise OSError("No space left on device")
+
+    table = decode_v1.clusterless.ClusterlessDecodingV1()
+
+    with pytest.raises(OSError, match="No space left"):
+        real_save(table, classifier=Classifier(), results=None, key=mini_dict)
+
+    assert len(written) == 2, "Both saves should have started"
+    assert [p for p in written if p.exists()] == [], "Result files left behind"

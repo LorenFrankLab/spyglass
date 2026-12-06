@@ -457,11 +457,17 @@ class ClusterlessDecodingV1(SpyglassMixin, dj.Computed):
             # if the results_path already exists, try a different uuid
             path_exists = results_path.exists()
 
-        # Save results and model to disk
-        classifier.save_results(results, results_path)
-
         classifier_path = results_path.with_suffix(".pkl")
-        classifier.save_model(classifier_path)
+
+        # Save results and model to disk. Populate removes them only once
+        # make_compute has returned, so a failed save removes its own files.
+        try:
+            classifier.save_results(results, results_path)
+            classifier.save_model(classifier_path)
+        except BaseException:
+            for path in (results_path, classifier_path):
+                path.unlink(missing_ok=True)
+            raise
 
         return results_path, classifier_path
 

@@ -153,8 +153,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Decoding
 
     - Pair waveform-feature units with spike times by label, not position #1678
-    - Remove `ClusterlessDecodingV1` result files when its populate fails after
-        `make_compute` #1717
+    - Remove `ClusterlessDecodingV1` result files when saving them fails or its
+        populate fails after `make_compute` #1717
 
 - Position
 
