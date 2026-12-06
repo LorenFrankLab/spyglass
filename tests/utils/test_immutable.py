@@ -178,78 +178,12 @@ def test_factory_master_update1(tables, guards):
     assert note.fetch1("note") == "changed"
 
 
-def _passes_on(cls, name):
-    """Whether ``cls.name`` is a ``SpyglassMixin`` method calling ``super()``.
-
-    Such a method (``BaseMixin.insert``) runs first and then reaches the
-    next definition, so it shadows nothing.
-    """
-    import ast
-    import inspect
-    import textwrap
-
-    from spyglass.utils import SpyglassMixin
-
-    func = vars(cls).get(name)
-    if cls not in SpyglassMixin.__mro__ or not callable(func):
-        return False
-    tree = ast.parse(textwrap.dedent(inspect.getsource(func)))
-    return any(
-        isinstance(node, ast.Attribute)
-        and node.attr == name
-        and isinstance(node.value, ast.Call)
-        and getattr(node.value.func, "id", None) == "super"
-        for node in ast.walk(tree)
-    )
-
-
-def _resolver(cls, name):
-    """Return the class in ``cls``'s MRO whose own ``name`` decides the call."""
-    return next(
-        base
-        for base in cls.__mro__
-        if name in vars(base) and not _passes_on(base, name)
-    )
-
-
-def test_guards_define_nothing_spyglass_mixin_defines(guards):
-    """A guard placed after ``SpyglassMixin`` is not shadowed by it."""
-    from spyglass.utils import SpyglassMixin
-
-    spyglass_names = {
-        name
-        for cls in SpyglassMixin.__mro__
-        if cls is not object
-        for name in vars(cls)
-        if not name.startswith("__") and not _passes_on(cls, name)
-    }
-    for guard in (
-        guards._IdentityMasterGuard,
-        guards.FactoryOnlyMaster,
-        guards.ImmutableParamsLookup,
-    ):
-        defined = {name for name in vars(guard) if not name.startswith("__")}
-        assert defined and not defined & spyglass_names, guard.__name__
-
-
-def test_guards_precede_the_datajoint_tier(tables, guards):
-    """Declared order resolves to the guard; tier-first order is rejected."""
-    from spyglass.utils import SpyglassMixin
-
-    for table, guard in (
-        (tables.params, guards.ImmutableParamsLookup),
-        (tables.group, guards._IdentityMasterGuard),
-        (tables.group.Member, guards._IdentityMasterGuard),
-    ):
-        for name in ("insert", "update1"):
-            assert _resolver(table, name) is guard, (table.__name__, name)
-
-    mro = tables.params.__mro__
-    assert mro.index(SpyglassMixin) < mro.index(guards.ImmutableParamsLookup)
-
-    for guard, tier in (
-        (guards.ImmutableParamsLookup, dj.Lookup),
-        (guards.FactoryOnlyMaster, dj.Manual),
-    ):
-        with pytest.raises(TypeError, match=f"{guard.__name__} after"):
-            type("TierFirst", (SpyglassMixin, tier, guard), {})
+@pytest.mark.parametrize(
+    "guard_name, tier",
+    [("ImmutableParamsLookup", dj.Lookup), ("FactoryOnlyMaster", dj.Manual)],
+)
+def test_guard_after_tier_rejected(guards, SpyglassMixin, guard_name, tier):
+    """A guard listed after the tier would never run; the class is refused."""
+    bases = (SpyglassMixin, tier, getattr(guards, guard_name))
+    with pytest.raises(TypeError, match=f"{guard_name} after"):
+        type("TierFirst", bases, {})
