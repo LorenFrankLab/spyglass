@@ -1,8 +1,9 @@
 """Mixin for tables with custom populate behavior."""
 
 import functools
+import hashlib
 import shutil
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple, Tuple, Union
 
@@ -99,48 +100,49 @@ def _releasing_insert(insert):
     return make_insert
 
 
-def _get_lock(connection, name: str, timeout_s: int) -> bool:
-    """Return whether ``GET_LOCK`` took ``name`` within ``timeout_s``."""
+def _get_lock(connection, name: str, timeout_s: int) -> bool | None:
+    """Return whether ``GET_LOCK`` took ``name``; None if the server erred."""
     result = connection.query(
         "SELECT GET_LOCK(%s, %s)", args=(name, int(timeout_s))
-    ).fetchone()
-    return bool(result and result[0] == 1)
+    ).fetchone()[0]
+    return None if result is None else result == 1
+
+
+def _lock_name(table, key: dict) -> str:
+    """Return the named lock for ``(table, key)``, within MySQL's 64 chars."""
+    parts = [table.full_table_name]
+    parts += [f"{name}={value}" for name, value in sorted(key.items())]
+    return "sgpop:" + hashlib.md5("\x1f".join(parts).encode()).hexdigest()
 
 
 @contextmanager
-def populate_key_lock(table, key: dict):
-    """Serialize populates of one ``(table, key)`` with a MySQL named lock.
+def _key_lock(table, key: dict, wait: bool = True):
+    """Hold the MySQL named lock for ``(table, key)``; see `populate_key_lock`.
 
-    Best effort: yields whether the lock was taken, and the caller proceeds
-    either way, so the worst case is a repeated compute. The lock lives on the
-    database server, so it coordinates jobs on different hosts, and a dropped
-    session releases it.
-
-    Parameters
-    ----------
-    table : dj.Table
-        The table being populated.
-    key : dict
-        The primary key being populated.
+    The lock name hashes every name and value in ``key``, so callers must
+    pass the key exactly as populate does.
     """
-    from datajoint.hash import key_hash
-
-    # MySQL caps lock names at 64 characters.
-    name = "sgpop:" + key_hash({"__table__": table.full_table_name, **key})
+    name = _lock_name(table, key)
+    table_name = type(table).__name__
     connection = table.connection
-    acquired = False
+    acquired = None
     try:
         try:
             acquired = _get_lock(connection, name, 0)
-            if not acquired:
+            if acquired is False and wait:
                 logger.info(
-                    f"{type(table).__name__}: waiting for another job "
-                    f"populating {key}"
+                    f"{table_name}: waiting for the lock on {key}, held by "
+                    "another session"
                 )
                 acquired = _get_lock(connection, name, POPULATE_LOCK_TIMEOUT_S)
+                if acquired is False:
+                    logger.warning(
+                        f"{table_name}: lock on {key} still held after "
+                        f"{POPULATE_LOCK_TIMEOUT_S} s; not taken"
+                    )
         except Exception as exc:  # a real DB error resurfaces in populate
             logger.warning(f"Populate lock for {key} unavailable: {exc!r}")
-            acquired = False
+            acquired = None
         yield acquired
     finally:
         if acquired:
@@ -148,6 +150,54 @@ def populate_key_lock(table, key: dict):
                 connection.query("SELECT RELEASE_LOCK(%s)", args=(name,))
             except Exception:  # closing the session releases it anyway
                 pass
+
+
+@contextmanager
+def populate_key_lock(table, key: dict, wait: bool = True):
+    """Take the lock a populate of ``(table, key)`` takes, in other code.
+
+    The lock is a MySQL named lock, so it coordinates sessions on different
+    hosts. It is best effort. Check the yielded value: the body runs whether
+    or not the lock was taken. The session holds the lock, so it is released
+    when the session drops, which includes a ``populate(processes=N)`` with
+    ``N > 1`` on the same connection. It does not exclude a populate in the
+    same session.
+
+    Parameters
+    ----------
+    table : dj.Table
+        The table being populated, as an instance or a class.
+    key : dict
+        The key being populated, with values as a fetch returns them: the
+        lock is named from ``str(value)``, so ``1`` and ``1.0`` name
+        different locks. Attributes that populate does not pass, such as
+        secondary attributes, are ignored.
+    wait : bool, optional
+        Whether to wait for a lock another session holds. Default True.
+
+    Yields
+    ------
+    bool or None
+        True if the lock was taken; False if another session still holds it
+        (not waited for, or the wait timed out); None if the database could
+        not say.
+
+    Raises
+    ------
+    ValueError
+        If ``key`` lacks an attribute of the key populate passes, since the
+        lock taken would not be the one populate takes.
+    """
+    if isinstance(table, type):
+        table = table()
+    populated = getattr(table, "key_source", table).primary_key
+    if missing := [name for name in populated if name not in key]:
+        raise ValueError(
+            f"{type(table).__name__} populate lock needs {missing} in the "
+            f"key; got {list(key)}"
+        )
+    with _key_lock(table, {n: key[n] for n in populated}, wait=wait) as taken:
+        yield taken
 
 
 class PopulateMixin(BaseMixin):
@@ -158,8 +208,8 @@ class PopulateMixin(BaseMixin):
     # Tri-part tables whose make_compute writes files define
     # _staged_outputs(self, computed) -> StagedOutputs to opt in to cleanup.
     _staged_outputs = None
-    # True makes a job wait for another job's populate of the same key, then
-    # skip it, instead of computing it twice.
+    # True makes a job skip a key another job is populating instead of
+    # computing it twice; a job that does not reserve waits for it first.
     _populate_key_lock = False
 
     def __init_subclass__(cls, **kwargs):
@@ -230,13 +280,22 @@ class PopulateMixin(BaseMixin):
 
         DataJoint skips a key that is already populated before computing it,
         so a job that waited on the lock skips the key another job finished.
+        A job that reserves (``jobs`` is not None) does not wait: it skips a
+        key whose lock is taken, as it skips a key another job reserved.
+
+        The lock is named from ``key`` as given. A ``populate(keys=[...])``
+        whose keys carry more than the key source's primary key therefore
+        takes a different lock than other populates of the same row.
         """
-        lock = (
-            populate_key_lock(self, key)
-            if self._populate_key_lock
-            else nullcontext()
-        )
-        with lock:
+        if not self._populate_key_lock:
+            return self._populate1_with_cleanup(key, jobs, *args, **kwargs)
+        with _key_lock(self, key, wait=jobs is None) as acquired:
+            if jobs is not None and acquired is False:
+                logger.info(
+                    f"{type(self).__name__}: skipping {key}, which another "
+                    "job is populating"
+                )
+                return False
             return self._populate1_with_cleanup(key, jobs, *args, **kwargs)
 
     def _populate1_with_cleanup(self, key, jobs, *args, **kwargs):

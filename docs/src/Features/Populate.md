@@ -81,8 +81,8 @@ class MyHeavyTable(SpyglassMixin, dj.Computed):
     data.
 3. `make_compute` must not access the database at all.
 4. `make_insert` is the only method that writes to the database.
-5. Each method returns a list or tuple; the next method receives those values
-    as positional arguments after `key`.
+5. Each method returns a list or tuple; the next method receives those values as
+    positional arguments after `key`.
 6. `make_compute` must not return `None`. DataJoint tests the result against
     `None` to decide whether to compute, so a `None` return computes a second
     time — inside the transaction — and then skips `make_insert`. Return `[]`
@@ -91,9 +91,9 @@ class MyHeavyTable(SpyglassMixin, dj.Computed):
 ### Named results (optional)
 
 A method can return a `NamedTuple` in place of a list. DataJoint still unpacks
-it by position, so the field order must match the next method's parameters
-after `key`. The return site names each value, and the annotation states what
-the method returns:
+it by position, so the field order must match the next method's parameters after
+`key`. The return site names each value, and the annotation states what the
+method returns:
 
 ```python
 from typing import NamedTuple
@@ -152,20 +152,33 @@ after it, or a killed process, can still leave a file behind.
 ## Several jobs populating the same key
 
 A tri-part `make_compute` runs outside the transaction, so two jobs that
-populate the same key at once both compute it, and the second insert is
-refused. For a slow table, set `_populate_key_lock = True`:
+populate the same key at once both compute it, and the second insert is refused.
+`populate(reserve_jobs=True)` already prevents this: a job skips a key another
+job reserved. For a slow table that is also populated without `reserve_jobs`,
+set `_populate_key_lock = True`:
 
 ```python
 class MyHeavyTable(SpyglassMixin, dj.Computed):
     _populate_key_lock = True
 ```
 
-Each job then takes a MySQL named lock on the table and key before computing.
-A job that finds the lock taken logs that it is waiting, then skips the key
-once the other job has populated it. The lock is best effort: if it cannot be
-taken, the populate goes ahead, and a dropped session releases it.
+Each job then takes a MySQL named lock on the table and key before computing. A
+job that finds the lock taken:
+
+- without `reserve_jobs`, logs that it is waiting, then skips the key once the
+    other job has populated it;
+- with `reserve_jobs=True`, logs that it is skipping the key and moves to the
+    next one. The other job may still be computing that key when `populate`
+    returns, and if that job fails the key stays unpopulated until the next
+    `populate`.
+
+The lock is best effort. On a database error, or when a waiting job has waited 8
+hours, the populate goes ahead without it. The session holds the lock, so a
+dropped session releases it.
+
 `populate_key_lock(table, key)` takes the same lock in other code that must not
-run alongside a populate of that key.
+run alongside a populate of that key in another session. It yields `True` only
+when the lock was taken, so check the value.
 
 ## `_parallel_make`
 
