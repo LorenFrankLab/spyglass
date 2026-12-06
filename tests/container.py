@@ -61,6 +61,7 @@ class DockerMySQLManager:
         self.host = "localhost"
         self.branch_name = None
         self._ran_container = None
+        self._stopped = False  # set by stop(); wait() then starts nothing
         self.logger = logger
         self.logger.setLevel("INFO" if verbose else "ERROR")
 
@@ -77,10 +78,7 @@ class DockerMySQLManager:
             if shutdown:
                 atexit.register(self.stop)  # stop container on python exit
             if restart:
-                self.stop()  # stop container if it exists
-            # wait() starts the container, so runs that never use the
-            # database start none.
-        self._stopped = False  # the stop above only clears a previous run
+                self._remove_container()  # left by an earlier run
 
     def _get_existing_container_port(self, container_name: str) -> int:
         """Get port of existing container with given name, if it exists.
@@ -404,7 +402,10 @@ class DockerMySQLManager:
         if self.null_server:
             return None
         self._stopped = True
+        self._remove_container(remove=remove)
 
+    def _remove_container(self, remove=True) -> None:
+        """Stop the container if present, and remove it and its data dir."""
         if self.container_status:  # present, whether running or exited
             if self.container_status != "exited":
                 self.container.stop()  # Logger I/O closes during teardown
