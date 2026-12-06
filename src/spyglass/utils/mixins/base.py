@@ -159,3 +159,50 @@ class BaseMixin:
             )
 
         return ret
+
+    def _restrict_delete_args(self, restrictions: tuple):
+        """Return self restricted by the positional arguments of a delete.
+
+        Used by ...
+        - CautiousDeleteMixin
+        - SpyglassMixinPart
+        - Merge
+        - Recompute table deletes
+
+        Parameters
+        ----------
+        restrictions : tuple
+            DataJoint restrictions, combined with AND.
+
+        Returns
+        -------
+        QueryExpression
+            Self restricted by each restriction in turn.
+
+        Raises
+        ------
+        TypeError
+            If a restriction is a bool, which reads as a delete option.
+        ValueError
+            If a restriction shares no attribute with the table, e.g. a
+            misspelled key or ``{}``. DataJoint ignores such a restriction, so
+            the delete would target every row.
+        """
+        restricted = self
+        for restriction in restrictions:
+            if isinstance(restriction, bool):
+                raise TypeError(
+                    "Pass delete options by keyword, e.g. "
+                    + "force_permission=True or safemode=False. Positional "
+                    + f"arguments are restrictions, got {restriction!r}."
+                )
+            narrowed = restricted & restriction
+            if narrowed is restricted:  # DataJoint's sign of a no-op restrict
+                raise ValueError(
+                    f"Restriction {restriction!r} shares no attribute with "
+                    + f"{type(self).__name__}, so it would delete every row. "
+                    + "Restrict by this table's attributes, or call delete "
+                    + "with no restriction to delete all rows."
+                )
+            restricted = narrowed
+        return restricted
