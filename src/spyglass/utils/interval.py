@@ -320,23 +320,25 @@ class Interval:
 
     def _union_consolidate(self, interval_list: IntervalLike) -> T:
         kwargs = dict(self.kwargs, no_overlap=False)
+        if not len(interval_list):  # reduce needs at least one row
+            return Interval(interval_list, **kwargs)
         return Interval(reduce(self._union_concat, interval_list), **kwargs)
 
     def union_consolidate(self) -> T:
         return Interval(self._union_consolidate(self.times), **self.kwargs)
 
     def _consolidate(
-        self, interval_list: IntervalLike, merge_touching: bool = False
+        self, interval_list: IntervalLike, *, merge_touching: bool = False
     ) -> T:
         """Consolidate overlapping intervals in an interval list."""
         if not isinstance(interval_list, np.ndarray):
             interval_list = np.asarray(interval_list)
         if interval_list.ndim == 1:
             return self._expand_1d(interval_list)
-        if merge_touching:
-            return self._merge_touching(interval_list)
 
         interval_list = interval_list[np.argsort(interval_list[:, 0])]
+        if merge_touching:
+            return self._merge_touching(interval_list)
         if self._is_disjoint(interval_list):  # nothing to merge
             return interval_list
         interval_list = self._union_consolidate(interval_list).times
@@ -345,16 +347,15 @@ class Interval:
         return self._expand_1d(interval_list)
 
     @staticmethod
-    def _merge_touching(interval_list: np.ndarray) -> np.ndarray:
-        """Sort (n, 2) rows by start and merge rows that overlap or touch."""
-        if not len(interval_list):
-            return interval_list
-        rows = interval_list[np.argsort(interval_list[:, 0], kind="stable")]
+    def _merge_touching(rows: np.ndarray) -> np.ndarray:
+        """Merge start-sorted (n, 2) rows that overlap or touch."""
+        if not len(rows):
+            return rows
         # A row opens a new interval only if it starts after every earlier stop
         reach = np.maximum.accumulate(rows[:, 1])
         first = np.flatnonzero(np.r_[True, rows[1:, 0] > reach[:-1]])
-        last = np.r_[first[1:] - 1, len(rows) - 1]
-        return np.column_stack((rows[first, 0], reach[last]))
+        stops = np.maximum.reduceat(rows[:, 1], first)
+        return np.column_stack((rows[first, 0], stops))
 
     def consolidate(self, *, merge_touching: bool = False) -> T:
         """Merge overlapping intervals.
@@ -366,7 +367,8 @@ class Interval:
             output intervals touch. Defaults to False.
         """
         return Interval(
-            self._consolidate(self.times, merge_touching), **self.kwargs
+            self._consolidate(self.times, merge_touching=merge_touching),
+            **self.kwargs,
         )
 
     @staticmethod
@@ -383,13 +385,18 @@ class Interval:
         interval1: IntervalLike,
         interval2: IntervalLike,
         min_length: Optional[float] = 0,
+        *,
         merge_touching: bool = False,
     ) -> T:
         """Finds the intersection of two interval lists."""
 
         # Consolidate interval lists to disjoint by sorting & applying union
-        interval_list1 = self._consolidate(interval1, merge_touching)
-        interval_list2 = self._consolidate(interval2, merge_touching)
+        interval_list1 = self._consolidate(
+            interval1, merge_touching=merge_touching
+        )
+        interval_list2 = self._consolidate(
+            interval2, merge_touching=merge_touching
+        )
 
         if self._is_disjoint(interval_list1) and self._is_disjoint(
             interval_list2
@@ -423,20 +430,15 @@ class Interval:
     def _sweep_intersect(
         interval_list1: np.ndarray, interval_list2: np.ndarray
     ) -> List[np.ndarray]:
-        """Positive-length overlaps of two sorted, disjoint interval lists.
-
-        Gives the same overlaps as comparing every pair, in one pass.
-        """
-        # Lists of NumPy scalars: quicker to read than array rows, and each
-        # overlap keeps the dtype of the endpoints it is built from.
+        """Positive-length overlaps of two sorted, disjoint interval lists."""
+        # NumPy scalars, so each overlap keeps its endpoints' dtype
         starts1, stops1 = map(list, interval_list1.reshape(-1, 2).T)
         starts2, stops2 = map(list, interval_list2.reshape(-1, 2).T)
         intersection, i, j = [], 0, 0
         while i < len(starts1) and j < len(starts2):
             row1 = (starts1[i], stops1[i])
             row2 = (starts2[j], stops2[j])
-            # Same argument orders as the pairwise path, so ties between an
-            # int and a float endpoint resolve the same way.
+            # same argument orders as the pairwise path (int/float ties)
             if Interval._set_intersect(row1, row2) is not None:
                 intersection.append(Interval._set_intersect(row2, row1))
             if stops1[i] < stops2[j]:
@@ -472,7 +474,10 @@ class Interval:
         """
         return Interval(
             self._intersect(
-                self.times, self._extract(other), min_length, merge_touching
+                self.times,
+                self._extract(other),
+                min_length,
+                merge_touching=merge_touching,
             ),
             **self.kwargs,
         )

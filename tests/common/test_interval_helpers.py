@@ -492,16 +492,14 @@ def test_intersect_keeps_dtype(interval_obj, dtype):
 
 
 def test_intersect_matches_pairwise_reference(interval_obj):
-    """Every positive-length overlap of the consolidated rows, sorted.
-
-    `other` is consolidated in its given row order, as `intersect` does.
-    """
+    """Sweep and pairwise paths match a brute-force all-pairs overlap."""
     rng = np.random.default_rng(1729)
     for _ in range(2000):
         one, two = (
             np.sort(rng.integers(0, 30, size=(rng.integers(1, 6), 2)))
             for _ in range(2)
         )
+        # no_duplicates=False: intersect consolidates `other` unsorted
         other = interval_obj(two, no_duplicates=False).consolidate().times
         overlaps = [
             (max(a[0], b[0]), min(a[1], b[1]))
@@ -530,3 +528,6 @@ def test_consolidate_disjoint_and_empty_lists(interval_obj):
         0,
         2,
     ), "Problem with Interval.consolidate on an empty list"
+    assert (
+        len(empty.union_consolidate()) == 0
+    ), "Problem with Interval.union_consolidate on an empty list"
