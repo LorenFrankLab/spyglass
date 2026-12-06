@@ -10,8 +10,10 @@ NWB file. The contract:
 """
 
 import sys
+from inspect import isfunction
 
 import datajoint as dj
+import pandas as pd
 import pytest
 
 pytestmark = [pytest.mark.slow, pytest.mark.integration]
@@ -22,9 +24,11 @@ def two_source_merge(dj_conn, mini_dict):
     """A hermetic ``_Merge`` table with two Nwbfile-backed sources.
 
     ``LeafA`` holds rows 0 and 1 (``tag`` "x" and "y"), ``LeafB`` rows 0 and
-    1. Every row points at the sample raw NWB file, so a lookup by file alone
-    cannot tell them apart. Yields the classes, the file name, and the merge
-    ids as ``a0``, ``a1``, ``b0`` and ``b1``.
+    1. Every row has ``block`` 0 in its primary key and points at the sample
+    raw NWB file, so neither a shared key attribute nor the file tells rows
+    apart. ``Consumer`` holds the merge id of ``a0`` as a secondary
+    attribute. Yields the classes, the file name, and the merge ids as
+    ``a0``, ``a1``, ``b0`` and ``b1``.
     """
     from spyglass.common import Nwbfile
     from spyglass.utils import SpyglassMixin, _Merge
@@ -33,6 +37,7 @@ def two_source_merge(dj_conn, mini_dict):
 
     class LeafA(SpyglassMixin, dj.Manual):
         definition = """
+        block: int
         leaf_a_id: int
         ---
         -> Nwbfile
@@ -42,6 +47,7 @@ def two_source_merge(dj_conn, mini_dict):
 
     class LeafB(SpyglassMixin, dj.Manual):
         definition = """
+        block: int
         leaf_b_id: int
         ---
         -> Nwbfile
@@ -69,18 +75,26 @@ def two_source_merge(dj_conn, mini_dict):
             -> LeafB
             """
 
+    class Consumer(SpyglassMixin, dj.Manual):
+        definition = """
+        consumer_id: int
+        ---
+        -> TwoSourceMerge
+        """
+
     context = {
         "Nwbfile": Nwbfile,
         "LeafA": LeafA,
         "LeafB": LeafB,
         "TwoSourceMerge": TwoSourceMerge,
+        "Consumer": Consumer,
     }
     # Schema name must not contain the master's table_name:
     # ``_merge_restrict_parents`` excludes parents by substring match.
     schema = dj.Schema(
         "test_merge_boundary", context=context, connection=dj_conn
     )
-    for table in (LeafA, LeafB, TwoSourceMerge):
+    for table in (LeafA, LeafB, TwoSourceMerge, Consumer):
         schema(table)
 
     # ``source_class_dict`` looks up parents on the module, so expose them.
@@ -89,10 +103,12 @@ def two_source_merge(dj_conn, mini_dict):
     _mod.LeafB = LeafB
 
     rows_a = [
-        {"leaf_a_id": i, "nwb_file_name": nwb_file_name} for i in range(2)
+        {"block": 0, "leaf_a_id": i, "nwb_file_name": nwb_file_name}
+        for i in range(2)
     ]
     rows_b = [
-        {"leaf_b_id": i, "nwb_file_name": nwb_file_name} for i in range(2)
+        {"block": 0, "leaf_b_id": i, "nwb_file_name": nwb_file_name}
+        for i in range(2)
     ]
     LeafA().insert([{**row, "tag": "xy"[row["leaf_a_id"]]} for row in rows_a])
     LeafB().insert(rows_b)
@@ -108,9 +124,12 @@ def two_source_merge(dj_conn, mini_dict):
         for i in range(2)
     }
 
+    Consumer().insert1({"consumer_id": 0, "merge_id": merge_ids["a0"]})
+
     yield {
         "Merge": TwoSourceMerge,
         "LeafA": LeafA,
+        "Consumer": Consumer,
         "nwb_file_name": nwb_file_name,
         **merge_ids,
     }
@@ -190,6 +209,19 @@ ARGUMENT_SELECTIONS = {
         [],
     ),
     "NOT a parent key": (dj.Not({"leaf_a_id": 0}), ["a1", "b0", "b1"]),
+    "NOT an AND": (
+        dj.Not(dj.AndList([{"leaf_a_id": 0}, {"tag": "x"}])),
+        ["a1", "b0", "b1"],
+    ),
+    "fetched rows of a source table": (
+        lambda t: (t["LeafA"] & {"leaf_a_id": 0}).fetch(),
+        ["a0"],
+    ),
+    "dataframe of keys": (pd.DataFrame([{"leaf_a_id": 0}]), ["a0"]),
+    "table with the merge id as a secondary attribute": (
+        lambda t: t["Consumer"],
+        ["a0"],
+    ),
     "source table": (lambda t: t["LeafA"] & {"leaf_a_id": 0}, ["a0"]),
     "source table with no rows": (
         lambda t: t["LeafA"] & {"leaf_a_id": 999999},
@@ -207,7 +239,7 @@ def test_fetch_nwb_argument_selects_rows(two_source_merge, case):
     """A restriction selects its own rows, each paired with its merge id."""
     t = two_source_merge
     restriction, expected = ARGUMENT_SELECTIONS[case]
-    if callable(restriction):
+    if isfunction(restriction):
         restriction = restriction(t)
     fetched = _fetched(t, t["Merge"](), restriction, multi_source=True)
     assert fetched == expected
@@ -255,6 +287,32 @@ def test_fetch_nwb_applies_table_restriction(two_source_merge, case):
     table, restriction, expected = TABLE_SELECTIONS[case]
     fetched = _fetched(t, table(t), restriction, multi_source=True)
     assert fetched == expected
+
+
+def test_fetch_nwb_applies_top(two_source_merge):
+    """A ``dj.Top`` on the table limits the files, as it limits the rows."""
+    t = two_source_merge
+    table = t["Merge"] & {"source": "LeafA"} & dj.Top(1, "merge_id")
+    _, merge_ids = table.fetch_nwb(return_merge_ids=True)
+    assert merge_ids == [min(t["a0"], t["a1"])]
+
+
+@pytest.mark.parametrize("restriction", [dj.Top(1, "merge_id"), 5])
+def test_fetch_nwb_unreadable_restriction_raises(two_source_merge, restriction):
+    """A restriction type the routing cannot read raises, not matches all."""
+    with pytest.raises(TypeError, match="Unsupported restriction type"):
+        two_source_merge["Merge"]().fetch_nwb(restriction, multi_source=True)
+
+
+def test_fetch_nwb_source_without_class_raises(two_source_merge, monkeypatch):
+    """Rows of a source whose table class is not importable raise."""
+    t = two_source_merge
+    monkeypatch.delattr(sys.modules[__name__], "LeafB")
+    with pytest.raises(
+        ValueError, match=r"No source class found for \['LeafB'\]"
+    ):
+        t["Merge"]().fetch_nwb(multi_source=True)
+    assert _fetched(t, t["Merge"] & {"source": "LeafA"}) == ["a0", "a1"]
 
 
 def test_fetch_nwb_multi_source_raises_without_opt_in(two_source_merge):

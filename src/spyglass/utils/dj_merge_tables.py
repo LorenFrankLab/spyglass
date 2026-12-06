@@ -1,4 +1,5 @@
 import re
+from collections.abc import Mapping
 from inspect import getmodule, isclass
 from itertools import chain as iter_chain
 from pprint import pprint
@@ -6,6 +7,8 @@ from time import time
 from typing import List, Union
 
 import datajoint as dj
+import numpy as np
+import pandas as pd
 from datajoint.condition import extract_column_names, make_condition
 from datajoint.errors import DataJointError
 from datajoint.expression import QueryExpression
@@ -90,19 +93,63 @@ class Merge(ExportMixin, dj.Manual):
         return to_camel_case(part.split("__")[-1].strip("`"))
 
     @staticmethod
+    def _plain_restriction(restriction):
+        """Convert a restriction to the forms the routing helpers read.
+
+        Parameters
+        ----------
+        restriction : any restriction DataJoint accepts, except ``dj.Top``
+
+        Returns
+        -------
+        dict, str, bool, query, list, dj.AndList, or dj.Not
+            The same restriction, with a mapping or record as a dict, an
+            array or dataframe as a list of dicts, and a table class as an
+            instance.
+
+        Raises
+        ------
+        TypeError
+            If the restriction has any other type. Passing it to DataJoint
+            unread would match every row of a source that lacks its
+            attributes.
+        """
+        plain = Merge._plain_restriction
+        if isinstance(restriction, (bool, str, QueryExpression)):
+            return restriction
+        if isclass(restriction) and issubclass(restriction, QueryExpression):
+            return restriction()
+        if isinstance(restriction, dj.Not):
+            return dj.Not(plain(restriction.restriction))
+        if isinstance(restriction, Mapping):
+            return dict(restriction)
+        if isinstance(restriction, np.void):
+            return dict(zip(restriction.dtype.names, restriction.tolist()))
+        if isinstance(restriction, pd.DataFrame):
+            restriction = restriction.to_dict("records")
+        if isinstance(restriction, dj.AndList):
+            return dj.AndList(plain(sub) for sub in restriction)
+        if isinstance(restriction, (list, tuple, np.ndarray)):
+            return [plain(sub) for sub in restriction]
+        raise TypeError(
+            f"Unsupported restriction type {type(restriction).__name__}. "
+            "Apply dj.Top to the table, not as an argument."
+        )
+
+    @staticmethod
     def _restriction_attrs(restriction) -> set:
         """Attribute names the dict and string clauses of a restriction use.
 
         Parameters
         ----------
-        restriction : dict, str, list, tuple, dj.AndList, dj.Not, or other
-            A DataJoint restriction.
+        restriction : dict, str, bool, query, list, dj.AndList, or dj.Not
+            A restriction from ``_plain_restriction``.
 
         Returns
         -------
         set
             Keys of every dict and column names of every string in the
-            restriction; empty for other forms (query, ``True``).
+            restriction; empty for a query or a bool.
         """
         if isinstance(restriction, dj.Not):
             return Merge._restriction_attrs(restriction.restriction)
@@ -110,11 +157,22 @@ class Merge(ExportMixin, dj.Manual):
             return set(restriction)
         if isinstance(restriction, str):
             return extract_column_names(restriction)
-        if isinstance(restriction, (list, tuple)):
+        if isinstance(restriction, list):  # AndList is a list
             return set().union(
                 *(Merge._restriction_attrs(sub) for sub in restriction)
             )
         return set()
+
+    @staticmethod
+    def _negated(restriction):
+        """Negate a restriction.
+
+        DataJoint 0.14 compiles ``Not(AndList([a, b]))`` to ``NOT (a) AND
+        (b)``, so an AND is negated as the OR of its negated clauses.
+        """
+        if isinstance(restriction, dj.AndList):
+            return [Merge._negated(sub) for sub in restriction]
+        return dj.Not(restriction)
 
     @staticmethod
     def _applicable_restriction(restriction, valid_attrs: set):
@@ -125,23 +183,31 @@ class Merge(ExportMixin, dj.Manual):
 
         Parameters
         ----------
-        restriction : dict, str, list, tuple, dj.AndList, dj.Not, query, bool
-            A DataJoint restriction.
+        restriction : dict, str, bool, query, list, dj.AndList, or dj.Not
+            A restriction from ``_plain_restriction``.
         valid_attrs : set
             Attribute names of this source's join (master columns plus the
             parent's heading).
 
         Returns
         -------
-        dict, list, dj.AndList, dj.Not, query, str, or bool
-            The restriction with each dict or string that names an absent
-            attribute, and each query that shares no primary-key attribute
-            with the join, replaced by ``False``. A query is projected to its
-            primary key, because DataJoint cannot restrict on an attribute
-            that is secondary on both sides.
+        dict, str, bool, query, list, dj.AndList, or dj.Not
+            The restriction, with ``False`` in place of each clause that
+            cannot apply:
+
+            - a dict or string that names an attribute the join lacks. A
+              string is one clause, so an OR written inside a string must
+              name only attributes of one source.
+            - a query that has neither ``merge_id`` nor its whole primary
+              key in the join. Sharing part of a key (often
+              ``nwb_file_name``) does not identify rows.
+
+            A query is projected to its primary key and ``merge_id``,
+            because DataJoint cannot restrict on an attribute that is
+            secondary on both sides.
         """
         if isinstance(restriction, dj.Not):
-            return dj.Not(
+            return Merge._negated(
                 Merge._applicable_restriction(
                     restriction.restriction, valid_attrs
                 )
@@ -149,20 +215,21 @@ class Merge(ExportMixin, dj.Manual):
         if isinstance(restriction, (dict, str)):
             named = Merge._restriction_attrs(restriction)
             return restriction if named <= valid_attrs else False
-        if isinstance(restriction, (list, tuple)):  # AndList is a list
-            applied = [
+        if isinstance(restriction, list):  # AndList is a list
+            return type(restriction)(
                 Merge._applicable_restriction(sub, valid_attrs)
                 for sub in restriction
-            ]
-            if isinstance(restriction, dj.AndList):
-                return dj.AndList(applied)
-            return applied
-        if isclass(restriction) and issubclass(restriction, QueryExpression):
-            restriction = restriction()
+            )
         if isinstance(restriction, QueryExpression):
-            if set(restriction.primary_key) & valid_attrs:
-                return restriction.proj()
-            return False
+            heading = restriction.heading
+            has_merge_id = RESERVED_PRIMARY_KEY in heading.names
+            if not has_merge_id and not set(heading.primary_key) <= valid_attrs:
+                return False
+            return restriction.proj(
+                *{RESERVED_PRIMARY_KEY}.intersection(
+                    heading.secondary_attributes
+                )
+            )
         return restriction
 
     def get_source_from_key(self, key: dict) -> str:
@@ -609,12 +676,22 @@ class Merge(ExportMixin, dj.Manual):
         Raises
         ------
         ValueError
-            If a dict or string clause names an attribute no source has.
+            If a dict or string clause names an attribute no source has, or
+            a selected row's source table has no class.
+        TypeError
+            If the restriction is a ``dj.Top`` or another unreadable type.
         """
         if isinstance(self, dict):
             raise ValueError("Try replacing Merge.method with Merge().method")
-        if restriction is None:  # self.restriction is in the join
-            restriction = True
+        # The joins below carry the table's own restriction
+        restriction = self._plain_restriction(
+            True if restriction is None else restriction
+        )
+        master = self
+        if self._top:  # a join drops dj.Top, so select its rows first
+            master = self.__class__().restrict(
+                self.fetch("KEY", log_export=False), log_export=False
+            )
 
         parents = self.source_class_dict
         named = self._restriction_attrs(restriction) - set(self.heading.names)
@@ -629,11 +706,16 @@ class Merge(ExportMixin, dj.Manual):
             )
 
         # Only the sources this table's own restriction leaves rows for
-        sources = set(self.fetch(self._reserved_sk, log_export=False))
-        for source in sorted(sources.intersection(parents)):
+        sources = set(master.fetch(self._reserved_sk, log_export=False))
+        if missing := sources.difference(parents):
+            raise ValueError(
+                f"No source class found for {sorted(missing)}. Import the "
+                f"source tables in the module that defines {self.camel_name}."
+            )
+        for source in sorted(sources):
             # One instance: attribute access on a table class makes a new one
             parent = parents[source]()
-            joined = self.join(getattr(self, source)(), log_export=False)
+            joined = master.join(getattr(self, source)(), log_export=False)
             joined = joined * parent
             applicable = self._applicable_restriction(
                 restriction, set(joined.heading.names)
