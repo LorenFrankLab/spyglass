@@ -206,7 +206,9 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
         return pd.DataFrame(rows, columns=columns)
 
     @classmethod
-    def migrate_positional_unit_ids(cls, *, dry_run: bool = True) -> dict:
+    def migrate_positional_unit_ids(
+        cls, *, dry_run: bool = True, merge_ids=None
+    ) -> dict:
         """Remap positional annotation ids to NWB unit ids. Idempotent.
 
         Each merge is marked in the same transaction as its rewrite. The full
@@ -216,6 +218,9 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
         ----------
         dry_run : bool, default True
             Return the proposed mapping without modifying rows.
+        merge_ids : iterable, optional
+            Migrate only these merge ids. By default every unmigrated merge
+            is migrated.
 
         Returns
         -------
@@ -226,11 +231,13 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
         ------
         ValueError
             If a stored id is outside the valid positional range for its NWB
-            units table. No rows are changed in that case.
+            units table. The error names every such merge. No rows are
+            changed in that case.
         """
-        audit = cls.audit_positional_unit_ids()
+        audit = cls.audit_positional_unit_ids(merge_ids=merge_ids)
         plan = {}
         candidate_merge_ids = []
+        invalid_by_merge = {}
         for row in audit.itertuples(index=False):
             candidate_merge_ids.append(row.spikesorting_merge_id)
             true_ids = row.true_unit_ids
@@ -240,12 +247,11 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
                 if unit_id < 0 or unit_id >= len(true_ids)
             ]
             if invalid:
-                raise ValueError(
-                    f"UnitAnnotation rows for {row.spikesorting_merge_id} "
-                    f"have unit_id(s) {invalid} outside the positional range "
-                    f"0..{len(true_ids) - 1} for n_units={len(true_ids)}; "
-                    "resolve them by hand before migrating."
+                invalid_by_merge[row.spikesorting_merge_id] = (
+                    invalid,
+                    len(true_ids),
                 )
+                continue
             mapping = {
                 unit_id: true_ids[unit_id]
                 for unit_id in row.stored_unit_ids
@@ -253,6 +259,20 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
             }
             if mapping:
                 plan[row.spikesorting_merge_id] = mapping
+
+        if invalid_by_merge:
+            details = "; ".join(
+                f"{merge_id}: unit_id(s) {invalid} outside the positional "
+                f"range 0..{n_units - 1} for n_units={n_units}"
+                for merge_id, (invalid, n_units) in invalid_by_merge.items()
+            )
+            raise ValueError(
+                "UnitAnnotation rows have unit ids that are not positions "
+                f"({details}). Resolve them by hand, or pass merge_ids to "
+                "migrate the other merges first. If a merge's "
+                "stored_unit_ids already are its true_unit_ids, mark it in "
+                "UnitAnnotationPositionalIdMigration instead of migrating."
+            )
 
         if dry_run or not candidate_merge_ids:
             return plan

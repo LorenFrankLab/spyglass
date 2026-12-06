@@ -191,3 +191,54 @@ def test_invalid_position_aborts_without_writes(annotation_case):
 
     assert _fetch_rows(table) == masters_before
     assert _fetch_rows(table.Annotation) == annotations_before
+
+
+def test_invalid_positions_named_together_and_merge_ids_skips_them(
+    annotation_case, monkeypatch
+):
+    """One error names every invalid merge; merge_ids migrates the rest."""
+    import spyglass.spikesorting.analysis.v1.unit_annotation as module
+
+    case = annotation_case
+    table = case["table"]
+    bad_ids = [uuid4(), uuid4()]
+    payloads = {
+        **case["payloads"],
+        **{
+            bad_id: {"object_id": pd.DataFrame(index=pd.Index([2, 5, 9]))}
+            for bad_id in bad_ids
+        },
+    }
+    monkeypatch.setattr(
+        module, "SpikeSortingOutput", FakeSpikeSortingOutput(payloads)
+    )
+    table.insert(
+        [{"spikesorting_merge_id": bad_id, "unit_id": 9} for bad_id in bad_ids]
+    )
+    masters_before = _fetch_rows(table)
+
+    with pytest.raises(ValueError) as excinfo:
+        table.migrate_positional_unit_ids(dry_run=False)
+
+    assert all(
+        str(bad_id) in str(excinfo.value) for bad_id in bad_ids
+    ), "Error does not name every merge with an invalid position"
+    assert _fetch_rows(table) == masters_before, "Rows changed on a failure"
+
+    plan = table.migrate_positional_unit_ids(
+        dry_run=False, merge_ids=[case["sparse_id"]]
+    )
+
+    assert plan == {
+        case["sparse_id"]: {0: 2, 1: 3, 2: 4, 3: 10}
+    }, "merge_ids did not migrate the valid merge"
+    assert sorted(
+        str(merge_id)
+        for merge_id in case["marker"].fetch("spikesorting_merge_id")
+    ) == [str(case["sparse_id"])], "A merge outside merge_ids was marked"
+    assert [
+        int(unit_id)
+        for unit_id in (
+            table & [{"spikesorting_merge_id": bad_id} for bad_id in bad_ids]
+        ).fetch("unit_id")
+    ] == [9, 9], "A merge outside merge_ids was rewritten"
