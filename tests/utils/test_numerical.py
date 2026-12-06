@@ -100,6 +100,12 @@ def test_integer_vector_accepts_empty_1d(values):
     assert got.shape == (0,)
 
 
+@pytest.mark.parametrize("dtype", [bool, "U1", complex, np.float32])
+def test_integer_vector_rejects_empty_array_of_wrong_dtype(dtype):
+    with pytest.raises(ValueError, match="frames must contain integers"):
+        integer_vector(np.array([], dtype=dtype), name="frames")
+
+
 @pytest.mark.parametrize(
     "values, match",
     [
@@ -124,6 +130,11 @@ def test_integer_vector_accepts_empty_1d(values):
         pytest.param(np.array([True]), "must contain integers", id="bool-arr"),
         pytest.param(np.array([1.0]), "must contain integers", id="float-arr"),
         pytest.param(np.array(["1"]), "must contain integers", id="str-arr"),
+        pytest.param(
+            np.ma.array([1, 2], mask=[False, True]),
+            "must not have masked values",
+            id="masked",
+        ),
         pytest.param(5, "must be a one-dimensional", id="scalar"),
         pytest.param([[1, 2]], "must be a one-dimensional", id="2d"),
         pytest.param(
@@ -162,6 +173,8 @@ def test_integer_vector_nonnegative_rejects_negative(values):
         (np.float32(0.5), 0.5),
         (np.int64(3), 3.0),
         (Fraction(1, 4), 0.25),
+        (2**53, 2.0**53),
+        (-(2**70), -(2.0**70)),
     ],
 )
 def test_finite_scalar_returns_python_float(value, expected):
@@ -181,6 +194,14 @@ def test_finite_scalar_returns_python_float(value, expected):
         pytest.param(np.array([1.0]), "must be a finite real", id="array"),
         pytest.param(1j, "must be a finite real scalar", id="complex"),
         pytest.param(10**400, "must be a finite real", id="float-overflow"),
+        pytest.param(
+            2**53 + 1, "is an integer that float64 cannot", id="inexact-int"
+        ),
+        pytest.param(
+            np.int64(-(2**53) - 1),
+            "is an integer that float64 cannot",
+            id="inexact-np-int",
+        ),
         pytest.param(np.nan, "must be finite", id="nan"),
         pytest.param(np.inf, "must be finite", id="inf"),
         pytest.param(-np.inf, "must be finite", id="-inf"),
@@ -208,6 +229,8 @@ def test_finite_scalar_sign_constraints():
         [1.0, -2.0, 1.0],
         np.array([1, -2, 1]),
         np.array([1.0, -2.0, 1.0], dtype=np.float32),
+        np.array([1, -2.0, 1], dtype=object),
+        np.ma.array([1.0, -2.0, 1.0]),
     ],
 )
 def test_finite_vector_returns_float64_in_input_order(values):
@@ -216,11 +239,28 @@ def test_finite_vector_returns_float64_in_input_order(values):
     np.testing.assert_array_equal(got, [1.0, -2.0, 1.0])
 
 
-@pytest.mark.parametrize("values", [[], np.array([], dtype=np.int64)])
+@pytest.mark.parametrize(
+    "values",
+    [[], np.array([], dtype=np.int64), np.array([], dtype=object)],
+)
 def test_finite_vector_accepts_empty_1d(values):
     got = finite_vector(values, name="spike_times")
     assert got.dtype == np.float64
     assert got.shape == (0,)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [2**53, -(2**53), 2**70],
+        np.array([2**53, -(2**53), 2**60]),
+        np.array([2**63], dtype=np.uint64),
+    ],
+)
+def test_finite_vector_keeps_integers_float64_holds_exactly(values):
+    got = finite_vector(values, name="spike_times")
+    assert got.dtype == np.float64
+    assert [int(value) for value in got] == [int(value) for value in values]
 
 
 @pytest.mark.parametrize(
@@ -234,10 +274,60 @@ def test_finite_vector_accepts_empty_1d(values):
             "must contain only finite",
             id="float64-overflow",
         ),
+        pytest.param([1, 10**400], "must contain only finite", id="huge-int"),
         pytest.param([True], "must contain finite real", id="bool"),
+        pytest.param([True, 1.5], "must contain finite real", id="bool-float"),
+        pytest.param([1, True], "must contain finite real", id="int-bool"),
+        pytest.param(
+            [1.5, np.bool_(True)], "must contain finite real", id="np-bool"
+        ),
+        pytest.param(
+            np.array([1.5, True], dtype=object),
+            "must contain finite real",
+            id="object-array-bool",
+        ),
+        pytest.param(
+            np.array([], dtype=bool), "must contain finite real", id="no-bools"
+        ),
+        pytest.param(
+            np.array([], dtype="U1"), "must contain finite real", id="no-strs"
+        ),
         pytest.param([1j], "must contain finite real", id="complex"),
         pytest.param(["1"], "must contain finite real", id="str"),
         pytest.param([None], "must contain finite real", id="none"),
+        pytest.param(
+            [2**53 + 1], "has an integer that float64 cannot", id="inexact-list"
+        ),
+        pytest.param(
+            [1.5, 2**53 + 1],
+            "has an integer that float64 cannot",
+            id="inexact-beside-float",
+        ),
+        pytest.param(
+            [1.5, np.int64(2**53 + 1)],
+            "has an integer that float64 cannot",
+            id="inexact-np-int-beside-float",
+        ),
+        pytest.param(
+            np.array([0, -(2**53) - 1]),
+            "has an integer that float64 cannot",
+            id="inexact-arr",
+        ),
+        pytest.param(
+            np.array([2**64 - 1], dtype=np.uint64),
+            "has an integer that float64 cannot",
+            id="inexact-uint64",
+        ),
+        pytest.param(
+            np.array([2**70 + 1], dtype=object),
+            "has an integer that float64 cannot",
+            id="inexact-object",
+        ),
+        pytest.param(
+            np.ma.array([1.0, 999.0], mask=[False, True]),
+            "must not have masked values",
+            id="masked",
+        ),
         pytest.param(1.0, "must be a one-dimensional", id="scalar"),
         pytest.param([[1.0]], "must be a one-dimensional", id="2d"),
         pytest.param(RAGGED, "must be a numerical array", id="ragged"),
@@ -275,13 +365,27 @@ def test_finite_intervals_accept_empty_as_zero_by_two(values):
     assert got.shape == (0, 2)
 
 
-def test_finite_intervals_readonly_returns_owned_copy():
-    values = np.array([[0.0, 1.0], [2.0, 3.0]])
+@pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int64, object])
+def test_finite_intervals_readonly_returns_owned_copy(dtype):
+    values = np.array([[0, 1], [2, 3]], dtype=dtype)
     got = finite_intervals(values, name="intervals", readonly=True)
-    np.testing.assert_array_equal(got, values)
+    np.testing.assert_array_equal(got, [[0.0, 1.0], [2.0, 3.0]])
+    assert got.dtype == np.float64
     assert not got.flags.writeable
     assert not np.shares_memory(got, values)
     assert values.flags.writeable
+
+
+def test_finite_intervals_readonly_from_list():
+    got = finite_intervals([[0.0, 1.0]], name="intervals", readonly=True)
+    np.testing.assert_array_equal(got, [[0.0, 1.0]])
+    assert not got.flags.writeable
+
+
+@pytest.mark.parametrize("validator", [integer_vector, finite_vector])
+def test_vector_of_the_returned_dtype_is_not_copied(validator):
+    values = validator([3, 1, 3], name="values")
+    assert validator(values, name="values") is values
 
 
 @pytest.mark.parametrize(
@@ -301,6 +405,24 @@ def test_finite_intervals_readonly_returns_owned_copy():
         pytest.param([[0, np.inf]], "must contain only finite", id="inf"),
         pytest.param([[np.nan, 1]], "must contain only finite", id="nan"),
         pytest.param([[False, True]], "must contain finite real", id="bool"),
+        pytest.param(
+            [[False, 1.5]], "must contain finite real", id="bool-float"
+        ),
+        pytest.param(
+            np.empty((0, 2), dtype="U1"),
+            "must contain finite real",
+            id="no-strs",
+        ),
+        pytest.param(
+            np.array([[1765000000000000001, 1765000000000000003]]),
+            "has an integer that float64 cannot",
+            id="inexact-nanoseconds",
+        ),
+        pytest.param(
+            np.ma.array([[0.0, 1.0]], mask=[[False, True]]),
+            "must not have masked values",
+            id="masked",
+        ),
         pytest.param([[0j, 1]], "must contain finite real", id="complex"),
         pytest.param([["0", "1"]], "must contain finite real", id="str"),
         pytest.param(RAGGED, "must be a numerical array", id="ragged"),
