@@ -407,7 +407,8 @@ class DockerMySQLManager:
 
             if remove:
                 # The MySQL image declares a volume; v=True removes it with the
-                # container. A vol_dir bind mount is not a volume and stays.
+                # container. It does not touch a vol_dir bind mount, which is
+                # cleared below.
                 self.container.remove(v=True)
                 logline += " and removed"
 
