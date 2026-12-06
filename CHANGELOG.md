@@ -82,6 +82,25 @@ info = (
 rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 ```
 
+#### `Merge.fetch_nwb` Requires `multi_source=True` Across Sources (#1715)
+
+`Merge.fetch_nwb` no longer has a `disable_warning` argument, so
+`return_merge_ids` and `log_export` move one position: pass them by keyword. A
+restriction that spans more than one source part now raises a `ValueError`
+naming the sources, unless `multi_source=True` is passed. Before, it raised an
+unclear `Found N potential parents`, so no working cross-source call changes. A
+dict key that no source has raises a `ValueError`. An empty list as the
+restriction selects no rows; before, it meant no restriction. The table's own
+restriction (`Merge & x`) always applies with the argument.
+
+```python
+# OLD: the third positional argument was disable_warning
+nwbs, ids = LFPOutput().fetch_nwb(key, False, False, True)
+
+# NEW: pass the options by keyword
+nwbs, ids = LFPOutput().fetch_nwb(key, return_merge_ids=True)
+```
+
 ### Documentation
 
 - Add LFP artifact detection to the LFP notebook #1641
@@ -141,6 +160,12 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
+- Implement `multi_source` in `Merge.fetch_nwb`; `return_merge_ids` pairs each
+    file with its own merge id. A restriction may name master columns, source
+    table attributes or both, as a dict, list, string or table, and the table's
+    own restriction always applies. A source that lacks a named attribute is
+    reported in a warning. During export, it logs only the merge rows it
+    returned #1715
 
 ### Pipelines
 
@@ -181,6 +206,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     - Split recording and artifact restrictions in merge-id lookup #1678
     - `SpikeSorting.get_sorting` returns a valid zero-unit sorting when no spikes
         #1678
+    - `SortedSpikesGroup`, `UnitAnnotation.fetch_unit_spikes` and
+        `SpikeSortingOutput.get_spike_times` fetch across source parts #1715
 
 ## [0.6.0] (Sep 1st 2026)
 

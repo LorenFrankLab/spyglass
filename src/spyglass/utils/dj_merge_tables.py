@@ -1,13 +1,17 @@
 import re
-from inspect import getmodule
+from collections.abc import Mapping
+from inspect import getmodule, isclass
 from itertools import chain as iter_chain
 from pprint import pprint
 from time import time
 from typing import List, Union
 
 import datajoint as dj
-from datajoint.condition import make_condition
+import numpy as np
+import pandas as pd
+from datajoint.condition import extract_column_names, make_condition
 from datajoint.errors import DataJointError
+from datajoint.expression import QueryExpression
 from datajoint.preview import repr_html
 from datajoint.utils import from_camel_case, get_master, to_camel_case
 from IPython.core.display import HTML
@@ -87,6 +91,215 @@ class Merge(ExportMixin, dj.Manual):
         if not isinstance(part, str):
             part = part.table_name
         return to_camel_case(part.split("__")[-1].strip("`"))
+
+    @staticmethod
+    def _plain_restriction(restriction):
+        """Convert a restriction to the forms the routing helpers read.
+
+        Parameters
+        ----------
+        restriction : dict, str, bool, list, dj.AndList, dj.Not, or table
+            A restriction. A record, array, dataframe, tuple or query is
+            also read; ``dj.Top``, sets and generators are not.
+
+        Returns
+        -------
+        dict, str, bool, query, list, dj.AndList, or dj.Not
+            The same restriction, with a mapping or record as a dict, and an
+            array or dataframe as a list of dicts. A table or query that
+            holds ``merge_id`` is projected to it. Any other table or query
+            is read as its primary keys, a list of dicts, so that it selects
+            the same rows as its keys do. Matching on whichever attributes a
+            source shares with it (often only ``nwb_file_name``) would not
+            identify rows.
+
+        Raises
+        ------
+        TypeError
+            If the restriction has any other type, so that no clause
+            reaches DataJoint without being checked against each source.
+        """
+        plain = Merge._plain_restriction
+        if isinstance(restriction, (bool, str)):
+            return restriction
+        if isclass(restriction) and issubclass(restriction, QueryExpression):
+            restriction = restriction()
+        if isinstance(restriction, QueryExpression):
+            if RESERVED_PRIMARY_KEY not in restriction.heading.names:
+                # This read is not part of an export
+                unlogged = (
+                    {"log_export": False}
+                    if isinstance(restriction, ExportMixin)
+                    else {}
+                )
+                return restriction.fetch("KEY", **unlogged)
+            # Keep merge_id where it is a secondary attribute
+            return dj.U(RESERVED_PRIMARY_KEY) & restriction
+        if isinstance(restriction, dj.Not):
+            return dj.Not(plain(restriction.restriction))
+        if isinstance(restriction, Mapping):
+            return dict(restriction)
+        if isinstance(restriction, np.void):
+            return dict(zip(restriction.dtype.names, restriction.tolist()))
+        if isinstance(restriction, pd.DataFrame):
+            if any(name is not None for name in restriction.index.names):
+                restriction = restriction.reset_index()  # keys of a frame
+            restriction = restriction.to_dict("records")
+        if isinstance(restriction, dj.AndList):
+            return dj.AndList(plain(sub) for sub in restriction)
+        if isinstance(restriction, (list, tuple, np.ndarray)):
+            return [plain(sub) for sub in restriction]
+        hint = (
+            " Apply dj.Top to the table, not as an argument."
+            if isinstance(restriction, dj.Top)
+            else ""
+        )
+        raise TypeError(
+            f"Unsupported restriction type {type(restriction).__name__}.{hint}"
+        )
+
+    @staticmethod
+    def _restriction_attrs(restriction, known_attrs: set = None) -> set:
+        """Attribute names the dict and string clauses of a restriction use.
+
+        Parameters
+        ----------
+        restriction : dict, str, bool, query, list, dj.AndList, or dj.Not
+            A restriction from ``_plain_restriction``.
+        known_attrs : set, optional
+            Attribute names of the master and every source. A string is
+            read for these names only, because its other words can be SQL
+            (``true``, ``regexp``). Default None: strings are not read.
+
+        Returns
+        -------
+        set
+            Keys of every dict, and the known attributes every string names.
+        """
+        if isinstance(restriction, dj.Not):
+            return Merge._restriction_attrs(
+                restriction.restriction, known_attrs
+            )
+        if isinstance(restriction, dict):
+            return set(restriction)
+        if isinstance(restriction, str) and known_attrs is not None:
+            return extract_column_names(restriction) & known_attrs
+        if isinstance(restriction, list):  # AndList is a list
+            return set().union(
+                *(
+                    Merge._restriction_attrs(sub, known_attrs)
+                    for sub in restriction
+                )
+            )
+        return set()
+
+    @staticmethod
+    def _restriction_strings(restriction) -> list:
+        """The string clauses of a restriction from ``_plain_restriction``."""
+        if isinstance(restriction, dj.Not):
+            return Merge._restriction_strings(restriction.restriction)
+        if isinstance(restriction, str):
+            return [restriction]
+        if isinstance(restriction, list):  # AndList is a list
+            return [
+                string
+                for sub in restriction
+                for string in Merge._restriction_strings(sub)
+            ]
+        return []
+
+    @staticmethod
+    def _master_clauses(restriction, master_attrs: set):
+        """Keep the master columns of a restriction's dict clauses.
+
+        The result selects at least the master rows the restriction can
+        match, so it can narrow the master before the source joins.
+
+        Parameters
+        ----------
+        restriction : dict, str, bool, query, list, dj.AndList, or dj.Not
+            A restriction from ``_plain_restriction``.
+        master_attrs : set
+            Attribute names of the merge master.
+
+        Returns
+        -------
+        dict, list, dj.AndList, or bool
+            Dicts cut down to their master columns, in the same AND / OR
+            structure. Any other clause becomes ``True``.
+        """
+        if isinstance(restriction, dict):
+            return {k: v for k, v in restriction.items() if k in master_attrs}
+        if isinstance(restriction, list):  # AndList is a list
+            return type(restriction)(
+                Merge._master_clauses(sub, master_attrs) for sub in restriction
+            )
+        return True
+
+    @staticmethod
+    def _negated(restriction):
+        """Negate a restriction.
+
+        DataJoint 0.14 compiles the negation of an AND, written as an
+        ``AndList`` or as a dict with several keys, to ``NOT (a) AND (b)``.
+        So an AND is negated as the OR of its negated clauses.
+        """
+        if isinstance(restriction, dj.AndList):
+            return [Merge._negated(sub) for sub in restriction]
+        if isinstance(restriction, dict) and len(restriction) > 1:
+            return [dj.Not({k: v}) for k, v in restriction.items()]
+        return dj.Not(restriction)
+
+    @staticmethod
+    def _applicable_restriction(
+        restriction, valid_attrs: set, known_attrs: set, missing: set
+    ):
+        """Rewrite a restriction for one source's ``master * part * parent``.
+
+        A clause that names an attribute the source lacks becomes ``False``.
+        Sent as written, DataJoint would ignore a dict key (and match every
+        row of that source) and raise on a string.
+
+        Parameters
+        ----------
+        restriction : dict, str, bool, query, list, dj.AndList, or dj.Not
+            A restriction from ``_plain_restriction``.
+        valid_attrs : set
+            Attribute names of this source's join (master columns plus the
+            parent's heading).
+        known_attrs : set
+            Attribute names of the master and every source.
+        missing : set
+            Updated in place with the attributes this source lacks.
+
+        Returns
+        -------
+        dict, str, bool, query, list, dj.AndList, or dj.Not
+            The restriction, with ``False`` in place of each dict or string
+            that names an attribute the join lacks. A string is one clause,
+            so an OR written inside a string must name only attributes of
+            one source. A query holds only ``merge_id`` and always applies.
+        """
+        if isinstance(restriction, dj.Not):
+            return Merge._negated(
+                Merge._applicable_restriction(
+                    restriction.restriction, valid_attrs, known_attrs, missing
+                )
+            )
+        if isinstance(restriction, (dict, str)):
+            absent = (
+                Merge._restriction_attrs(restriction, known_attrs) - valid_attrs
+            )
+            missing.update(absent)
+            return False if absent else restriction
+        if isinstance(restriction, list):  # AndList is a list
+            return type(restriction)(
+                Merge._applicable_restriction(
+                    sub, valid_attrs, known_attrs, missing
+                )
+                for sub in restriction
+            )
+        return restriction
 
     def get_source_from_key(self, key: dict) -> str:
         """Return the source of a given key"""
@@ -504,69 +717,146 @@ class Merge(ExportMixin, dj.Manual):
         for part_parent in part_parents:
             super().delete(part_parent, **kwargs)
 
-    def _restricted_sources(self, restriction: str = None):
+    def _restricted_sources(self, restriction=None, warn: bool = True):
         """Yield each source table restricted to this merge's entries.
 
         Shared by ``fetch_nwb`` and ``close_nwb`` so the two resolve to the
-        same tables and rows; a release that resolved differently would leave
-        the fetched files held.
+        same rows: a release has to reach the source table that holds the
+        NWB file reference, as the fetch did.
+
+        Each source is resolved on its own ``master * part * parent`` join,
+        so a restriction may name master columns, attributes of a source
+        table, or both. Attributes of tables upstream of a source are not
+        in the join.
 
         Parameters
         ----------
-        restriction : str, optional
-            Restriction to apply to parents. Default: the table's own.
+        restriction : dict, list, str, dj.AndList, dj.Not, or query, optional
+            Applied together with the table's own restriction. Default
+            None: the table's own restriction alone.
+        warn : bool, optional
+            Log a warning for each source that has candidate rows but lacks
+            an attribute the restriction names. Default True.
 
         Yields
         ------
-        tuple
-            The restricted source table, and the merge keys it came from.
+        tuple of (dj.Table, dict)
+            The source (parent) table restricted to the matching rows, and
+            a dict that maps each row's primary-key values, as a tuple in
+            ``primary_key`` order, to its ``merge_id``.
+
+        Raises
+        ------
+        ValueError
+            If a dict clause names an attribute no source has, or a selected
+            row's source table has no class.
+        TypeError
+            If the restriction is a ``dj.Top`` or another unreadable type.
         """
         if isinstance(self, dict):
             raise ValueError("Try replacing Merge.method with Merge().method")
-        restriction = restriction or self.restriction or True
-        merge_restriction = self.extract_merge_id(restriction)
-
-        sources = set(
-            (self & merge_restriction).fetch(
-                self._reserved_sk, log_export=False
-            )
+        # The joins below carry the table's own restriction
+        restriction = self._plain_restriction(
+            True if restriction is None else restriction
         )
-        for source in sources:
-            source_restr = (
-                self
-                & dj.AndList([{self._reserved_sk: source}, merge_restriction])
-            ).fetch("KEY", log_export=False)
-            yield (
-                (self & source_restr).merge_restrict_class(
-                    restriction,
-                    permit_multiple_rows=True,
-                    add_invalid_restrict=False,
-                ),
-                source_restr,
+        master_attrs = set(self.heading.names)
+        # DataJoint's restrict: these steps are not logged, and narrowing by
+        # nothing is not a user mistake to warn about
+        master = self
+        if self._top:  # a join drops dj.Top, so select its rows first
+            master = QueryExpression.restrict(
+                self.__class__(), self.fetch("KEY", log_export=False)
+            )
+        # Narrow by merge_id / source first, so each join below is small
+        master = QueryExpression.restrict(
+            master, self._master_clauses(restriction, master_attrs)
+        )
+
+        parents = self.source_class_dict
+        dict_keys = self._restriction_attrs(restriction)
+        words = extract_column_names(
+            " ".join(self._restriction_strings(restriction))
+        )
+        known_attrs = master_attrs
+        if (dict_keys | words) - master_attrs:  # else no source heading needed
+            known_attrs = master_attrs.union(
+                *(parent.heading.names for parent in parents.values())
+            )
+        if unknown := dict_keys - known_attrs:
+            raise ValueError(
+                f"Restriction names attribute(s) {sorted(unknown)} that no "
+                f"source of {self.camel_name} has."
             )
 
-    def close_nwb(self, restriction: str = None) -> None:
+        # Only the sources that still have candidate rows
+        sources = (dj.U(self._reserved_sk) & master).fetch(
+            self._reserved_sk, log_export=False
+        )
+        for source in sorted(sources):
+            part = getattr(self, source)()
+            if source in parents:
+                # One instance: attribute access on a table class makes more
+                parent = parents[source]()
+            else:  # the stored table, to see whether its rows are selected
+                parent = next(
+                    table
+                    for table in part.parents(as_objects=True)
+                    if table.full_table_name != self.full_table_name
+                )
+            parent_pk = parent.primary_key
+            joined = master.join(part, log_export=False) * parent
+            missing = set()
+            applicable = self._applicable_restriction(
+                restriction, set(joined.heading.names), known_attrs, missing
+            )
+            if warn and missing:
+                logger.warning(
+                    f"{self.camel_name}: source {source} has no attribute(s) "
+                    f"{sorted(missing)}. Clauses that name them match none "
+                    "of its rows. Attributes of tables upstream of a source "
+                    "cannot be used here."
+                )
+            rows = (joined & applicable).fetch(
+                self._reserved_pk, *parent_pk, as_dict=True
+            )
+            if not rows:
+                continue
+            if source not in parents:
+                raise ValueError(
+                    f"No source class found for {source}. Import the source "
+                    f"table in the module that defines {self.camel_name}."
+                )
+            parent_keys = [{k: row[k] for k in parent_pk} for row in rows]
+            merge_ids = {
+                tuple(key.values()): row[self._reserved_pk]
+                for key, row in zip(parent_keys, rows)
+            }
+            yield parent & parent_keys, merge_ids
+
+    def close_nwb(self, restriction=None) -> None:
         """Release the NWB file holds that ``fetch_nwb`` took on the sources.
 
-        A merge master has no NWB foreign key of its own, so release has to
-        follow the source table the fetch read from.
+        ``fetch_nwb`` reads through the source tables, so the release has to
+        go to those same tables.
 
         Parameters
         ----------
-        restriction : str, optional
-            Restriction to apply to parents before releasing. Default: the
-            table's own restriction, matching ``fetch_nwb``.
+        restriction : dict, list, str, dj.AndList, dj.Not, or query, optional
+            The restriction given to ``fetch_nwb``. It is applied together
+            with the table's own restriction. Default None.
         """
-        for source_table, _ in self._restricted_sources(restriction):
+        # fetch_nwb already warned about sources that lack an attribute
+        for source_table, _ in self._restricted_sources(
+            restriction, warn=False
+        ):
             source_table.close_nwb()
 
     def fetch_nwb(
         self,
-        restriction: str = None,
-        multi_source=False,
-        disable_warning=False,
-        return_merge_ids=False,
-        log_export=True,
+        restriction=None,
+        multi_source: bool = False,
+        return_merge_ids: bool = False,
+        log_export: bool = True,
         *attrs,
         **kwargs,
     ):
@@ -577,35 +867,74 @@ class Merge(ExportMixin, dj.Manual):
 
         Parameters
         ----------
-        restriction: str, optional
-            Restriction to apply to parents before running fetch. Default True.
+        restriction: dict, list, str, dj.AndList, dj.Not, or query, optional
+            Restriction on the master columns (``merge_id``, ``source``) or on
+            attributes of the source tables, applied together with the
+            table's own restriction. Default None. Pass source attributes
+            (e.g. ``{"sorting_id": sorting_id}``) here; ``Merge &
+            {source_attr: value}`` drops them and selects every row.
+
+            Only a source table's own attributes can be used. A source that
+            lacks a named attribute matches none of its rows for that
+            clause, and a warning names it. For attributes of upstream
+            tables, first find the merge ids (for example with
+            ``SpikeSortingOutput.get_restricted_merge_ids``).
+
+            A string is one clause: write an OR across sources as a list of
+            dicts. A table that holds ``merge_id`` restricts by it; any
+            other table is read as its primary keys.
         multi_source: bool
-            Return from multiple parents. Default False.
+            Default False. Allow the restriction to span more than one source
+            part type; if False, a multi-source restriction raises.
         return_merge_ids: bool
             Default False. Return merge_ids with nwb files.
         log_export: bool
-            Default True. During export, log this fetch an export event.
+            Default True. During export, log the fetched merge entries. The
+            source tables log their own rows either way.
+
+        Returns
+        -------
+        list of dict, or tuple of (list of dict, list)
+            One dict per source row, with its NWB objects. With
+            ``return_merge_ids``, also the ``merge_id`` of each row, in the
+            same order.
+
+        Raises
+        ------
+        ValueError
+            If the restriction spans sources and ``multi_source`` is False,
+            a dict clause names an attribute no source has, or a selected
+            row's source table has no class.
+        TypeError
+            If the restriction is a ``dj.Top`` or another unreadable type.
 
         Notes
         -----
         Nwb files not strictly returned in same order as self
         """
+        sources = list(self._restricted_sources(restriction))
+        if len(sources) > 1 and not multi_source:
+            names = sorted(table.camel_name for table, _ in sources)
+            raise ValueError(
+                f"Merge.fetch_nwb: restriction spans {len(names)} sources "
+                f"({names}). Restrict to a single source, or pass "
+                "multi_source=True to fetch across all of them."
+            )
+
         nwb_list = []
         merge_ids = []
-        for source_table, source_restr in self._restricted_sources(restriction):
-            nwb_list.extend(source_table.fetch_nwb())
-            if return_merge_ids:
-                merge_ids.extend(
-                    [
-                        (
-                            self
-                            & dj.AndList(
-                                [self._merge_restrict_parts(file), source_restr]
-                            )
-                        ).fetch1(self._reserved_pk)
-                        for file in nwb_list
-                    ]
-                )
+        for source_table, source_merge_ids in sources:
+            source_nwb = source_table.fetch_nwb()
+            source_pk = source_table.primary_key
+            nwb_list.extend(source_nwb)
+            merge_ids.extend(
+                source_merge_ids[tuple(file[k] for k in source_pk)]
+                for file in source_nwb
+            )
+        if log_export and self.export_id and merge_ids:
+            self._log_fetch(
+                restriction=[{self._reserved_pk: i} for i in merge_ids]
+            )
         if return_merge_ids:
             return nwb_list, merge_ids
         return nwb_list

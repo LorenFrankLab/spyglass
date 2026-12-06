@@ -111,8 +111,9 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
             {"merge_id": merge_id}
             for merge_id in list(set(self.fetch("spikesorting_merge_id")))
         ]
+        # Annotations may span sources (e.g. CurationV1 and ImportedSpikeSorting).
         nwb_file_list, merge_ids = (SpikeSortingOutput & merge_keys).fetch_nwb(
-            return_merge_ids=True
+            return_merge_ids=True, multi_source=True
         )
 
         spikes = []

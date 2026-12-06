@@ -126,6 +126,17 @@ These mixins form a dependency chain for NWB file fetching and export logging:
 - Handles copy-to-common for custom AnalysisNwbfile tables
 - See [Export Guide](../Features/Export.md)
 
+**Merge restriction routing** (`dj_merge_tables.py`,
+`Merge._restricted_sources`)
+
+`Merge.fetch_nwb` and `Merge.close_nwb` share `_restricted_sources`, so a
+release resolves the same rows the fetch held. It resolves each source on its
+own `master * part * parent` join. `_plain_restriction` first converts the
+restriction to plain forms. `_applicable_restriction` then replaces each clause
+that names an attribute a source lacks with `False`, because DataJoint would
+ignore such a dict key and match every row. The docstrings of these two helpers
+give the rule for each restriction form.
+
 \*\**IngestionMixin* (`mixins/ingestion.py`)
 
 - Defines a protocol for populating table entries from the raw nwb file
