@@ -25,12 +25,11 @@ def test_selects_by_true_id_not_position():
 def test_raises_actionable_error_on_missing_id():
     """A missing id raises a ValueError naming the valid ids."""
     mapping = {2: "spikes_2", 4: "spikes_4"}
-    with pytest.raises(ValueError, match="not a unit id"):
+    with pytest.raises(
+        ValueError,
+        match=r"(?s)not a unit id.*valid unit ids.*\[2, 4\].*positional",
+    ):
         spikes_for_requested_units(mapping, [3], merge_id="abc")
-    with pytest.raises(ValueError, match=r"valid unit ids.*\[2, 4\]"):
-        spikes_for_requested_units(mapping, [0], merge_id="abc")
-    with pytest.raises(ValueError, match="positional"):
-        spikes_for_requested_units(mapping, [0], merge_id="abc")
 
 
 def test_numpy_and_python_ids_interchangeable():

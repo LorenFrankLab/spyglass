@@ -122,3 +122,20 @@ def drop_annotation_tables(schema):
     dj.logger.setLevel("ERROR")
     schema.drop(force=True)
     dj.logger.setLevel(previous_level)
+
+
+def clear_annotation_tables(table):
+    """Delete every row of an annotation table, its part and its marker."""
+    table._positional_id_migration_table.delete_quick()
+    table.Annotation.delete_quick()
+    table.delete_quick()
+
+
+def stored_unit_ids(table, merge_id):
+    """Return the stored unit ids of one merge, sorted."""
+    return sorted(
+        int(unit_id)
+        for unit_id in (table & {"spikesorting_merge_id": merge_id}).fetch(
+            "unit_id"
+        )
+    )

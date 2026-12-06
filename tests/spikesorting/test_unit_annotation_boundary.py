@@ -14,8 +14,8 @@ import pytest
 
 from tests.spikesorting._annotation_fixtures import (
     FakeSpikeSortingOutput,
-    drop_annotation_tables,
-    make_annotation_tables,
+    clear_annotation_tables,
+    stored_unit_ids,
 )
 
 pytestmark = pytest.mark.integration
@@ -53,28 +53,6 @@ def _count_nwb_reads(monkeypatch):
         FakeSpikeSortingOutput, "fetch_nwb", _counting_fetch_nwb
     )
     return reads
-
-
-def _unit_ids(table, merge_id):
-    """Return the stored unit ids of one merge, sorted."""
-    return sorted(
-        int(unit_id)
-        for unit_id in (table & {"spikesorting_merge_id": merge_id}).fetch(
-            "unit_id"
-        )
-    )
-
-
-@pytest.fixture(scope="module")
-def annotation_table(dj_conn):
-    """Create an isolated table using the production annotation methods."""
-    table, schema = make_annotation_tables(
-        dj_conn, "test_unit_annotation_boundary"
-    )
-
-    yield table
-
-    drop_annotation_tables(schema)
 
 
 @pytest.fixture
@@ -127,9 +105,7 @@ def annotation_case(annotation_table, monkeypatch):
         "payloads": payloads,
     }
 
-    annotation_table._positional_id_migration_table.delete_quick()
-    annotation_table.Annotation.delete_quick()
-    annotation_table.delete_quick()
+    clear_annotation_tables(annotation_table)
 
 
 @pytest.mark.parametrize("true_ids", [[2, 3, 4], [1, 2, 0]])
@@ -211,7 +187,7 @@ def test_add_annotation_refuses_unmigrated_sparse_merge(annotation_case):
         table().add_annotation(key)
 
     assert not (table.Annotation & key)
-    assert _unit_ids(table, case["sparse_id"]) == POSITIONAL_IDS
+    assert stored_unit_ids(table, case["sparse_id"]) == POSITIONAL_IDS
 
 
 def test_restricted_instance_refuses_unmigrated_sparse_merge(annotation_case):
@@ -229,7 +205,7 @@ def test_restricted_instance_refuses_unmigrated_sparse_merge(annotation_case):
         )
 
     assert not (case["marker"] & sparse)
-    assert _unit_ids(table, case["sparse_id"]) == POSITIONAL_IDS
+    assert stored_unit_ids(table, case["sparse_id"]) == POSITIONAL_IDS
 
 
 def test_add_annotation_marks_first_write(annotation_case):
@@ -244,11 +220,12 @@ def test_add_annotation_marks_first_write(annotation_case):
     # four-unit namespace and the migration would refuse to run at all.
     plan = table.migrate_positional_unit_ids(dry_run=False)
     assert plan.get(case["fresh_id"], {}) == {}
-    assert _unit_ids(table, case["fresh_id"]) == [5]
+    assert stored_unit_ids(table, case["fresh_id"]) == [5]
 
 
-def _unmigrated_sparse_blocks_writes(case):
+def test_unmigrated_sparse_blocks_writes(annotation_case):
     """Positional rows refuse a write and stay listed as needing migration."""
+    case = annotation_case
     table = case["table"]
     sparse = {"spikesorting_merge_id": case["sparse_id"]}
 
@@ -262,15 +239,16 @@ def _unmigrated_sparse_blocks_writes(case):
     assert audit["stored_unit_ids"].tolist() == [POSITIONAL_IDS]
 
 
-def _migrated_sparse_accepts_writes(case):
+def test_migrated_sparse_accepts_writes(annotation_case):
     """After migration the rows carry true ids and new writes land."""
+    case = annotation_case
     table = case["table"]
     sparse = {"spikesorting_merge_id": case["sparse_id"]}
     new_key = {**sparse, "unit_id": 2, "annotation": "post-migration"}
 
     plan = table.migrate_positional_unit_ids(dry_run=False)
     assert plan == {case["sparse_id"]: {1: 2, 2: 5, 3: 7}}
-    assert _unit_ids(table, case["sparse_id"]) == SPARSE_TRUE_IDS
+    assert stored_unit_ids(table, case["sparse_id"]) == SPARSE_TRUE_IDS
 
     table().add_annotation(new_key)
     assert (table.Annotation & new_key).fetch1("annotation") == (
@@ -279,11 +257,12 @@ def _migrated_sparse_accepts_writes(case):
 
     assert table.migrate_positional_unit_ids(dry_run=False) == {}
     assert (table.Annotation & new_key).fetch1("unit_id") == 2
-    assert _unit_ids(table, case["sparse_id"]) == SPARSE_TRUE_IDS
+    assert stored_unit_ids(table, case["sparse_id"]) == SPARSE_TRUE_IDS
 
 
-def _fresh_merge_needs_no_migration(case):
+def test_fresh_merge_needs_no_migration(annotation_case):
     """A merge first annotated under true ids is left alone by migration."""
+    case = annotation_case
     table = case["table"]
     fresh = {"spikesorting_merge_id": case["fresh_id"]}
 
@@ -292,11 +271,12 @@ def _fresh_merge_needs_no_migration(case):
     assert table.audit_positional_unit_ids(merge_ids=[case["fresh_id"]]).empty
     plan = table.migrate_positional_unit_ids(dry_run=False)
     assert case["fresh_id"] not in plan
-    assert _unit_ids(table, case["fresh_id"]) == [7]
+    assert stored_unit_ids(table, case["fresh_id"]) == [7]
 
 
-def _failed_first_write_rolls_back(case):
+def test_failed_first_write_rolls_back(annotation_case):
     """A failed first write leaves neither a marker nor a master row."""
+    case = annotation_case
     table = case["table"]
     fresh = {"spikesorting_merge_id": case["fresh_id"]}
 
@@ -308,19 +288,6 @@ def _failed_first_write_rolls_back(case):
 
     assert not (case["marker"] & fresh)
     assert not (table & fresh)
-
-
-SCENARIOS = {
-    "unmigrated_sparse_blocks_writes": _unmigrated_sparse_blocks_writes,
-    "migrated_sparse_accepts_writes": _migrated_sparse_accepts_writes,
-    "fresh_merge_needs_no_migration": _fresh_merge_needs_no_migration,
-    "failed_first_write_rolls_back": _failed_first_write_rolls_back,
-}
-
-
-@pytest.mark.parametrize("scenario", list(SCENARIOS))
-def test_annotation_state_transitions(scenario, annotation_case):
-    SCENARIOS[scenario](annotation_case)
 
 
 def test_dense_namespace_accepts_write_and_is_marked(
@@ -362,7 +329,7 @@ def test_batch_annotation_writes_inside_caller_transaction(annotation_case):
         table().add_annotation({**fresh, "unit_id": 7, "annotation": "two"})
 
     assert (case["marker"] & fresh).fetch1("migration_version") == 1
-    assert _unit_ids(table, case["fresh_id"]) == [5, 7]
+    assert stored_unit_ids(table, case["fresh_id"]) == [5, 7]
     assert sorted((table.Annotation & fresh).fetch("annotation")) == [
         "one",
         "two",

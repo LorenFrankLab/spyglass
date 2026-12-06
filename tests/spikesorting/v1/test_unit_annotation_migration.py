@@ -7,23 +7,11 @@ import pytest
 
 from tests.spikesorting._annotation_fixtures import (
     FakeSpikeSortingOutput,
-    drop_annotation_tables,
-    make_annotation_tables,
+    clear_annotation_tables,
+    stored_unit_ids,
 )
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.fixture(scope="module")
-def annotation_table(dj_conn):
-    """Create an isolated table using the production migration methods."""
-    table, schema = make_annotation_tables(
-        dj_conn, "test_unit_annotation_migration"
-    )
-
-    yield table
-
-    drop_annotation_tables(schema)
 
 
 @pytest.fixture
@@ -69,9 +57,7 @@ def annotation_case(annotation_table, monkeypatch):
         "payloads": payloads,
     }
 
-    annotation_table._positional_id_migration_table.delete_quick()
-    annotation_table.Annotation.delete_quick()
-    annotation_table.delete_quick()
+    clear_annotation_tables(annotation_table)
 
 
 def _fetch_rows(relation):
@@ -132,16 +118,8 @@ def test_apply_rewrites_ids_and_preserves_payload(annotation_case):
     plan = table.migrate_positional_unit_ids(dry_run=False)
 
     assert plan == {case["sparse_id"]: {0: 2, 1: 3, 2: 4, 3: 10}}
-    assert sorted(
-        int(unit_id)
-        for unit_id in (table & sparse_restriction).fetch("unit_id")
-    ) == [2, 3, 4, 10]
-    assert sorted(
-        int(unit_id)
-        for unit_id in (
-            table & {"spikesorting_merge_id": case["dense_id"]}
-        ).fetch("unit_id")
-    ) == [0, 1, 2, 3]
+    assert stored_unit_ids(table, case["sparse_id"]) == [2, 3, 4, 10]
+    assert stored_unit_ids(table, case["dense_id"]) == [0, 1, 2, 3]
     payload_after = sorted(
         (
             row["annotation"],

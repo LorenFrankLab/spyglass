@@ -16,3 +16,23 @@ def burst_params_key_shared():
     Both v0 and v1 conftest files can import this to avoid duplication.
     """
     yield dict(burst_params_name="default")
+
+
+@pytest.fixture(scope="module")
+def annotation_table(request, dj_conn):
+    """Isolated annotation table using the production UnitAnnotation methods.
+
+    Each test module gets its own schema, named after the module.
+    """
+    from tests.spikesorting._annotation_fixtures import (
+        drop_annotation_tables,
+        make_annotation_tables,
+    )
+
+    table, schema = make_annotation_tables(
+        dj_conn, request.module.__name__.rsplit(".", 1)[-1]
+    )
+
+    yield table
+
+    drop_annotation_tables(schema)
