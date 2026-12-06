@@ -26,8 +26,8 @@ def two_source_merge(dj_conn, mini_dict):
     ``LeafA`` holds rows 0 and 1 (``tag`` "x" and "y"), ``LeafB`` rows 0 and
     1. Every row has ``block`` 0 in its primary key and points at the sample
     raw NWB file, so neither a shared key attribute nor the file tells rows
-    apart. ``Consumer`` holds the merge id of ``a0`` as a secondary
-    attribute. Yields the classes, the file name, and the merge ids as
+    apart. ``Consumer`` holds the merge id of ``a0``, and ``Downstream`` the
+    key of ``LeafA`` row 1, each as secondary attributes. Yields the classes, the file name, and the merge ids as
     ``a0``, ``a1``, ``b0`` and ``b1``.
     """
     from spyglass.common import Nwbfile
@@ -82,7 +82,15 @@ def two_source_merge(dj_conn, mini_dict):
         -> TwoSourceMerge
         """
 
+    class Downstream(SpyglassMixin, dj.Manual):
+        definition = """
+        downstream_id: int
+        ---
+        -> LeafA
+        """
+
     context = {
+        "Downstream": Downstream,
         "Nwbfile": Nwbfile,
         "LeafA": LeafA,
         "LeafB": LeafB,
@@ -94,7 +102,7 @@ def two_source_merge(dj_conn, mini_dict):
     schema = dj.Schema(
         "test_merge_boundary", context=context, connection=dj_conn
     )
-    for table in (LeafA, LeafB, TwoSourceMerge, Consumer):
+    for table in (LeafA, LeafB, TwoSourceMerge, Consumer, Downstream):
         schema(table)
 
     # ``source_class_dict`` looks up parents on the module, so expose them.
@@ -125,11 +133,13 @@ def two_source_merge(dj_conn, mini_dict):
     }
 
     Consumer().insert1({"consumer_id": 0, "merge_id": merge_ids["a0"]})
+    Downstream().insert1({"downstream_id": 0, "block": 0, "leaf_a_id": 1})
 
     yield {
         "Merge": TwoSourceMerge,
         "LeafA": LeafA,
         "Consumer": Consumer,
+        "Downstream": Downstream,
         "nwb_file_name": nwb_file_name,
         **merge_ids,
     }
@@ -218,9 +228,25 @@ ARGUMENT_SELECTIONS = {
         ["a0"],
     ),
     "dataframe of keys": (pd.DataFrame([{"leaf_a_id": 0}]), ["a0"]),
+    "NOT a dict with two keys": (
+        dj.Not({"leaf_a_id": 0, "tag": "y"}),
+        ["a0", "a1", "b0", "b1"],
+    ),
+    "dataframe with the keys in its index": (
+        lambda t: (t["LeafA"] & {"leaf_a_id": 0}).fetch(format="frame"),
+        ["a0"],
+    ),
     "table with the merge id as a secondary attribute": (
         lambda t: t["Consumer"],
         ["a0"],
+    ),
+    "table with a source key as secondary attributes": (
+        lambda t: t["Downstream"],
+        ["a1"],
+    ),
+    "NOT a table with a source key": (
+        lambda t: dj.Not(t["Downstream"]),
+        ["a0", "b0", "b1"],
     ),
     "source table": (lambda t: t["LeafA"] & {"leaf_a_id": 0}, ["a0"]),
     "source table with no rows": (
@@ -308,11 +334,9 @@ def test_fetch_nwb_source_without_class_raises(two_source_merge, monkeypatch):
     """Rows of a source whose table class is not importable raise."""
     t = two_source_merge
     monkeypatch.delattr(sys.modules[__name__], "LeafB")
-    with pytest.raises(
-        ValueError, match=r"No source class found for \['LeafB'\]"
-    ):
+    with pytest.raises(ValueError, match="No source class found for LeafB"):
         t["Merge"]().fetch_nwb(multi_source=True)
-    assert _fetched(t, t["Merge"] & {"source": "LeafA"}) == ["a0", "a1"]
+    assert _fetched(t, t["Merge"](), {"leaf_a_id": 0}) == ["a0"]
 
 
 def test_fetch_nwb_multi_source_raises_without_opt_in(two_source_merge):

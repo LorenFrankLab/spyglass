@@ -89,7 +89,9 @@ that spans more than one source part now raises a `ValueError` naming the
 sources, unless `multi_source=True` is passed. Before, it raised an unclear
 `Found N potential parents`, so no working cross-source call changes. Pass
 `return_merge_ids` and `log_export` by keyword, since their positions moved. A
-restriction that names an attribute no source has raises a `ValueError`.
+restriction that names an attribute no source has raises a `ValueError`. An
+empty list as the restriction selects no rows; before, it meant no restriction.
+The table's own restriction (`Merge & x`) always applies with the argument.
 
 ```python
 # OLD: disable_warning was accepted and ignored

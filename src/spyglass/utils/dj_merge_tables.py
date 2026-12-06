@@ -126,14 +126,20 @@ class Merge(ExportMixin, dj.Manual):
         if isinstance(restriction, np.void):
             return dict(zip(restriction.dtype.names, restriction.tolist()))
         if isinstance(restriction, pd.DataFrame):
+            if any(name is not None for name in restriction.index.names):
+                restriction = restriction.reset_index()  # keys of a frame
             restriction = restriction.to_dict("records")
         if isinstance(restriction, dj.AndList):
             return dj.AndList(plain(sub) for sub in restriction)
         if isinstance(restriction, (list, tuple, np.ndarray)):
             return [plain(sub) for sub in restriction]
+        hint = (
+            " Apply dj.Top to the table, not as an argument."
+            if isinstance(restriction, dj.Top)
+            else ""
+        )
         raise TypeError(
-            f"Unsupported restriction type {type(restriction).__name__}. "
-            "Apply dj.Top to the table, not as an argument."
+            f"Unsupported restriction type {type(restriction).__name__}.{hint}"
         )
 
     @staticmethod
@@ -167,15 +173,18 @@ class Merge(ExportMixin, dj.Manual):
     def _negated(restriction):
         """Negate a restriction.
 
-        DataJoint 0.14 compiles ``Not(AndList([a, b]))`` to ``NOT (a) AND
-        (b)``, so an AND is negated as the OR of its negated clauses.
+        DataJoint 0.14 compiles the negation of an AND, written as an
+        ``AndList`` or as a dict with several keys, to ``NOT (a) AND (b)``.
+        So an AND is negated as the OR of its negated clauses.
         """
         if isinstance(restriction, dj.AndList):
             return [Merge._negated(sub) for sub in restriction]
+        if isinstance(restriction, dict) and len(restriction) > 1:
+            return [dj.Not({k: v}) for k, v in restriction.items()]
         return dj.Not(restriction)
 
     @staticmethod
-    def _applicable_restriction(restriction, valid_attrs: set):
+    def _applicable_restriction(restriction, valid_attrs: set, source_key=()):
         """Rewrite a restriction for one source's ``master * part * parent``.
 
         A clause the source cannot evaluate becomes ``False``. DataJoint
@@ -188,6 +197,8 @@ class Merge(ExportMixin, dj.Manual):
         valid_attrs : set
             Attribute names of this source's join (master columns plus the
             parent's heading).
+        source_key : sequence of str, optional
+            Primary key of the source table.
 
         Returns
         -------
@@ -198,18 +209,19 @@ class Merge(ExportMixin, dj.Manual):
             - a dict or string that names an attribute the join lacks. A
               string is one clause, so an OR written inside a string must
               name only attributes of one source.
-            - a query that has neither ``merge_id`` nor its whole primary
-              key in the join. Sharing part of a key (often
-              ``nwb_file_name``) does not identify rows.
+            - a query that neither holds ``merge_id`` or the whole source
+              key, nor has its own whole primary key in the join. Sharing
+              part of a key (often ``nwb_file_name``) does not identify
+              rows.
 
-            A query is projected to its primary key and ``merge_id``,
-            because DataJoint cannot restrict on an attribute that is
-            secondary on both sides.
+            A query is projected to its primary key, ``merge_id`` and the
+            source key, because DataJoint cannot restrict on an attribute
+            that is secondary on both sides.
         """
         if isinstance(restriction, dj.Not):
             return Merge._negated(
                 Merge._applicable_restriction(
-                    restriction.restriction, valid_attrs
+                    restriction.restriction, valid_attrs, source_key
                 )
             )
         if isinstance(restriction, (dict, str)):
@@ -217,16 +229,22 @@ class Merge(ExportMixin, dj.Manual):
             return restriction if named <= valid_attrs else False
         if isinstance(restriction, list):  # AndList is a list
             return type(restriction)(
-                Merge._applicable_restriction(sub, valid_attrs)
+                Merge._applicable_restriction(sub, valid_attrs, source_key)
                 for sub in restriction
             )
         if isinstance(restriction, QueryExpression):
             heading = restriction.heading
-            has_merge_id = RESERVED_PRIMARY_KEY in heading.names
-            if not has_merge_id and not set(heading.primary_key) <= valid_attrs:
+            row_keys = [[RESERVED_PRIMARY_KEY], source_key]
+            identifies_rows = any(
+                key and set(key) <= set(heading.names) for key in row_keys
+            )
+            if (
+                not identifies_rows
+                and not set(heading.primary_key) <= valid_attrs
+            ):
                 return False
             return restriction.proj(
-                *{RESERVED_PRIMARY_KEY}.intersection(
+                *{RESERVED_PRIMARY_KEY, *source_key}.intersection(
                     heading.secondary_attributes
                 )
             )
@@ -707,25 +725,27 @@ class Merge(ExportMixin, dj.Manual):
 
         # Only the sources this table's own restriction leaves rows for
         sources = set(master.fetch(self._reserved_sk, log_export=False))
-        if missing := sources.difference(parents):
-            raise ValueError(
-                f"No source class found for {sorted(missing)}. Import the "
-                f"source tables in the module that defines {self.camel_name}."
-            )
         for source in sorted(sources):
-            # One instance: attribute access on a table class makes a new one
-            parent = parents[source]()
             joined = master.join(getattr(self, source)(), log_export=False)
-            joined = joined * parent
+            parent_pk = []
+            if source in parents:
+                # One instance: attribute access on a table class makes more
+                parent = parents[source]()
+                parent_pk = parent.primary_key
+                joined = joined * parent
             applicable = self._applicable_restriction(
-                restriction, set(joined.heading.names)
+                restriction, set(joined.heading.names), parent_pk
             )
-            parent_pk = parent.primary_key
             rows = (joined & applicable).fetch(
                 self._reserved_pk, *parent_pk, as_dict=True
             )
             if not rows:
                 continue
+            if source not in parents:
+                raise ValueError(
+                    f"No source class found for {source}. Import the source "
+                    f"table in the module that defines {self.camel_name}."
+                )
             parent_keys = [{k: row[k] for k in parent_pk} for row in rows]
             merge_ids = {
                 tuple(key.values()): row[self._reserved_pk]
