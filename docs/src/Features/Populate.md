@@ -81,12 +81,98 @@ class MyHeavyTable(SpyglassMixin, dj.Computed):
     data.
 3. `make_compute` must not access the database at all.
 4. `make_insert` is the only method that writes to the database.
-5. Each method returns a list; the next method receives those values as
+5. Each method returns a list or tuple; the next method receives those values as
     positional arguments after `key`.
 6. `make_compute` must not return `None`. DataJoint tests the result against
     `None` to decide whether to compute, so a `None` return computes a second
     time — inside the transaction — and then skips `make_insert`. Return `[]`
     when there is nothing to pass along.
+
+### Named results (optional)
+
+A method can return a `NamedTuple` in place of a list. DataJoint still unpacks
+it by position, so the field order must match the next method's parameters after
+`key`. The return site names each value, and the annotation states what the
+method returns:
+
+```python
+from typing import NamedTuple
+
+import datajoint as dj
+import numpy as np
+
+
+class MyTableFetched(NamedTuple):
+    data: np.ndarray
+    params: dict
+
+
+class MyTableComputed(NamedTuple):
+    result: dict
+
+
+class MyTable(SpyglassMixin, dj.Computed):
+    def make_fetch(self, key) -> MyTableFetched:
+        return MyTableFetched(
+            data=(UpstreamTable & key).fetch1("raw_data"),
+            params=(ParameterTable & key).fetch1("params"),
+        )
+
+    def make_compute(self, key, data, params) -> MyTableComputed:
+        return MyTableComputed(result=heavy_analysis(data, params))
+
+    def make_insert(self, key, result):
+        self.insert1(dict(key, **result))
+```
+
+## Files written in `make_compute`
+
+A file `make_compute` writes is on disk before `make_insert` registers it. If
+the populate then fails (the second `make_fetch` differs, or `make_insert`
+raises), the file is left behind with no row. To remove it, define
+`_staged_outputs`, which maps a `make_compute` result to what it wrote:
+
+```python
+from spyglass.utils.mixins.populate import StagedOutputs
+
+
+class MyTable(SpyglassMixin, dj.Computed):
+    def _staged_outputs(self, computed):
+        analysis_file_name, results_path = computed
+        return StagedOutputs(
+            analysis_file_names=(analysis_file_name,),  # AnalysisNwbfile names
+            paths=(results_path,),  # other files or folders
+        )
+```
+
+With a [named result](#named-results-optional), read the fields by name:
+`computed.analysis_file_name`.
+
+Each `StagedOutputs` field is a tuple or list; a bare string or path raises a
+`TypeError`. Only list outputs unique to this attempt: they are deleted if the
+populate does not succeed. Outputs are kept once `make_insert` returns, so a
+failed commit after it, or a killed process, can still leave a file behind.
+
+Outputs are recorded when `make_compute` returns, so files are left behind if
+`_staged_outputs` itself raises. If `make_compute` raises after it wrote a file,
+it must remove that file itself:
+
+```python
+from spyglass.utils.mixins.populate import remove_staged_path
+
+
+def make_compute(self, key, data, params):
+    results_path = new_results_path(key)
+    try:
+        save_results(heavy_analysis(data, params), results_path)
+    except BaseException:
+        remove_staged_path(results_path, context="MyTable.make_compute")
+        raise
+    return [results_path]
+```
+
+A table that defines its own `make` is not covered: the outputs are recorded by
+the `make` that `SpyglassMixin` provides for tri-part tables.
 
 ## `_parallel_make`
 
