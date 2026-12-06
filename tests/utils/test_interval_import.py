@@ -33,6 +33,7 @@ def test_interval_import_needs_no_database():
     proc = subprocess.run(
         [sys.executable, "-c", CHILD_SCRIPT],
         env=dict(os.environ, DJ_HOST="no-db.invalid"),
+        stdin=subprocess.DEVNULL,  # a credential prompt fails, not waits
         capture_output=True,
         text=True,
         timeout=300,
