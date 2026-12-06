@@ -22,45 +22,43 @@ class UnsupportedDirectInsertError(dj.errors.DataJointError, RuntimeError):
     """
 
 
-def _require_guard_before_tier(cls: type, guard: type) -> None:
-    """Raise if a DataJoint tier precedes ``guard`` in ``cls``'s bases.
+class _BeforeTierGuard:
+    """Require a guard to precede the DataJoint tier in a table's bases.
 
     ``dj.Table`` defines ``insert`` and ``update1`` without calling
     ``super()``, so a guard listed after the tier is never reached.
-
-    Raises
-    ------
-    TypeError
-        If ``cls`` is a table whose MRO reaches ``dj.Table`` before ``guard``.
-    """
-    mro = cls.__mro__
-    if dj.Table not in mro or mro.index(guard) < mro.index(dj.Table):
-        return
-    # Name the mixin the class lists, which may be a subclass of ``guard``
-    listed = next(
-        base.__name__
-        for base in mro
-        if issubclass(base, guard) and not issubclass(base, dj.Table)
-    )
-    raise TypeError(
-        f"{cls.__name__} lists {listed} after its DataJoint tier, so the "
-        f"guard would never run. Put {listed} after SpyglassMixin and "
-        "before the tier."
-    )
-
-
-class _IdentityMasterGuard:
-    """Reject a direct ``insert`` / in-place ``update1`` of a master.
-
-    For a master whose rows have one create path and live dependents.
-    Subclasses supply the rejection text. ``insert`` mirrors
-    ``dj.Table.insert``'s positional order; ``insert1`` forwards its kwargs
-    here.
     """
 
     def __init_subclass__(cls, **kwargs):
+        """Raise ``TypeError`` if ``cls`` lists a guard after its tier."""
         super().__init_subclass__(**kwargs)
-        _require_guard_before_tier(cls, _IdentityMasterGuard)
+        mro = cls.__mro__
+        tier_first = dj.Table in mro and mro.index(dj.Table) < mro.index(
+            _BeforeTierGuard
+        )
+        if not tier_first:
+            return
+        # Name the mixin the class lists, not this shared base
+        listed = next(
+            base.__name__
+            for base in mro
+            if issubclass(base, _BeforeTierGuard)
+            and not issubclass(base, dj.Table)
+        )
+        raise TypeError(
+            f"{cls.__name__} lists {listed} after its DataJoint tier, so the "
+            f"guard would never run. Put {listed} after SpyglassMixin and "
+            "before the tier."
+        )
+
+
+class _IdentityMasterGuard(_BeforeTierGuard):
+    """Reject a direct ``insert`` / in-place ``update1`` of a master.
+
+    For a master whose rows have one create path and live dependents.
+    Subclasses supply the rejection text. ``insert1`` forwards its kwargs
+    to ``insert``.
+    """
 
     def _direct_insert_reason(self) -> str:
         """The rationale and create-path sentence for a rejected insert."""
@@ -70,28 +68,15 @@ class _IdentityMasterGuard:
         """The create path to use instead of a rejected ``update1``."""
         raise NotImplementedError
 
-    def insert(
-        self,
-        rows,
-        replace=False,
-        skip_duplicates=False,
-        ignore_extra_fields=False,
-        *,
-        allow_direct_insert=False,
-        **kwargs,
-    ):
+    def insert(self, rows, *args, allow_direct_insert=False, **kwargs):
         """Reject a direct insert unless ``allow_direct_insert`` is set.
 
         Parameters
         ----------
         rows : iterable
             Rows to insert, forwarded to ``dj.Table.insert``.
-        replace : bool, optional
-            Replace existing rows on key conflict. Default ``False``.
-        skip_duplicates : bool, optional
-            Silently skip duplicate-key rows. Default ``False``.
-        ignore_extra_fields : bool, optional
-            Drop row keys not in the table heading. Default ``False``.
+        *args
+            DataJoint's positional flags, forwarded in position.
         allow_direct_insert : bool, optional
             Escape hatch for a deliberate maintenance or test bypass of
             the create path. Default ``False``. Forwarded to
@@ -114,12 +99,7 @@ class _IdentityMasterGuard:
                 "only for a maintenance or test bypass."
             )
         return super().insert(
-            rows,
-            replace=replace,
-            skip_duplicates=skip_duplicates,
-            ignore_extra_fields=ignore_extra_fields,
-            allow_direct_insert=allow_direct_insert,
-            **kwargs,
+            rows, *args, allow_direct_insert=allow_direct_insert, **kwargs
         )
 
     def update1(self, row, *, allow_master_mutation=False):
@@ -175,7 +155,7 @@ class FactoryOnlyMaster(_IdentityMasterGuard):
         return f"Insert a new row via {self._factory_create_call} instead."
 
 
-class ImmutableParamsLookup:
+class ImmutableParamsLookup(_BeforeTierGuard):
     """Reject in-place mutation of a parameter Lookup row.
 
     Downstream rows refer to a parameter row by name, so new content under
@@ -185,9 +165,10 @@ class ImmutableParamsLookup:
     ``dj.Lookup``, except on a ``SpyglassMixinPart``, which it must precede.
     """
 
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-        _require_guard_before_tier(cls, ImmutableParamsLookup)
+    _REASON = (
+        "downstream rows refer to this row by name, so new content under the "
+        "same name changes what they mean. Insert a new named row instead"
+    )
 
     def update1(self, row, *, allow_param_mutation=False):
         """Reject an in-place row mutation unless ``allow_param_mutation``.
@@ -208,11 +189,9 @@ class ImmutableParamsLookup:
         """
         if not allow_param_mutation:
             raise ImmutableRowError(
-                f"In-place update1 of {self.__class__.__name__} is not "
-                "supported: downstream rows refer to this row by name, so new "
-                "content under the same name changes what they mean. Insert a "
-                "new named row instead, or pass allow_param_mutation=True for "
-                "a maintenance edit of a row with no live references."
+                f"In-place update1 of {type(self).__name__} is not supported: "
+                f"{self._REASON}, or pass allow_param_mutation=True for a "
+                "maintenance edit of a row with no live references."
             )
         return super().update1(row)
 
@@ -240,9 +219,7 @@ class ImmutableParamsLookup:
         """
         if replace:
             raise ImmutableRowError(
-                f"insert(replace=True) on {self.__class__.__name__} is not "
-                "supported: downstream rows refer to this row by name, so new "
-                "content under the same name changes what they mean. Insert a "
-                "new named row instead."
+                f"insert(replace=True) on {type(self).__name__} is not "
+                f"supported: {self._REASON}."
             )
         return super().insert(rows, replace, *args, **kwargs)
