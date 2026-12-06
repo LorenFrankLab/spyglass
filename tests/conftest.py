@@ -696,8 +696,6 @@ def worker_id(request):
 @pytest.fixture(scope="session")
 def dj_config(verbose):
     """Fixture for branch-specific config name"""
-    SERVER.wait()  # ensure MySQL is ready before any test uses these credentials
-
     # Worker-specific config file to avoid conflicts
     config_file = "dj_local_conf.json"
     if branch_name := SERVER.branch_name:
@@ -901,21 +899,21 @@ def mini_dict(mini_copy_name):
 
 
 @pytest.fixture(scope="session")
-def common(dj_conn, mini_insert):
+def common(mini_insert):
     from spyglass import common
 
     yield common
 
 
 @pytest.fixture(scope="session")
-def data_import(dj_conn, mini_insert):
+def data_import(mini_insert):
     from spyglass import data_import
 
     yield data_import
 
 
 @pytest.fixture(scope="session")
-def settings(dj_conn, mini_insert):
+def settings(mini_insert):
     from spyglass import settings
 
     yield settings
@@ -1144,7 +1142,7 @@ def trodes_pos_v1(teardown, sgp, trodes_sel_keys):
 
 
 @pytest.fixture(scope="session")
-def pos_merge_tables(dj_conn, mini_insert):
+def pos_merge_tables(mini_insert):
     """Return the merge tables as activated."""
     from spyglass.lfp.lfp_merge import LFPOutput
     from spyglass.linearization.merge import LinearizedPositionOutput
