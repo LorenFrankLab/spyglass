@@ -373,7 +373,9 @@ class MyParams(SpyglassMixin, ImmutableParamsLookup, dj.Lookup):
 ```
 
 The mixin goes after `SpyglassMixin` and before `dj.Lookup`. On a part table,
-put it before `SpyglassMixinPart`, which already ends in `dj.Part`.
+put it before `SpyglassMixinPart`, which already ends in `dj.Part`. A class that
+lists the mixin after its DataJoint tier raises `TypeError` when it is defined,
+because the guard would never run.
 
 For a maintenance edit of a row that nothing references yet, pass
 `allow_param_mutation=True` to `update1`. `insert(replace=True)` has no escape
@@ -417,8 +419,8 @@ class MyGroup(SpyglassMixin, FactoryOnlyMaster, dj.Manual):
 ```
 
 As with `ImmutableParamsLookup`, the mixin goes after `SpyglassMixin` and before
-`dj.Manual`. To also block direct inserts into a part, add it to the part,
-before `SpyglassMixinPart`.
+`dj.Manual`, and the wrong order raises `TypeError`. To also block direct
+inserts into a part, add it to the part, before `SpyglassMixinPart`.
 
 The factory passes `allow_direct_insert=True` to reach the table. Pass it
 yourself, or `allow_master_mutation=True` to `update1`, only for a deliberate

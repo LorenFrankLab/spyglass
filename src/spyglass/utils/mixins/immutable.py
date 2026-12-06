@@ -22,6 +22,33 @@ class UnsupportedDirectInsertError(dj.errors.DataJointError, RuntimeError):
     """
 
 
+def _require_guard_before_tier(cls: type, guard: type) -> None:
+    """Raise if a DataJoint tier precedes ``guard`` in ``cls``'s bases.
+
+    ``dj.Table`` defines ``insert`` and ``update1`` without calling
+    ``super()``, so a guard listed after the tier is never reached.
+
+    Raises
+    ------
+    TypeError
+        If ``cls`` is a table whose MRO reaches ``dj.Table`` before ``guard``.
+    """
+    mro = cls.__mro__
+    if dj.Table not in mro or mro.index(guard) < mro.index(dj.Table):
+        return
+    # Name the mixin the class lists, which may be a subclass of ``guard``
+    listed = next(
+        base.__name__
+        for base in mro
+        if issubclass(base, guard) and not issubclass(base, dj.Table)
+    )
+    raise TypeError(
+        f"{cls.__name__} lists {listed} after its DataJoint tier, so the "
+        f"guard would never run. Put {listed} after SpyglassMixin and "
+        "before the tier."
+    )
+
+
 class _IdentityMasterGuard:
     """Reject a direct ``insert`` / in-place ``update1`` of a master.
 
@@ -30,6 +57,10 @@ class _IdentityMasterGuard:
     ``dj.Table.insert``'s positional order; ``insert1`` forwards its kwargs
     here.
     """
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        _require_guard_before_tier(cls, _IdentityMasterGuard)
 
     def _direct_insert_reason(self) -> str:
         """The rationale and create-path sentence for a rejected insert."""
@@ -153,6 +184,10 @@ class ImmutableParamsLookup:
     ``insert(..., replace=True)``. Goes after ``SpyglassMixin`` and before
     ``dj.Lookup``, except on a ``SpyglassMixinPart``, which it must precede.
     """
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        _require_guard_before_tier(cls, ImmutableParamsLookup)
 
     def update1(self, row, *, allow_param_mutation=False):
         """Reject an in-place row mutation unless ``allow_param_mutation``.

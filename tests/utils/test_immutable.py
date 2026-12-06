@@ -233,7 +233,7 @@ def test_guards_define_nothing_spyglass_mixin_defines(guards):
 
 
 def test_guards_precede_the_datajoint_tier(tables, guards):
-    """Declared order resolves to the guard; tier-first order bypasses it."""
+    """Declared order resolves to the guard; tier-first order is rejected."""
     from spyglass.utils import SpyglassMixin
 
     for table, guard in (
@@ -247,9 +247,9 @@ def test_guards_precede_the_datajoint_tier(tables, guards):
     mro = tables.params.__mro__
     assert mro.index(SpyglassMixin) < mro.index(guards.ImmutableParamsLookup)
 
-    class TierFirst(SpyglassMixin, dj.Lookup, guards.ImmutableParamsLookup):
-        definition = """
-        params_name: varchar(32)
-        """
-
-    assert _resolver(TierFirst, "update1") is dj.Table
+    for guard, tier in (
+        (guards.ImmutableParamsLookup, dj.Lookup),
+        (guards.FactoryOnlyMaster, dj.Manual),
+    ):
+        with pytest.raises(TypeError, match=f"{guard.__name__} after"):
+            type("TierFirst", (SpyglassMixin, tier, guard), {})
