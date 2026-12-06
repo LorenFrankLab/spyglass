@@ -422,19 +422,24 @@ class Interval:
     @staticmethod
     def _sweep_intersect(
         interval_list1: np.ndarray, interval_list2: np.ndarray
-    ) -> List[List[float]]:
+    ) -> List[np.ndarray]:
         """Positive-length overlaps of two sorted, disjoint interval lists.
 
         Gives the same overlaps as comparing every pair, in one pass.
         """
-        rows1, rows2 = interval_list1.tolist(), interval_list2.tolist()
+        # Lists of NumPy scalars: quicker to read than array rows, and each
+        # overlap keeps the dtype of the endpoints it is built from.
+        starts1, stops1 = map(list, interval_list1.reshape(-1, 2).T)
+        starts2, stops2 = map(list, interval_list2.reshape(-1, 2).T)
         intersection, i, j = [], 0, 0
-        while i < len(rows1) and j < len(rows2):
-            start = max(rows1[i][0], rows2[j][0])
-            stop = min(rows1[i][1], rows2[j][1])
-            if start < stop:
-                intersection.append([start, stop])
-            if rows1[i][1] < rows2[j][1]:
+        while i < len(starts1) and j < len(starts2):
+            row1 = (starts1[i], stops1[i])
+            row2 = (starts2[j], stops2[j])
+            # Same argument orders as the pairwise path, so ties between an
+            # int and a float endpoint resolve the same way.
+            if Interval._set_intersect(row1, row2) is not None:
+                intersection.append(Interval._set_intersect(row2, row1))
+            if stops1[i] < stops2[j]:
                 i += 1
             else:
                 j += 1
