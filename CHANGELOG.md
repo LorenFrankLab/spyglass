@@ -87,7 +87,10 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 `Table().delete(restriction)` read `restriction` as `force_permission`, so it
 skipped the permission check and targeted the whole table. Positional arguments
 to `delete`, `cautious_delete` and `super_delete` are now restrictions, and a
-positional bool raises `TypeError`.
+positional bool raises `TypeError`. A positional restriction that shares no
+attribute with the table raises `ValueError` instead of deleting every row. This
+covers a misspelled key, `{}`, and a part-table key such as `nwb_file_name` on a
+merge table.
 
 ```python
 # OLD: positional flags
@@ -162,6 +165,8 @@ Table().delete({"nwb_file_name": nwb_file_name})
 - Apply a positional restriction passed to `delete`, `cautious_delete` and
     `super_delete`, on Spyglass and merge tables, instead of reading it as
     `force_permission` or `warn` #1718
+- Refuse a positional delete restriction that shares no attribute with the
+    table, which DataJoint would ignore and so delete every row #1718
 
 ### Pipelines
 

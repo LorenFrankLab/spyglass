@@ -161,6 +161,27 @@ def test_positional_bool_raises(table, method, flag):
     assert _ids(tbl) == {1, 2, 3}, "Rows deleted despite the TypeError"
 
 
+@pytest.mark.parametrize(
+    "method", ["delete", "cautious_delete", "super_delete"]
+)
+@pytest.mark.parametrize(
+    "restriction",
+    [{"typo": 1}, {}, "unrelated_query"],
+    ids=["misspelled_key", "empty_dict", "unrelated_query"],
+)
+def test_no_effect_restriction_raises(table, del_schema, method, restriction):
+    """A restriction DataJoint would ignore is refused, not run on all rows."""
+    tbl, checked = table
+    if restriction == "unrelated_query":  # no attribute in common with tbl
+        restriction = del_schema["DelParent"]()
+
+    with pytest.raises(ValueError, match="shares no attribute"):
+        getattr(tbl, method)(restriction, safemode=False)
+
+    assert _ids(tbl) == {1, 2, 3}, "Rows deleted despite the ValueError"
+    assert checked == [], "Permission check ran on the unrestricted table"
+
+
 @pytest.fixture
 def merge(del_schema, monkeypatch):
     """DelMerge with one entry per DelParent row (ids 1-3)."""
@@ -216,6 +237,15 @@ def test_merge_positional_bool_raises(merge, method):
         getattr(merge, method)(True, safemode=False)
 
     assert len(merge) == 3, "Merge entries deleted despite the TypeError"
+
+
+@pytest.mark.parametrize("method", ["delete", "super_delete"])
+def test_merge_part_key_restriction_raises(merge, method):
+    """A part-table key does not restrict the merge master, so it is refused."""
+    with pytest.raises(ValueError, match="shares no attribute"):
+        getattr(merge, method)({"parent_id": 1}, safemode=False)
+
+    assert len(merge) == 3, "Merge entries deleted despite the ValueError"
 
 
 @pytest.mark.parametrize(
