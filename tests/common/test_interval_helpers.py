@@ -295,6 +295,18 @@ def test_subtract(interval_obj, one, two, min_length, expected_result):
             True,
             [(0, 4), (9, 10)],
         ),
+        (  # Removals given out of order
+            [(0, 10)],
+            [(20, 30), (2, 3)],
+            False,
+            [(0, 2), (3, 10)],
+        ),
+        (  # reverse=True: base intervals given out of order
+            [(1, 2), (11, 12)],
+            [(10, 15), (0, 5)],
+            True,
+            [(0, 1), (2, 5), (10, 11), (12, 15)],
+        ),
     ],
 )
 def test_subtract_spanning(interval_obj, one, two, reverse, expected_result):
@@ -325,7 +337,11 @@ def _subtract_reference(base, other):
 
 
 def test_subtract_matches_reference(interval_obj):
-    """Random sorted lists on a small integer grid, so edges often coincide."""
+    """Random lists on a small integer grid, so edges often coincide.
+
+    The argument passed as a plain array is shuffled: row order must not
+    change the result.
+    """
     rng = np.random.default_rng(1692)
     for _ in range(2000):
         base, other = (
@@ -336,8 +352,10 @@ def test_subtract_matches_reference(interval_obj):
             for _ in range(2)
         )
         expected = _subtract_reference(base, other)
-        forward = interval_obj(base).subtract(other)
-        reverse = interval_obj(other).subtract(base, reverse=True)
+        forward = interval_obj(base).subtract(rng.permutation(other))
+        reverse = interval_obj(other).subtract(
+            rng.permutation(base), reverse=True
+        )
         for ret in (forward, reverse):
             assert np.array_equal(
                 ret.times.reshape(-1, 2), expected
