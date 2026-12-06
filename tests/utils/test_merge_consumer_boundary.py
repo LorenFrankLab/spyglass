@@ -9,8 +9,6 @@ NWB file. The contract:
 - ``multi_source=False`` (default) raises on a restriction spanning >1 source.
 """
 
-from __future__ import annotations
-
 import sys
 
 import datajoint as dj
@@ -102,17 +100,13 @@ def two_source_merge(dj_conn, mini_dict):
     TwoSourceMerge().insert(rows_b, part_name="LeafB")
 
     merge_ids = {
-        f"a{i}": (TwoSourceMerge.LeafA & {"leaf_a_id": i}).fetch1("merge_id")
+        f"{letter}{i}": (part & {f"leaf_{letter}_id": i}).fetch1("merge_id")
+        for letter, part in (
+            ("a", TwoSourceMerge.LeafA),
+            ("b", TwoSourceMerge.LeafB),
+        )
         for i in range(2)
     }
-    merge_ids.update(
-        {
-            f"b{i}": (TwoSourceMerge.LeafB & {"leaf_b_id": i}).fetch1(
-                "merge_id"
-            )
-            for i in range(2)
-        }
-    )
 
     yield {
         "Merge": TwoSourceMerge,
@@ -125,9 +119,7 @@ def two_source_merge(dj_conn, mini_dict):
     dj.logger.setLevel("ERROR")
     schema.drop(force=True)
     dj.logger.setLevel(prev)
-    for attr in ("LeafA", "LeafB"):
-        if hasattr(_mod, attr):
-            delattr(_mod, attr)
+    del _mod.LeafA, _mod.LeafB
 
 
 def _row_name(file: dict) -> str:
@@ -150,151 +142,118 @@ def _fetched(t: dict, table, restriction=None, **kwargs) -> list:
     return sorted(names)
 
 
-# Each case: (how the table is restricted, the fetch_nwb argument, rows wanted)
-SELECTIONS = {
-    "merge ids of two sources": (
-        lambda t: t["Merge"] & [{"merge_id": t["a0"]}, {"merge_id": t["b0"]}],
-        lambda t: None,
-        ["a0", "b0"],
-    ),
-    "source by &": (
-        lambda t: t["Merge"] & {"source": "LeafA"},
-        lambda t: None,
-        ["a0", "a1"],
-    ),
-    "source by -": (
-        lambda t: t["Merge"] - {"source": "LeafA"},
-        lambda t: None,
-        ["b0", "b1"],
-    ),
-    "source by string": (
-        lambda t: t["Merge"](),
-        lambda t: 'source = "LeafA"',
-        ["a0", "a1"],
-    ),
-    "everything": (
-        lambda t: t["Merge"](),
-        lambda t: None,
-        ["a0", "a1", "b0", "b1"],
-    ),
-    "empty list of keys": (
-        lambda t: t["Merge"](),
-        lambda t: [],
-        [],
-    ),
-    "table with no rows as the restriction": (
-        lambda t: t["Merge"](),
-        lambda t: t["LeafA"] & {"leaf_a_id": 999999},
-        [],
-    ),
-    "parent key, dict": (
-        lambda t: t["Merge"](),
-        lambda t: {"leaf_a_id": 0},
-        ["a0"],
-    ),
-    "parent key, string": (
-        lambda t: t["Merge"](),
-        lambda t: "leaf_a_id = 0",
-        ["a0"],
-    ),
-    "parent key, string, no row": (
-        lambda t: t["Merge"](),
-        lambda t: "leaf_a_id = 999999",
-        [],
-    ),
-    "parent secondary of one source, dict": (
-        lambda t: t["Merge"](),
-        lambda t: {"tag": "x"},
-        ["a0"],
-    ),
-    "parent secondary of one source, string": (
-        lambda t: t["Merge"](),
-        lambda t: 'tag = "x"',
-        ["a0"],
-    ),
+# Each case: the fetch_nwb argument, or a function that builds it from the
+# fixture, then the rows wanted
+ARGUMENT_SELECTIONS = {
+    "nothing": (None, ["a0", "a1", "b0", "b1"]),
+    "empty list of keys": ([], []),
+    "source, string": ('source = "LeafA"', ["a0", "a1"]),
+    "parent key, dict": ({"leaf_a_id": 0}, ["a0"]),
+    "parent key, string": ("leaf_a_id = 0", ["a0"]),
+    "parent key, string, no row": ("leaf_a_id = 999999", []),
+    "parent secondary of one source, dict": ({"tag": "x"}, ["a0"]),
+    "parent secondary of one source, string": ('tag = "x"', ["a0"]),
     "parent secondary of both sources, dict": (
-        lambda t: t["Merge"](),
         lambda t: {"nwb_file_name": t["nwb_file_name"]},
         ["a0", "a1", "b0", "b1"],
     ),
     "parent secondary of both sources, string": (
-        lambda t: t["Merge"](),
         lambda t: f'nwb_file_name = "{t["nwb_file_name"]}"',
         ["a0", "a1", "b0", "b1"],
     ),
     "merge id and parent key": (
-        lambda t: t["Merge"](),
         lambda t: {"merge_id": t["a0"], "leaf_a_id": 0},
         ["a0"],
     ),
     "merge id of one source, source of the other": (
-        lambda t: t["Merge"](),
         lambda t: {"merge_id": t["a0"], "source": "LeafB"},
         [],
     ),
     "source and shared parent secondary": (
-        lambda t: t["Merge"](),
         lambda t: {"source": "LeafA", "nwb_file_name": t["nwb_file_name"]},
         ["a0", "a1"],
     ),
     "OR of one key per source": (
-        lambda t: t["Merge"](),
-        lambda t: [{"leaf_a_id": 0}, {"leaf_b_id": 1}],
+        [{"leaf_a_id": 0}, {"leaf_b_id": 1}],
         ["a0", "b1"],
     ),
     "OR of a merge id and a parent key": (
-        lambda t: t["Merge"](),
         lambda t: [{"merge_id": t["a0"]}, {"leaf_b_id": 1}],
         ["a0", "b1"],
     ),
     "AND that matches": (
-        lambda t: t["Merge"](),
-        lambda t: dj.AndList([{"leaf_a_id": 0}, {"tag": "x"}]),
+        dj.AndList([{"leaf_a_id": 0}, {"tag": "x"}]),
         ["a0"],
     ),
     "AND that matches no row": (
-        lambda t: t["Merge"](),
-        lambda t: dj.AndList([{"leaf_a_id": 0}, 'tag = "y"']),
+        dj.AndList([{"leaf_a_id": 0}, 'tag = "y"']),
         [],
     ),
-    "NOT a parent key": (
-        lambda t: t["Merge"](),
-        lambda t: dj.Not({"leaf_a_id": 0}),
-        ["a1", "b0", "b1"],
+    "NOT a parent key": (dj.Not({"leaf_a_id": 0}), ["a1", "b0", "b1"]),
+    "source table": (lambda t: t["LeafA"] & {"leaf_a_id": 0}, ["a0"]),
+    "source table with no rows": (
+        lambda t: t["LeafA"] & {"leaf_a_id": 999999},
+        [],
     ),
-    "source table as the restriction": (
-        lambda t: t["Merge"](),
-        lambda t: t["LeafA"] & {"leaf_a_id": 0},
-        ["a0"],
-    ),
-    "projected merge table as the restriction": (
-        lambda t: t["Merge"](),
+    "projected merge table": (
         lambda t: (t["Merge"] & {"merge_id": t["a0"]}).proj(),
-        ["a0"],
-    ),
-    "table restriction and a parent key that disagree": (
-        lambda t: t["Merge"] & {"merge_id": t["a0"]},
-        lambda t: {"leaf_a_id": 1},
-        [],
-    ),
-    "table restriction and its own source": (
-        lambda t: t["Merge"] & {"merge_id": t["a0"]},
-        lambda t: {"source": "LeafA"},
         ["a0"],
     ),
 }
 
 
-@pytest.mark.parametrize("case", SELECTIONS)
-def test_fetch_nwb_selects_rows(two_source_merge, case):
+@pytest.mark.parametrize("case", ARGUMENT_SELECTIONS)
+def test_fetch_nwb_argument_selects_rows(two_source_merge, case):
     """A restriction selects its own rows, each paired with its merge id."""
-    table, restriction, expected = SELECTIONS[case]
-    fetched = _fetched(
-        two_source_merge,
-        table(two_source_merge),
-        restriction(two_source_merge),
-        multi_source=True,
-    )
+    t = two_source_merge
+    restriction, expected = ARGUMENT_SELECTIONS[case]
+    if callable(restriction):
+        restriction = restriction(t)
+    fetched = _fetched(t, t["Merge"](), restriction, multi_source=True)
+    assert fetched == expected
+
+
+# Each case: how the table is restricted, the fetch_nwb argument, rows wanted
+TABLE_SELECTIONS = {
+    "merge ids of two sources": (
+        lambda t: t["Merge"] & [{"merge_id": t["a0"]}, {"merge_id": t["b0"]}],
+        None,
+        ["a0", "b0"],
+    ),
+    "source by &": (
+        lambda t: t["Merge"] & {"source": "LeafA"},
+        None,
+        ["a0", "a1"],
+    ),
+    "source by -": (
+        lambda t: t["Merge"] - {"source": "LeafA"},
+        None,
+        ["b0", "b1"],
+    ),
+    "merge id, and a parent key of another row": (
+        lambda t: t["Merge"] & {"merge_id": t["a0"]},
+        {"leaf_a_id": 1},
+        [],
+    ),
+    "merge id, and its own source": (
+        lambda t: t["Merge"] & {"merge_id": t["a0"]},
+        {"source": "LeafA"},
+        ["a0"],
+    ),
+    "merge id, and a parent key of the other source": (
+        lambda t: t["Merge"] & {"merge_id": t["a0"]},
+        {"leaf_b_id": 1},
+        [],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", TABLE_SELECTIONS)
+def test_fetch_nwb_applies_table_restriction(two_source_merge, case):
+    """The table's own restriction applies together with the argument."""
+    t = two_source_merge
+    table, restriction, expected = TABLE_SELECTIONS[case]
+    fetched = _fetched(t, table(t), restriction, multi_source=True)
     assert fetched == expected
 
 

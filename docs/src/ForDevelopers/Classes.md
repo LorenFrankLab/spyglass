@@ -130,27 +130,11 @@ These mixins form a dependency chain for NWB file fetching and export logging:
 `Merge._restricted_sources`)
 
 `Merge.fetch_nwb` and `Merge.close_nwb` share `_restricted_sources`, so a
-release resolves the same rows the fetch held.
-
-- Each source is resolved on its own `master * part * parent` join. A
-    restriction can name master columns (`merge_id`, `source`), parent
-    attributes, or both. The table's own restriction (`Merge & ...`) always
-    applies as well.
-- `_applicable_restriction` rewrites the restriction for each source. A dict or
-    string that names an attribute the source lacks becomes `False`, because
-    DataJoint would ignore it and match every row. This keeps OR structure:
-    `[{"leaf_a_id": 0}, {"leaf_b_id": 0}]` routes each branch to its own source.
-- A table used as the restriction is projected to its primary key. It becomes
-    `False` for a source that shares none of those attributes.
-- An attribute that no source has (a typo) raises a `ValueError`. An attribute
-    that exists but matches no row returns an empty list.
-- The parent is restricted by the primary keys of the matched rows. Each
-    matched row also gives the `merge_id` of its file, so no file is looked up
-    by content.
-- The joins are not logged for export. `fetch_nwb` logs the merge rows it
-    returned.
-- `Merge & {parent_attr: value}` silently drops a parent attribute; pass it as
-    the `fetch_nwb(restriction)` argument instead.
+release resolves the same rows the fetch held. It resolves each source on its
+own `master * part * parent` join. `_applicable_restriction` first replaces each
+clause a source cannot evaluate with `False`, because DataJoint would ignore
+that clause and match every row. The docstrings of the two methods give the
+rules for each restriction form.
 
 \*\**IngestionMixin* (`mixins/ingestion.py`)
 

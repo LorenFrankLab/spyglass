@@ -581,7 +581,7 @@ class Merge(ExportMixin, dj.Manual):
         for part_parent in part_parents:
             super().delete(part_parent, **kwargs)
 
-    def _restricted_sources(self, restriction=None, multi_source=True):
+    def _restricted_sources(self, restriction=None):
         """Yield each source table restricted to this merge's entries.
 
         Shared by ``fetch_nwb`` and ``close_nwb`` so the two resolve to the
@@ -590,16 +590,13 @@ class Merge(ExportMixin, dj.Manual):
 
         Each source is resolved on its own ``master * part * parent`` join,
         so a restriction may name master columns, parent attributes, or
-        both. The table's own restriction always applies.
+        both.
 
         Parameters
         ----------
         restriction : dict, list, str, dj.AndList, dj.Not, or query, optional
-            Restriction on the master columns or on parent attributes, applied
-            with the table's own restriction. Default: no further restriction.
-        multi_source : bool, optional
-            Allow the restriction to span more than one source. Default True;
-            ``fetch_nwb`` passes its own (default False) so it raises instead.
+            Applied with the table's own restriction. Default: no further
+            restriction.
 
         Yields
         ------
@@ -612,60 +609,46 @@ class Merge(ExportMixin, dj.Manual):
         Raises
         ------
         ValueError
-            If a dict or string clause names an attribute that no source
-            has, or if the restriction spans sources and ``multi_source`` is
-            False.
+            If a dict or string clause names an attribute no source has.
         """
         if isinstance(self, dict):
             raise ValueError("Try replacing Merge.method with Merge().method")
         if restriction is None:  # self.restriction is in the join
             restriction = True
 
-        joins = {}  # source name -> (parent, master * part * parent)
-        for part in self.parts(as_objects=True):
-            source = self._part_name(part)
-            parent = self.merge_get_parent_class(source)
-            if parent is not None:
-                joins[source] = (
-                    parent,
-                    self.join(part, log_export=False) * parent,
-                )
-
-        known_attrs = set().union(*(j.heading.names for _, j in joins.values()))
-        if unknown := self._restriction_attrs(restriction) - known_attrs:
+        parents = self.source_class_dict
+        named = self._restriction_attrs(restriction) - set(self.heading.names)
+        if named and (
+            unknown := named.difference(
+                *(parent.heading.names for parent in parents.values())
+            )
+        ):
             raise ValueError(
-                f"Merge.fetch_nwb: restriction names attribute(s) "
-                f"{sorted(unknown)} that no source of {self.camel_name} has."
+                f"Restriction names attribute(s) {sorted(unknown)} that no "
+                f"source of {self.camel_name} has."
             )
 
-        resolved = []  # (source name, parent, matching rows)
-        for source, (parent, joined) in joins.items():
+        # Only the sources this table's own restriction leaves rows for
+        sources = set(self.fetch(self._reserved_sk, log_export=False))
+        for source in sorted(sources.intersection(parents)):
+            # One instance: attribute access on a table class makes a new one
+            parent = parents[source]()
+            joined = self.join(getattr(self, source)(), log_export=False)
+            joined = joined * parent
             applicable = self._applicable_restriction(
                 restriction, set(joined.heading.names)
             )
+            parent_pk = parent.primary_key
             rows = (joined & applicable).fetch(
-                self._reserved_pk, *parent.primary_key, as_dict=True
+                self._reserved_pk, *parent_pk, as_dict=True
             )
-            if rows:
-                resolved.append((source, parent, rows))
-
-        if len(resolved) > 1 and not multi_source:
-            sources = sorted(source for source, _, _ in resolved)
-            raise ValueError(
-                f"Merge.fetch_nwb: restriction spans {len(sources)} sources "
-                f"({sources}). Restrict to a single source, or pass "
-                "multi_source=True to fetch across all of them."
-            )
-        for _, parent, rows in resolved:
+            if not rows:
+                continue
+            parent_keys = [{k: row[k] for k in parent_pk} for row in rows]
             merge_ids = {
-                tuple(row[k] for k in parent.primary_key): row[
-                    self._reserved_pk
-                ]
-                for row in rows
+                tuple(key.values()): row[self._reserved_pk]
+                for key, row in zip(parent_keys, rows)
             }
-            parent_keys = [
-                dict(zip(parent.primary_key, key)) for key in merge_ids
-            ]
             yield parent & parent_keys, merge_ids
 
     def close_nwb(self, restriction: str = None) -> None:
@@ -716,21 +699,24 @@ class Merge(ExportMixin, dj.Manual):
         Notes
         -----
         Nwb files not strictly returned in same order as self
-
-        A source that lacks an attribute named by a clause has no row that
-        matches that clause.
         """
+        sources = list(self._restricted_sources(restriction))
+        if len(sources) > 1 and not multi_source:
+            names = sorted(table.camel_name for table, _ in sources)
+            raise ValueError(
+                f"Merge.fetch_nwb: restriction spans {len(names)} sources "
+                f"({names}). Restrict to a single source, or pass "
+                "multi_source=True to fetch across all of them."
+            )
+
         nwb_list = []
         merge_ids = []
-        for source_table, source_merge_ids in self._restricted_sources(
-            restriction, multi_source=multi_source
-        ):
+        for source_table, source_merge_ids in sources:
             source_nwb = source_table.fetch_nwb()
+            source_pk = source_table.primary_key
             nwb_list.extend(source_nwb)
             merge_ids.extend(
-                source_merge_ids[
-                    tuple(file[k] for k in source_table.primary_key)
-                ]
+                source_merge_ids[tuple(file[k] for k in source_pk)]
                 for file in source_nwb
             )
         if log_export and self.export_id and merge_ids:
