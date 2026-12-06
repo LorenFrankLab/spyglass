@@ -80,6 +80,7 @@ class DockerMySQLManager:
                 self.stop()  # stop container if it exists
             # wait() starts the container, so runs that never use the
             # database start none.
+        self._stopped = False  # the stop above only clears a previous run
 
     def _get_existing_container_port(self, container_name: str) -> int:
         """Get port of existing container with given name, if it exists.
@@ -302,8 +303,12 @@ class DockerMySQLManager:
             Timeout in seconds. Default 120.
         wait : int
             Time to wait between checks in seconds. Default 5.
+
+        Starts the container on first use. After ``stop()`` it does nothing,
+        so a late query fails to connect rather than starting an empty
+        database.
         """
-        if self.null_server:
+        if self.null_server or self._stopped:
             return None
         if not self.container_status or self.container_status == "exited":
             self.start()
@@ -398,6 +403,7 @@ class DockerMySQLManager:
         """
         if self.null_server:
             return None
+        self._stopped = True
 
         if self.container_status:  # present, whether running or exited
             if self.container_status != "exited":
