@@ -160,3 +160,46 @@ def test_teardown_failure_does_not_downgrade_existing_status(status):
 def test_escalation_is_a_noop_without_a_session():
     """No stashed session (e.g. session never started) must not raise."""
     escalate_exit_on_teardown_failure(None)
+
+
+@pytest.mark.parametrize(
+    "status, remove, stop_calls, remove_calls",
+    [
+        ("running", True, 1, [{"v": True}]),
+        ("exited", True, 0, [{"v": True}]),
+        ("running", False, 1, []),
+    ],
+)
+def test_container_stop_removes_its_volume(
+    monkeypatch, status, remove, stop_calls, remove_calls
+):
+    """``stop`` removes the image's anonymous MySQL volume with the container.
+
+    The volume goes whenever the container is removed, running or exited, and
+    stays when the container is only stopped.
+    """
+    from types import SimpleNamespace
+
+    from tests.container import DockerMySQLManager
+
+    stopped = []
+    removed = []
+    fake = SimpleNamespace(
+        stop=lambda: stopped.append(True),
+        remove=lambda **kwargs: removed.append(kwargs),
+    )
+    monkeypatch.setattr(
+        DockerMySQLManager, "container", property(lambda _: fake)
+    )
+    monkeypatch.setattr(
+        DockerMySQLManager, "container_status", property(lambda _: status)
+    )
+    manager = object.__new__(DockerMySQLManager)
+    manager.null_server = False
+    manager.container_name = "volume-test"
+    manager.vol_dir = None
+
+    manager.stop(remove=remove)
+
+    assert len(stopped) == stop_calls
+    assert removed == remove_calls
