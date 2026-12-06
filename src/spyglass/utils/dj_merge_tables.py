@@ -125,7 +125,13 @@ class Merge(ExportMixin, dj.Manual):
             restriction = restriction()
         if isinstance(restriction, QueryExpression):
             if RESERVED_PRIMARY_KEY not in restriction.heading.names:
-                return restriction.fetch("KEY")
+                # This read is not part of an export
+                unlogged = (
+                    {"log_export": False}
+                    if isinstance(restriction, ExportMixin)
+                    else {}
+                )
+                return restriction.fetch("KEY", **unlogged)
             # Keep merge_id where it is a secondary attribute
             return dj.U(RESERVED_PRIMARY_KEY) & restriction
         if isinstance(restriction, dj.Not):
@@ -177,6 +183,34 @@ class Merge(ExportMixin, dj.Manual):
                 *(Merge._restriction_attrs(sub) for sub in restriction)
             )
         return set()
+
+    @staticmethod
+    def _master_clauses(restriction, master_attrs: set):
+        """Keep the part of a restriction that names only master columns.
+
+        The result selects at least the master rows the restriction can
+        match, so it can narrow the master before the source joins.
+
+        Parameters
+        ----------
+        restriction : dict, str, bool, query, list, dj.AndList, or dj.Not
+            A restriction from ``_plain_restriction``.
+        master_attrs : set
+            Attribute names of the merge master.
+
+        Returns
+        -------
+        dict, list, dj.AndList, or bool
+            Dicts cut down to their master columns, in the same AND / OR
+            structure. Any other clause becomes ``True``.
+        """
+        if isinstance(restriction, dict):
+            return {k: v for k, v in restriction.items() if k in master_attrs}
+        if isinstance(restriction, list):  # AndList is a list
+            return type(restriction)(
+                Merge._master_clauses(sub, master_attrs) for sub in restriction
+            )
+        return True
 
     @staticmethod
     def _negated(restriction):
@@ -686,14 +720,19 @@ class Merge(ExportMixin, dj.Manual):
         restriction = self._plain_restriction(
             True if restriction is None else restriction
         )
+        master_attrs = set(self.heading.names)
         master = self
         if self._top:  # a join drops dj.Top, so select its rows first
             master = self.__class__().restrict(
                 self.fetch("KEY", log_export=False), log_export=False
             )
+        # Narrow by merge_id / source first, so each join below is small
+        master = master.restrict(
+            self._master_clauses(restriction, master_attrs), log_export=False
+        )
 
         parents = self.source_class_dict
-        named = self._restriction_attrs(restriction) - set(self.heading.names)
+        named = self._restriction_attrs(restriction) - master_attrs
         if named and (
             unknown := named.difference(
                 *(parent.heading.names for parent in parents.values())
@@ -705,7 +744,9 @@ class Merge(ExportMixin, dj.Manual):
             )
 
         # Only the sources this table's own restriction leaves rows for
-        sources = set(master.fetch(self._reserved_sk, log_export=False))
+        sources = (dj.U(self._reserved_sk) & master).fetch(
+            self._reserved_sk, log_export=False
+        )
         for source in sorted(sources):
             joined = master.join(getattr(self, source)(), log_export=False)
             parent_pk = []

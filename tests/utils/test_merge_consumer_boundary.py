@@ -385,26 +385,44 @@ def test_fetch_nwb_unknown_attribute_raises(two_source_merge, restriction):
 
 
 def test_fetch_nwb_export_logs_only_fetched_rows(two_source_merge):
-    """During an export, a fetch logs the merge rows it returned, no others."""
+    """During an export, a fetch logs the rows it returned, no others.
+
+    This holds for the merge master and for the source table, also when the
+    whole source table is part of the restriction.
+    """
     from spyglass.common.common_usage import ExportSelection
 
     t = two_source_merge
-    paper = {"paper_id": "merge_boundary", "analysis_id": "fetch_nwb"}
-
-    ExportSelection().start_export(**paper)
-    try:
-        t["Merge"]().fetch_nwb({"leaf_a_id": 0})
-    finally:
-        ExportSelection().stop_export()
+    paper = {"paper_id": "merge_boundary"}
+    restrictions = {
+        "dict": {"leaf_a_id": 0},
+        "source table and dict": dj.AndList([t["LeafA"], {"leaf_a_id": 0}]),
+    }
 
     try:
-        logged = (
-            ExportSelection.Table
-            & (ExportSelection & paper)
-            & {"table_name": t["Merge"].full_table_name}
-        ).fetch("restriction")
-        assert len(logged), "the merge master was not logged"
-        selected = (t["Merge"] & list(logged)).fetch("merge_id")
-        assert list(selected) == [t["a0"]]
+        # Every export is logged before any is deleted: a deleted export's
+        # id is given to the next one, which then looks logged already.
+        for analysis_id, restriction in restrictions.items():
+            ExportSelection().start_export(**paper, analysis_id=analysis_id)
+            try:
+                t["Merge"]().fetch_nwb(restriction)
+            finally:
+                ExportSelection().stop_export()
+
+        for analysis_id in restrictions:
+            export = ExportSelection & paper & {"analysis_id": analysis_id}
+            for table, attr, expected in (
+                (t["Merge"], "merge_id", t["a0"]),
+                (t["LeafA"], "leaf_a_id", 0),
+            ):
+                logged = (
+                    ExportSelection.Table
+                    & export
+                    & {"table_name": table.full_table_name}
+                ).fetch("restriction")
+                assert len(
+                    logged
+                ), f"{analysis_id}: {table.__name__} not logged"
+                assert list((table & list(logged)).fetch(attr)) == [expected]
     finally:
         (ExportSelection & paper).super_delete(warn=False, safemode=False)
