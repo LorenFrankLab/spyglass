@@ -21,6 +21,34 @@ def test_merge_get_restr(
     assert restr_id == non_artifact, "SpikeSortingOutput merge_id mismatch"
 
 
+def test_merge_fetch_nwb_upstream_attribute_warns(
+    spike_merge, pop_spike_merge, mini_dict, caplog
+):
+    """An attribute of a table upstream of a source does not select its rows.
+
+    ``CurationV1`` has no ``nwb_file_name``, so its rows are not returned,
+    and the warning names it.
+    """
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="spyglass"):
+        files, merge_ids = spike_merge.fetch_nwb(
+            {"nwb_file_name": mini_dict["nwb_file_name"]},
+            multi_source=True,
+            return_merge_ids=True,
+        )
+    assert pop_spike_merge["merge_id"] not in merge_ids
+    assert any(
+        "source CurationV1" in record.getMessage()
+        and "['nwb_file_name']" in record.getMessage()
+        for record in caplog.records
+    )
+
+    files = spike_merge.fetch_nwb(pop_spike_merge)
+    assert len(files) == 1, "fetch by merge id returns the sorting"
+    spike_merge.close_nwb(pop_spike_merge)
+
+
 def test_merge_get_recording(spike_merge, pop_spike_merge):
     rec = spike_merge.get_recording(pop_spike_merge)
     assert isinstance(

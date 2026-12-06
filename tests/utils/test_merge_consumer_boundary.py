@@ -9,12 +9,14 @@ NWB file. The contract:
 - ``multi_source=False`` (default) raises on a restriction spanning >1 source.
 """
 
+import logging
 import sys
 from inspect import isfunction
 
 import datajoint as dj
 import pandas as pd
 import pytest
+from datajoint.errors import DataJointError
 
 pytestmark = [pytest.mark.slow, pytest.mark.integration]
 
@@ -97,8 +99,6 @@ def two_source_merge(dj_conn, mini_dict):
         "TwoSourceMerge": TwoSourceMerge,
         "Consumer": Consumer,
     }
-    # Schema name must not contain the master's table_name:
-    # ``_merge_restrict_parents`` excludes parents by substring match.
     schema = dj.Schema(
         "test_merge_boundary", context=context, connection=dj_conn
     )
@@ -181,6 +181,18 @@ ARGUMENT_SELECTIONS = {
     "parent key, dict": ({"leaf_a_id": 0}, ["a0"]),
     "parent key, string": ("leaf_a_id = 0", ["a0"]),
     "parent key, string, no row": ("leaf_a_id = 999999", []),
+    "parent key, string with IN": ("leaf_a_id IN (0)", ["a0"]),
+    "parent keys of two sources in one dict": (
+        {"leaf_a_id": 0, "leaf_b_id": 0},
+        [],
+    ),
+    "shared key attribute, no row": ({"block": 1}, []),
+    "shared parent secondary, string, no row": (
+        'nwb_file_name = "absent.nwb"',
+        [],
+    ),
+    "string with LIKE": ('tag LIKE "x%"', ["a0"]),
+    "string with REGEXP": ('tag REGEXP "^x"', ["a0"]),
     "parent secondary of one source, dict": ({"tag": "x"}, ["a0"]),
     "parent secondary of one source, string": ('tag = "x"', ["a0"]),
     "parent secondary of both sources, dict": (
@@ -220,6 +232,11 @@ ARGUMENT_SELECTIONS = {
         [],
     ),
     "NOT a parent key": (dj.Not({"leaf_a_id": 0}), ["a1", "b0", "b1"]),
+    "NOT a source": (dj.Not({"source": "LeafA"}), ["b0", "b1"]),
+    "NOT a merge id": (
+        lambda t: dj.Not({"merge_id": t["a0"]}),
+        ["a1", "b0", "b1"],
+    ),
     "NOT an AND": (
         dj.Not(dj.AndList([{"leaf_a_id": 0}, {"tag": "x"}])),
         ["a1", "b0", "b1"],
@@ -234,7 +251,7 @@ ARGUMENT_SELECTIONS = {
         ["a0", "a1", "b0", "b1"],
     ),
     "dataframe with the keys in its index": (
-        lambda t: (t["LeafA"] & {"leaf_a_id": 0}).fetch(format="frame"),
+        lambda t: (t["LeafA"] & {"leaf_a_id": 0}).proj().fetch(format="frame"),
         ["a0"],
     ),
     "table with the merge id as a secondary attribute": (
@@ -341,6 +358,11 @@ def test_fetch_nwb_source_without_class_raises(two_source_merge, monkeypatch):
     monkeypatch.delattr(sys.modules[__name__], "LeafB")
     with pytest.raises(ValueError, match="No source class found for LeafB"):
         t["Merge"]().fetch_nwb(multi_source=True)
+    # Also for an attribute held by the table whose class is missing
+    with pytest.raises(ValueError, match="No source class found for LeafB"):
+        t["Merge"]().fetch_nwb(
+            {"nwb_file_name": t["nwb_file_name"]}, multi_source=True
+        )
     assert _fetched(t, t["Merge"](), {"leaf_a_id": 0}) == ["a0"]
 
 
@@ -370,18 +392,81 @@ def test_fetch_nwb_single_source_needs_no_opt_in(two_source_merge):
     "restriction",
     [
         {"not_a_real_column": 0},
-        "not_a_real_column = 0",
         {"leaf_a_id": 0, "not_a_real_column": 0},
         [{"leaf_a_id": 0}, {"not_a_real_column": 0}],
+        dj.Not({"not_a_real_column": 0}),
     ],
 )
-def test_fetch_nwb_unknown_attribute_raises(two_source_merge, restriction):
-    """An attribute no source has raises and is named in the error.
+def test_fetch_nwb_unknown_dict_key_raises(two_source_merge, restriction):
+    """A dict key no source has raises and is named in the error.
 
     A typo must not read as an empty result.
     """
     with pytest.raises(ValueError, match=r"\['not_a_real_column'\]"):
         two_source_merge["Merge"]().fetch_nwb(restriction, multi_source=True)
+
+
+def test_fetch_nwb_unknown_string_column_raises(two_source_merge):
+    """A string that names no known attribute goes to the database as is."""
+    with pytest.raises(DataJointError):
+        two_source_merge["Merge"]().fetch_nwb("not_a_real_column = 0")
+
+
+def _warnings(caplog) -> list:
+    return [
+        r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING
+    ]
+
+
+def test_fetch_nwb_warns_of_source_that_lacks_attribute(
+    two_source_merge, caplog
+):
+    """A source with candidate rows that lacks a named attribute is named."""
+    t = two_source_merge
+    with caplog.at_level(logging.WARNING, logger="spyglass"):
+        assert _fetched(t, t["Merge"](), {"tag": "x"}) == ["a0"]
+    assert any(
+        "source LeafB" in message and "['tag']" in message
+        for message in _warnings(caplog)
+    )
+
+
+@pytest.mark.parametrize(
+    "table, restriction",
+    [
+        (lambda t: t["Merge"] & {"merge_id": t["a0"]}, {"tag": "x"}),
+        (lambda t: t["Merge"](), lambda t: {"merge_id": t["a0"], "tag": "x"}),
+        (lambda t: t["Merge"](), {"source": "LeafA", "tag": "x"}),
+        (
+            lambda t: t["Merge"](),
+            lambda t: {"nwb_file_name": t["nwb_file_name"]},
+        ),
+        (lambda t: t["Merge"](), lambda t: {"merge_id": t["b0"]}),
+    ],
+    ids=["table merge id", "merge id", "source", "shared attribute", "none"],
+)
+def test_fetch_nwb_no_warning_without_a_skipped_source(
+    two_source_merge, caplog, table, restriction
+):
+    """No warning when every source with candidate rows has the attributes.
+
+    This covers a restriction with no source attribute, which must also not
+    report that it had no effect on the master.
+    """
+    t = two_source_merge
+    if isfunction(restriction):
+        restriction = restriction(t)
+    with caplog.at_level(logging.WARNING, logger="spyglass"):
+        table(t).fetch_nwb(restriction, multi_source=True)
+    assert _warnings(caplog) == []
+
+
+def test_close_nwb_does_not_repeat_the_warning(two_source_merge, caplog):
+    """``close_nwb`` resolves the fetch's rows without warning again."""
+    t = two_source_merge
+    with caplog.at_level(logging.WARNING, logger="spyglass"):
+        t["Merge"]().close_nwb({"tag": "x"})
+    assert _warnings(caplog) == []
 
 
 def test_fetch_nwb_export_logs_only_fetched_rows(two_source_merge):
@@ -398,6 +483,7 @@ def test_fetch_nwb_export_logs_only_fetched_rows(two_source_merge):
         "dict": {"leaf_a_id": 0},
         "source table and dict": dj.AndList([t["LeafA"], {"leaf_a_id": 0}]),
     }
+    no_match = {"analysis_id": "no match"}
 
     try:
         # Every export is logged before any is deleted: a deleted export's
@@ -408,6 +494,17 @@ def test_fetch_nwb_export_logs_only_fetched_rows(two_source_merge):
                 t["Merge"]().fetch_nwb(restriction)
             finally:
                 ExportSelection().stop_export()
+
+        ExportSelection().start_export(**paper, **no_match)
+        try:
+            assert t["Merge"]().fetch_nwb("leaf_a_id = 999999") == []
+        finally:
+            ExportSelection().stop_export()
+        assert not (
+            ExportSelection.Table
+            & (ExportSelection & paper & no_match)
+            & {"table_name": t["Merge"].full_table_name}
+        ), "a fetch of no rows logged the merge master"
 
         for analysis_id in restrictions:
             export = ExportSelection & paper & {"analysis_id": analysis_id}

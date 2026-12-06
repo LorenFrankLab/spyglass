@@ -109,17 +109,24 @@ return relevant tables.
 argument. The table's own restriction still applies.
 
 ```python
-# Selects only the files of this sort group
-SpikeSortingOutput().fetch_nwb({"nwb_file_name": nwb_file, "sort_group_id": 0})
+# Selects the file of this sorting
+SpikeSortingOutput().fetch_nwb({"sorting_id": sorting_id})
 
-# The `&` drops `sort_group_id`, so this selects every row of the table
-(SpikeSortingOutput & {"sort_group_id": 0}).fetch_nwb()
+# Do not do this: the `&` drops `sorting_id`, so every row is selected
+(SpikeSortingOutput & {"sorting_id": sorting_id}).fetch_nwb()
 ```
+
+Only attributes in a source table's own definition can be used. For example,
+`CurationV1` has `sorting_id` but not `nwb_file_name`, which belongs to a table
+upstream of it. A source that lacks a named attribute matches none of its rows,
+and a warning names that source. For upstream attributes, first find the merge
+ids, for example with `SpikeSortingOutput().get_restricted_merge_ids(key)`.
 
 A restriction that selects rows from more than one source raises an error. Pass
 `multi_source=True` to fetch from all of them. With `return_merge_ids=True`,
-`fetch_nwb` also returns the `merge_id` of each file. An attribute that no
-source has raises an error.
+`fetch_nwb` also returns the `merge_id` of each file. A dict key that no source
+has raises an error. A string is one clause: write an OR across sources as a
+list of dicts.
 
 ### Building Downstream
 
