@@ -190,13 +190,14 @@ def test_hash_and_upload_hold_no_transaction(store, declared, fake_client):
     the object store accepted the bytes. The tripartite split is what keeps
     the transaction down to the insert.
     """
-    from datajoint.autopopulate import AutoPopulate
+    from spyglass.utils.mixins.populate import PopulateMixin
 
     table = store.SharedRawFile()
 
-    # DataJoint's own `make` dispatches to the three below. Overriding it is
-    # what would put the transfer back inside the transaction.
-    assert type(table).make is AutoPopulate.make
+    # `PopulateMixin.make` passes through to DataJoint's own `make`, which
+    # dispatches to the three below. A `make` on the table is what would put
+    # the transfer back inside the transaction.
+    assert type(table).make is PopulateMixin.make
     for step in ("make_fetch", "make_compute", "make_insert"):
         assert callable(getattr(table, step))
 
