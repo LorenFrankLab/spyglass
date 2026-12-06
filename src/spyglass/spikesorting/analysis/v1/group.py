@@ -380,7 +380,9 @@ class SortedSpikesGroup(SpyglassMixin, dj.Manual):
                 (c for c in units_df.columns if c in CURATION_LABEL_COLUMNS),
                 None,
             )
-            if group_col is not None and not test_mode:
+            if test_mode:
+                pass  # label filters are off in test mode
+            elif group_col is not None:
                 include_unit &= SortedSpikesGroup.filter_units(
                     units_df[group_col].to_list(),
                     include_labels,

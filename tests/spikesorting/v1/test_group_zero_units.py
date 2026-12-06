@@ -74,6 +74,8 @@ def _fetch(monkeypatch, nwb_files, params=None):
         )
 
     monkeypatch.setattr(module, "SortedSpikesGroup", _FakeSortedSpikesGroup)
+    # Label filters are off in test mode.
+    monkeypatch.setattr(module, "test_mode", False)
     monkeypatch.setattr(
         module, "UnitSelectionParams", params or _ParamsRelation()
     )
@@ -161,7 +163,7 @@ def test_fetch_spike_data_unlabeled_sorting(
 def test_fetch_spike_data_unlabeled_sorting_warns(
     monkeypatch, caplog, include_labels, exclude_labels, n_warnings
 ):
-    """include_labels on an unlabeled curation warns once per merge id."""
+    """include_labels on an unlabeled curation warns for each merge id."""
     nwb_files = [
         {
             "object_id": pd.DataFrame(
