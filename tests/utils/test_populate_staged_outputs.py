@@ -1,7 +1,8 @@
 """Staged-output cleanup around DataJoint's tri-part ``_populate1``.
 
-DB-free: a stand-in table runs DataJoint's real ``_populate1`` against a fake
-connection.
+A stand-in table runs DataJoint's real ``_populate1`` against a fake
+connection, so these tests need no database. The one exception removes a real
+``AnalysisNwbfile`` file.
 """
 
 from pathlib import Path
@@ -59,11 +60,25 @@ def analysis_files(tmp_path, monkeypatch):
     return AnalysisNwbfile
 
 
-def _table_class(tmp_path, *, fetch=None, insert_error=None):
-    """Build a stand-in tri-part table staging a file, owner and folder."""
+def _staged_outputs(self, computed):
+    """The stand-in table's hook: every output its compute staged."""
+    from spyglass.utils.mixins.populate import StagedOutputs
+
+    return StagedOutputs(
+        analysis_file_names=(computed.analysis_file_name,),
+        paths=(computed.results_path, computed.bundle),
+        owners=(computed.owner,),
+    )
+
+
+def _table_class(tmp_path, *, fetch=None, insert_error=None, hook=True):
+    """Build a stand-in tri-part table staging a file, owner and folder.
+
+    ``hook=False`` leaves ``_staged_outputs`` for a subclass to define.
+    """
     from datajoint.autopopulate import AutoPopulate
 
-    from spyglass.utils.mixins.populate import PopulateMixin, StagedOutputs
+    from spyglass.utils.mixins.populate import PopulateMixin
 
     class Computed(NamedTuple):
         analysis_file_name: str
@@ -112,12 +127,8 @@ def _table_class(tmp_path, *, fetch=None, insert_error=None):
                 raise insert_error
             self.registered.append(analysis_file_name)
 
-        def _staged_outputs(self, computed):
-            return StagedOutputs(
-                analysis_file_names=(computed.analysis_file_name,),
-                paths=(computed.results_path, computed.bundle),
-                owners=(computed.owner,),
-            )
+        if hook:
+            _staged_outputs = _staged_outputs
 
     return Table
 
@@ -345,6 +356,48 @@ def test_wrapping_keeps_generator_make_and_signatures(tmp_path):
     assert Child.make_compute is table_cls.make_compute
 
 
+def test_hook_on_subclass_covers_inherited_methods(tmp_path, analysis_files):
+    """A subclass that only adds the hook still gets its outputs removed."""
+    parent = _table_class(
+        tmp_path, insert_error=RuntimeError("duplicate"), hook=False
+    )
+    inherited = (parent.make_compute, parent.make_insert)
+
+    class Child(parent):
+        _staged_outputs = _staged_outputs
+
+    with pytest.raises(RuntimeError, match="duplicate"):
+        _populate1(Child(), {"id": "a"})
+
+    assert _none_left(tmp_path, "a")
+    # The parent, which has no hook, keeps its own methods.
+    assert (parent.make_compute, parent.make_insert) == inherited
+
+
+@pytest.mark.parametrize("child_fails", [True, False])
+def test_insert_calling_super_releases_when_outermost_returns(
+    tmp_path, analysis_files, child_fails
+):
+    """Outputs stay recorded until a ``make_insert`` using ``super`` returns."""
+
+    class Child(_table_class(tmp_path)):
+        def make_insert(self, key, *args):
+            super().make_insert(key, *args)
+            if child_fails:
+                raise RuntimeError("part insert failed")
+
+    table = Child()
+
+    if child_fails:
+        with pytest.raises(RuntimeError, match="part insert failed"):
+            _populate1(table, {"id": "a"})
+    else:
+        assert _populate1(table, {"id": "a"}) is True
+
+    assert _none_left(tmp_path, "a") is child_fails
+    assert table.owners["a.nwb"].closed == int(child_fails)
+
+
 def test_tables_without_hook_are_not_wrapped():
     """Tables that do not define ``_staged_outputs`` keep their methods."""
     from datajoint.autopopulate import AutoPopulate
@@ -417,3 +470,19 @@ def test_cleanup_failure_preserves_populate_error(
     assert "Table.populate" in caplog.text
     assert "a.nwb" in caplog.text
     assert f"{failure} denied" in caplog.text
+
+
+def test_removes_unregistered_analysis_nwbfile(common, mini_insert, mini_dict):
+    """The real ``AnalysisNwbfile`` resolves a created, unregistered file."""
+    from spyglass.utils.mixins.populate import unlink_staged_analysis_file
+
+    _ = mini_insert
+    analysis_nwbfile = common.AnalysisNwbfile()
+    name = analysis_nwbfile.create(mini_dict["nwb_file_name"])
+    path = Path(analysis_nwbfile.get_abs_path(name))
+    assert path.exists()
+    assert not analysis_nwbfile & {"analysis_file_name": name}
+
+    unlink_staged_analysis_file(name, context="test")
+
+    assert not path.exists()

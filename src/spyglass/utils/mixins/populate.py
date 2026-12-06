@@ -9,8 +9,18 @@ from spyglass.utils.dj_helper_fn import NonDaemonPool, populate_pass_function
 from spyglass.utils.logging import logger
 from spyglass.utils.mixins.base import BaseMixin
 
-# Instance attribute: one list of recorded outputs per active ``_populate1``.
+# Instance attribute: one ``_Scope`` per active ``_populate1``.
 _SCOPES_ATTR = "_staged_output_scopes"
+# Set on the wrappers so an inherited one is not wrapped a second time.
+_WRAPPED_ATTR = "_records_staged_outputs"
+
+
+class _Scope:
+    """Outputs one ``_populate1`` call recorded and has not yet registered."""
+
+    def __init__(self):
+        self.outputs = []
+        self.insert_depth = 0  # make_insert calls running, through super()
 
 
 class StagedOutputs(NamedTuple):
@@ -76,22 +86,36 @@ def _recording_compute(compute):
         computed = compute(self, key, *args, **kwargs)
         scopes = self.__dict__.get(_SCOPES_ATTR)
         if scopes:
-            scopes[-1].append(self._staged_outputs(computed))
+            scopes[-1].outputs.append(self._staged_outputs(computed))
         return computed
 
+    setattr(make_compute, _WRAPPED_ATTR, True)
     return make_compute
 
 
 def _releasing_insert(insert):
-    """Wrap ``make_insert`` to forget the outputs it registered."""
+    """Wrap ``make_insert`` to forget the outputs it registered.
+
+    A subclass ``make_insert`` can call ``super().make_insert()``, so the
+    outputs are forgotten only when the outermost call returns.
+    """
 
     @functools.wraps(insert)
     def make_insert(self, key, *args, **kwargs):
-        insert(self, key, *args, **kwargs)
         scopes = self.__dict__.get(_SCOPES_ATTR)
-        if scopes:
-            scopes[-1].clear()
+        if not scopes:
+            insert(self, key, *args, **kwargs)
+            return
+        scope = scopes[-1]
+        scope.insert_depth += 1
+        try:
+            insert(self, key, *args, **kwargs)
+        finally:
+            scope.insert_depth -= 1
+        if scope.insert_depth == 0:
+            scope.outputs.clear()
 
+    setattr(make_insert, _WRAPPED_ATTR, True)
     return make_insert
 
 
@@ -112,8 +136,17 @@ class PopulateMixin(BaseMixin):
             ("make_compute", _recording_compute),
             ("make_insert", _releasing_insert),
         ):
-            method = cls.__dict__.get(name)
-            if method is not None:
+            # Look through the bases too: the hook can be defined on a
+            # subclass of the table that defines the methods.
+            method = next(
+                (
+                    vars(base)[name]
+                    for base in cls.__mro__
+                    if name in vars(base)
+                ),
+                None,
+            )
+            if method is not None and not getattr(method, _WRAPPED_ATTR, False):
                 setattr(cls, name, wrap(method))
 
     # -------------------------------- populate --------------------------------
@@ -182,8 +215,9 @@ class PopulateMixin(BaseMixin):
             return super()._populate1(key, jobs, *args, **kwargs)
 
         scopes = self.__dict__.setdefault(_SCOPES_ATTR, [])
-        pending = []
-        scopes.append(pending)
+        scope = _Scope()
+        scopes.append(scope)
+        pending = scope.outputs
         try:
             status = super()._populate1(key, jobs, *args, **kwargs)
         except BaseException:
