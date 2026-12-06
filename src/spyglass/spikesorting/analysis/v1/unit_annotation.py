@@ -8,6 +8,7 @@ from spyglass.spikesorting.analysis.v1._unit_annotation_helpers import (
 )
 from spyglass.spikesorting.analysis.v1.group import (
     _get_nwb_unit_ids,
+    _ids_are_positional,
     _get_spike_obj_name,
 )
 from spyglass.spikesorting.spikesorting_merge import SpikeSortingOutput
@@ -15,6 +16,9 @@ from spyglass.utils import logger
 from spyglass.utils.dj_mixin import SpyglassMixin
 
 schema = dj.schema("spikesorting_unit_annotation_v1")
+
+# Version written to UnitAnnotationPositionalIdMigration.migration_version
+MIGRATION_VERSION = 1
 
 
 @schema
@@ -81,12 +85,11 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
         merge_id = key["spikesorting_merge_id"]
         merge_restriction = {"spikesorting_merge_id": merge_id}
         marker = self._migration_marker_table()
-        # Unrestricted table: a restricted self could hide rows and mark an
-        # unmigrated merge.
-        merge_has_rows = bool(type(self)() & merge_restriction)
         merge_is_marked = bool(marker & merge_restriction)
 
-        if merge_has_rows and not merge_is_marked:
+        # Unrestricted table: a restricted self could hide rows and mark an
+        # unmigrated merge.
+        if not merge_is_marked and type(self)() & merge_restriction:
             # Dense 0..n-1 merges are absent from the audit.
             if not self.audit_positional_unit_ids(merge_ids=[merge_id]).empty:
                 raise ValueError(
@@ -97,7 +100,7 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
                     "UnitAnnotation.audit_positional_unit_ids() first: if this "
                     "merge's stored_unit_ids already are its true_unit_ids, "
                     "insert {'spikesorting_merge_id': "
-                    f"'{merge_id}', 'migration_version': 1"
+                    f"'{merge_id}', 'migration_version': {MIGRATION_VERSION}"
                     "} into UnitAnnotationPositionalIdMigration instead of "
                     "migrating."
                 )
@@ -123,23 +126,19 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
                     f"(valid ids: {sorted(nwb_unit_ids)})."
                 )
 
-        if merge_is_marked:
-            if unit_is_new:
-                self.insert1(unit_key)
-            # add annotation
-            self.Annotation().insert1(key, **kwargs)
-            return
-
-        # Marker, unit and annotation commit together.
-        def _write_marked():
-            marker.insert1({**merge_restriction, "migration_version": 1})
-            if unit_is_new:
-                self.insert1(unit_key)
-            self.Annotation().insert1(key, **kwargs)
-
-        # Joins a caller's open transaction; DataJoint rejects nested ones.
+        # Marker, unit and annotation commit together. Joins a caller's open
+        # transaction; DataJoint rejects nested ones.
         with self._safe_context():
-            _write_marked()
+            if not merge_is_marked:
+                marker.insert1(
+                    {
+                        **merge_restriction,
+                        "migration_version": MIGRATION_VERSION,
+                    }
+                )
+            if unit_is_new:
+                self.insert1(unit_key)
+            self.Annotation().insert1(key, **kwargs)
 
     @classmethod
     def audit_positional_unit_ids(cls, merge_ids=None):
@@ -178,29 +177,25 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
             annotated = annotated & merge_restrictions
             marker = marker & merge_restrictions
         migrated = set(marker.fetch("spikesorting_merge_id"))
-        audit_merge_ids = sorted(
-            set(annotated.fetch("spikesorting_merge_id")) - migrated, key=str
-        )
-        for merge_id in audit_merge_ids:
-            nwb_file = (
-                SpikeSortingOutput & {"merge_id": merge_id}
-            ).fetch_nwb()[0]
+        stored_by_merge: dict = {}
+        for merge_id, unit_id in zip(
+            *annotated.fetch("spikesorting_merge_id", "unit_id")
+        ):
+            stored_by_merge.setdefault(merge_id, []).append(int(unit_id))
+        for merge_id in sorted(set(stored_by_merge) - migrated, key=str):
+            merge_query = SpikeSortingOutput & {"merge_id": merge_id}
+            nwb_file = merge_query.fetch_nwb()[0]
             name = _get_spike_obj_name(nwb_file, allow_empty=True)
             true_ids = _get_nwb_unit_ids(nwb_file, name) if name else []
-            if true_ids == list(range(len(true_ids))):
+            merge_query.close_nwb()
+            if _ids_are_positional(true_ids):
                 continue
-            stored_ids = sorted(
-                int(unit_id)
-                for unit_id in (
-                    cls & {"spikesorting_merge_id": merge_id}
-                ).fetch("unit_id")
-            )
             rows.append(
                 {
                     "spikesorting_merge_id": merge_id,
                     "n_units": len(true_ids),
                     "true_unit_ids": true_ids,
-                    "stored_unit_ids": stored_ids,
+                    "stored_unit_ids": sorted(stored_by_merge[merge_id]),
                 }
             )
         return pd.DataFrame(rows, columns=columns)
@@ -212,7 +207,8 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
         """Remap positional annotation ids to NWB unit ids. Idempotent.
 
         Each merge is marked in the same transaction as its rewrite. The full
-        plan is validated before any write.
+        plan is validated before any write. Inside a caller's transaction the
+        writes join it.
 
         Parameters
         ----------
@@ -236,10 +232,8 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
         """
         audit = cls.audit_positional_unit_ids(merge_ids=merge_ids)
         plan = {}
-        candidate_merge_ids = []
         invalid_by_merge = {}
         for row in audit.itertuples(index=False):
-            candidate_merge_ids.append(row.spikesorting_merge_id)
             true_ids = row.true_unit_ids
             invalid = [
                 unit_id
@@ -274,7 +268,7 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
                 "UnitAnnotationPositionalIdMigration instead of migrating."
             )
 
-        if dry_run or not candidate_merge_ids:
+        if dry_run or audit.empty:
             return plan
 
         marker_table = cls._migration_marker_table()
@@ -285,16 +279,14 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
             row["unit_id"] = mapping.get(old_id, old_id)
             return row
 
-        with cls.connection.transaction:
-            for merge_id in candidate_merge_ids:
+        # Joins a caller's open transaction; DataJoint rejects nested ones.
+        with cls._safe_context():
+            for merge_id in audit["spikesorting_merge_id"]:
                 restriction = {"spikesorting_merge_id": merge_id}
                 # Marker first, so a concurrent migration collides before
                 # rewriting rows.
                 marker_table.insert1(
-                    {
-                        **restriction,
-                        "migration_version": 1,
-                    }
+                    {**restriction, "migration_version": MIGRATION_VERSION}
                 )
                 mapping = plan.get(merge_id, {})
                 if not mapping:
@@ -377,8 +369,8 @@ class UnitAnnotation(SpyglassMixin, dj.Manual):
         for nwb_file, merge_id in zip(nwb_file_list, merge_ids):
             nwb_field_name = _get_spike_obj_name(nwb_file)
             nwb_unit_ids = _get_nwb_unit_ids(nwb_file, nwb_field_name)
-            if merge_id not in migrated_merge_ids and nwb_unit_ids != list(
-                range(len(nwb_unit_ids))
+            if merge_id not in migrated_merge_ids and not _ids_are_positional(
+                nwb_unit_ids
             ):
                 raise ValueError(
                     "UnitAnnotation.fetch_unit_spikes: rows for "
