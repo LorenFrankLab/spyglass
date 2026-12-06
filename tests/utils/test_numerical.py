@@ -292,6 +292,9 @@ def test_finite_vector_keeps_integers_float64_holds_exactly(values):
         pytest.param(
             np.array([], dtype="U1"), "must contain finite real", id="no-strs"
         ),
+        pytest.param(
+            [np.array(1.0)], "must contain finite real", id="list-of-0d-array"
+        ),
         pytest.param([1j], "must contain finite real", id="complex"),
         pytest.param(["1"], "must contain finite real", id="str"),
         pytest.param([None], "must contain finite real", id="none"),
@@ -307,6 +310,11 @@ def test_finite_vector_keeps_integers_float64_holds_exactly(values):
             [1.5, np.int64(2**53 + 1)],
             "has an integer that float64 cannot",
             id="inexact-np-int-beside-float",
+        ),
+        pytest.param(
+            [2**53 + 1, np.longdouble(1.25)],
+            "has an integer that float64 cannot",
+            id="inexact-beside-longdouble",
         ),
         pytest.param(
             np.array([0, -(2**53) - 1]),
@@ -338,6 +346,12 @@ def test_finite_vector_rejects_nonfinite_non_real_and_wrong_shapes(
 ):
     with pytest.raises(ValueError, match=f"spike_times {match}"):
         finite_vector(values, name="spike_times")
+
+
+@pytest.mark.parametrize("validator", [integer_vector, finite_vector])
+def test_vector_of_the_returned_dtype_is_not_copied(validator):
+    values = validator([3, 1, 3], name="values")
+    assert validator(values, name="values") is values
 
 
 # finite_intervals
@@ -380,12 +394,6 @@ def test_finite_intervals_readonly_from_list():
     got = finite_intervals([[0.0, 1.0]], name="intervals", readonly=True)
     np.testing.assert_array_equal(got, [[0.0, 1.0]])
     assert not got.flags.writeable
-
-
-@pytest.mark.parametrize("validator", [integer_vector, finite_vector])
-def test_vector_of_the_returned_dtype_is_not_copied(validator):
-    values = validator([3, 1, 3], name="values")
-    assert validator(values, name="values") is values
 
 
 @pytest.mark.parametrize(

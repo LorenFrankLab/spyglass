@@ -58,11 +58,21 @@ def integer_scalar(
 
 
 def _array(values, *, name):
+    """Return ``values`` as an array whose elements NumPy has not coerced.
+
+    Only a NumPy array has a dtype of its own. For any other input NumPy
+    infers one, turning a boolean beside a number into a number and an
+    integer beside a float into a float, so that input comes back as an
+    object array of the original elements.
+    """
     # np.asarray drops the mask, which would turn masked entries into data.
     if np.ma.is_masked(values):
         raise ValueError(f"{name} must not have masked values.")
     try:
-        return np.asarray(values)
+        array = np.asarray(values)  # also refuses ragged input
+        if isinstance(values, np.ndarray):
+            return array
+        return np.asarray(values, dtype=object)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{name} must be a numerical array.") from exc
 
@@ -74,7 +84,8 @@ def integer_vector(
 
     Python sequences are checked element-wise so NumPy cannot coerce
     booleans or cast large unsigned values. Empty 1D inputs are valid, except
-    an empty array whose dtype could not hold integers, such as bool or str.
+    an empty array of a non-integer dtype such as bool or str. An empty
+    float64 array is valid because that is the dtype of ``np.array([])``.
 
     Parameters
     ----------
@@ -103,37 +114,32 @@ def integer_vector(
     array = _array(values, name=name)
     if array.ndim != 1:
         raise ValueError(f"{name} must be a one-dimensional integer array.")
-    if not array.size:
-        # float64 is allowed because NumPy gives it to ``[]`` and
-        # ``np.array([])``, which carry no dtype of their own.
-        if array.dtype.kind not in "iuO" and array.dtype != np.float64:
-            raise ValueError(
-                f"{name} must contain integers, without booleans or rounding."
-            )
-        return np.empty(0, dtype=np.int64)
-    if not isinstance(values, np.ndarray) or array.dtype.kind == "O":
-        result = np.asarray(
+    if array.dtype.kind == "O":
+        return np.asarray(
             [
                 integer_scalar(value, name=name, nonnegative=nonnegative)
-                for value in values
+                for value in array.tolist()
             ],
             dtype=np.int64,
         )
-    else:
-        if array.dtype.kind not in "iu":
-            raise ValueError(
-                f"{name} must contain integers, without booleans or rounding."
-            )
-        if array.dtype.kind == "u" and np.any(array > np.uint64(_INT64.max)):
-            raise ValueError(f"{name} must fit in int64.")
-        result = array.astype(np.int64, copy=False)
-        if nonnegative and np.any(result < 0):
-            raise ValueError(f"{name} must contain nonnegative integers.")
+    # ``np.array([])`` is float64, so an empty float64 array says nothing
+    # about what its values would have been.
+    if array.dtype == np.float64 and not array.size:
+        return np.empty(0, dtype=np.int64)
+    if array.dtype.kind not in "iu":
+        raise ValueError(
+            f"{name} must contain integers, without booleans or rounding."
+        )
+    if array.dtype.kind == "u" and np.any(array > np.uint64(_INT64.max)):
+        raise ValueError(f"{name} must fit in int64.")
+    result = array.astype(np.int64, copy=False)
+    if nonnegative and np.any(result < 0):
+        raise ValueError(f"{name} must contain nonnegative integers.")
     return result
 
 
-def _is_real(value):
-    return isinstance(value, Real) and not isinstance(value, _BOOLS)
+def _is_real_type(kind):
+    return issubclass(kind, Real) and not issubclass(kind, _BOOLS)
 
 
 def finite_scalar(
@@ -171,7 +177,7 @@ def finite_scalar(
         float64, is an integer that float64 would round, or breaks a
         requested sign constraint.
     """
-    if not _is_real(value):
+    if not _is_real_type(type(value)):
         raise ValueError(f"{name} must be a finite real scalar.")
     try:
         result = float(value)
@@ -191,55 +197,38 @@ def finite_scalar(
     return result
 
 
-def _finite_array(values, array, *, name, readonly=False):
-    """Convert ``array``, which is ``np.asarray(values)``, to finite float64."""
+def _finite_array(array, *, name, readonly=False):
+    """Convert the result of `_array` to finite float64."""
     not_real = f"{name} must contain finite real numbers."
     not_finite = f"{name} must contain only finite values."
-    # The elements as given, wherever float64 might have rounded an integer.
-    exact = None
     if array.dtype.kind == "O":
-        # Reached by object arrays and by sequences holding a Python int
-        # beyond uint64, so the elements are checked one by one.
-        exact = array
-        items = array.ravel().tolist()
-        if not all(map(_is_real, items)):
+        if not all(map(_is_real_type, set(map(type, array.ravel().tolist())))):
             raise ValueError(not_real)
         try:
-            floats = [float(item) for item in items]
+            result = array.astype(np.float64)
         except OverflowError as exc:
             raise ValueError(not_finite) from exc
-        result = np.array(floats, dtype=np.float64).reshape(array.shape)
     elif array.dtype.kind in "iuf":
-        if not isinstance(values, np.ndarray):
-            # NumPy has already turned a boolean beside a number into a
-            # number, and an integer beside a float into a float.
-            exact = np.asarray(values, dtype=object).reshape(array.shape)
-            if any(isinstance(item, _BOOLS) for item in exact.flat):
-                raise ValueError(not_real)
-        elif array.dtype.kind != "f":
-            exact = array
         with np.errstate(over="ignore", invalid="ignore"):
-            result = array.astype(np.float64, copy=False)
+            # A typed array is the caller's, so readonly needs its own copy.
+            result = array.astype(np.float64, copy=readonly)
     else:
         raise ValueError(not_real)
     if not np.all(np.isfinite(result)):
         raise ValueError(not_finite)
-    if exact is not None:
+    if array.dtype.kind != "f":
         large = (result >= _FLOAT64_EXACT_INT) | (result <= -_FLOAT64_EXACT_INT)
         # Python compares an int with a float exactly; NumPy would round.
         if any(
             isinstance(item, Integral) and int(item) != rounded
             for item, rounded in zip(
-                exact[large].tolist(), result[large].tolist()
+                array[large].tolist(), result[large].tolist()
             )
         ):
             raise ValueError(
                 f"{name} has an integer that float64 cannot hold exactly."
             )
     if readonly:
-        # Copy only what could still be the caller's memory.
-        if result is array and not isinstance(values, (list, tuple)):
-            result = result.copy()
         result.flags.writeable = False
     return result
 
@@ -251,7 +240,7 @@ def finite_vector(values: ArrayLike, *, name: str) -> np.ndarray:
     ----------
     values : array_like, shape (n_values,)
         Real values. A NumPy array needs an integer, float, or object dtype;
-        an object array is checked element by element.
+        an object array or any other sequence is checked element by element.
     name : str
         Argument name used in the error message.
 
@@ -272,7 +261,7 @@ def finite_vector(values: ArrayLike, *, name: str) -> np.ndarray:
     array = _array(values, name=name)
     if array.ndim != 1:
         raise ValueError(f"{name} must be a one-dimensional array.")
-    return _finite_array(values, array, name=name)
+    return _finite_array(array, name=name)
 
 
 def finite_intervals(
@@ -288,7 +277,8 @@ def finite_intervals(
     ----------
     values : array_like, shape (n_intervals, 2)
         ``[start, stop]`` rows. A NumPy array needs an integer, float, or
-        object dtype; an object array is checked element by element.
+        object dtype; an object array or any other sequence is checked
+        element by element.
     name : str
         Argument name used in the error message.
     readonly : bool, optional
@@ -314,7 +304,7 @@ def finite_intervals(
         array = array.reshape(0, 2)
     if array.ndim != 2 or array.shape[1] != 2:
         raise ValueError(f"{name} must have shape (n, 2).")
-    result = _finite_array(values, array, name=name, readonly=readonly)
+    result = _finite_array(array, name=name, readonly=readonly)
     if np.any(result[:, 1] < result[:, 0]):
         raise ValueError(f"{name} stop must be at least its start.")
     return result
