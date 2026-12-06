@@ -167,6 +167,8 @@ Table().delete({"nwb_file_name": nwb_file_name})
     `force_permission` or `warn` #1718
 - Refuse a positional delete restriction that shares no attribute with the
     table, which DataJoint would ignore and so delete every row #1718
+- Return the dry-run summary from `delete(dry_run=True)`, as `cautious_delete`
+    does #1718
 
 ### Pipelines
 

@@ -256,7 +256,7 @@ class CautiousDeleteMixin(BaseMixin):
 
     def delete(self, *restrictions, **kwargs):
         """Alias for cautious_delete, overwrites datajoint.table.Table.delete"""
-        self.cautious_delete(*restrictions, **kwargs)
+        return self.cautious_delete(*restrictions, **kwargs)
 
     def super_delete(self, *restrictions, warn=True, **kwargs):
         """Alias for datajoint.table.Table.delete.

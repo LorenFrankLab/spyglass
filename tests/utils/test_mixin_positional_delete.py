@@ -182,6 +182,16 @@ def test_no_effect_restriction_raises(table, del_schema, method, restriction):
     assert checked == [], "Permission check ran on the unrestricted table"
 
 
+def test_delete_returns_dry_run_summary(table):
+    """``delete`` returns the dry-run summary, as ``cautious_delete`` does."""
+    tbl, _ = table
+
+    ret = tbl.delete({"id": 1}, dry_run=True)
+
+    assert ret is not None, "delete dropped the dry-run summary"
+    assert _ids(tbl) == {1, 2, 3}, "Dry run deleted rows"
+
+
 @pytest.fixture
 def merge(del_schema, monkeypatch):
     """DelMerge with one entry per DelParent row (ids 1-3)."""
