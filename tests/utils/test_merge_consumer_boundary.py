@@ -140,6 +140,7 @@ def two_source_merge(dj_conn, mini_dict):
         "LeafA": LeafA,
         "Consumer": Consumer,
         "Downstream": Downstream,
+        "Nwbfile": Nwbfile,
         "nwb_file_name": nwb_file_name,
         **merge_ids,
     }
@@ -240,13 +241,17 @@ ARGUMENT_SELECTIONS = {
         lambda t: t["Consumer"],
         ["a0"],
     ),
-    "table with a source key as secondary attributes": (
-        lambda t: t["Downstream"],
+    "source table restricted by a downstream table": (
+        lambda t: t["LeafA"] & t["Downstream"],
         ["a1"],
     ),
-    "NOT a table with a source key": (
-        lambda t: dj.Not(t["Downstream"]),
-        ["a0", "b0", "b1"],
+    "NOT a source table": (
+        lambda t: dj.Not(t["LeafA"] & {"leaf_a_id": 0}),
+        ["a1", "b0", "b1"],
+    ),
+    "upstream table": (
+        lambda t: t["Nwbfile"] & {"nwb_file_name": t["nwb_file_name"]},
+        ["a0", "a1", "b0", "b1"],
     ),
     "source table": (lambda t: t["LeafA"] & {"leaf_a_id": 0}, ["a0"]),
     "source table with no rows": (
@@ -337,6 +342,13 @@ def test_fetch_nwb_source_without_class_raises(two_source_merge, monkeypatch):
     with pytest.raises(ValueError, match="No source class found for LeafB"):
         t["Merge"]().fetch_nwb(multi_source=True)
     assert _fetched(t, t["Merge"](), {"leaf_a_id": 0}) == ["a0"]
+
+
+def test_fetch_nwb_table_keyed_by_other_attributes_raises(two_source_merge):
+    """A table is read as its primary keys, so a key no source has raises."""
+    t = two_source_merge
+    with pytest.raises(ValueError, match=r"\['downstream_id'\]"):
+        t["Merge"]().fetch_nwb(t["Downstream"], multi_source=True)
 
 
 def test_fetch_nwb_multi_source_raises_without_opt_in(two_source_merge):

@@ -103,9 +103,13 @@ class Merge(ExportMixin, dj.Manual):
         Returns
         -------
         dict, str, bool, query, list, dj.AndList, or dj.Not
-            The same restriction, with a mapping or record as a dict, an
-            array or dataframe as a list of dicts, and a table class as an
-            instance.
+            The same restriction, with a mapping or record as a dict, and an
+            array or dataframe as a list of dicts. A table or query that
+            holds ``merge_id`` is projected to it. Any other table or query
+            is read as its primary keys, a list of dicts, so that it selects
+            the same rows as its keys do. Matching on whichever attributes a
+            source shares with it (often only ``nwb_file_name``) would not
+            identify rows.
 
         Raises
         ------
@@ -115,10 +119,15 @@ class Merge(ExportMixin, dj.Manual):
             attributes.
         """
         plain = Merge._plain_restriction
-        if isinstance(restriction, (bool, str, QueryExpression)):
+        if isinstance(restriction, (bool, str)):
             return restriction
         if isclass(restriction) and issubclass(restriction, QueryExpression):
-            return restriction()
+            restriction = restriction()
+        if isinstance(restriction, QueryExpression):
+            if RESERVED_PRIMARY_KEY not in restriction.heading.names:
+                return restriction.fetch("KEY")
+            # Keep merge_id where it is a secondary attribute
+            return dj.U(RESERVED_PRIMARY_KEY) & restriction
         if isinstance(restriction, dj.Not):
             return dj.Not(plain(restriction.restriction))
         if isinstance(restriction, Mapping):
@@ -184,7 +193,7 @@ class Merge(ExportMixin, dj.Manual):
         return dj.Not(restriction)
 
     @staticmethod
-    def _applicable_restriction(restriction, valid_attrs: set, source_key=()):
+    def _applicable_restriction(restriction, valid_attrs: set):
         """Rewrite a restriction for one source's ``master * part * parent``.
 
         A clause the source cannot evaluate becomes ``False``. DataJoint
@@ -197,31 +206,19 @@ class Merge(ExportMixin, dj.Manual):
         valid_attrs : set
             Attribute names of this source's join (master columns plus the
             parent's heading).
-        source_key : sequence of str, optional
-            Primary key of the source table.
 
         Returns
         -------
         dict, str, bool, query, list, dj.AndList, or dj.Not
-            The restriction, with ``False`` in place of each clause that
-            cannot apply:
-
-            - a dict or string that names an attribute the join lacks. A
-              string is one clause, so an OR written inside a string must
-              name only attributes of one source.
-            - a query that neither holds ``merge_id`` or the whole source
-              key, nor has its own whole primary key in the join. Sharing
-              part of a key (often ``nwb_file_name``) does not identify
-              rows.
-
-            A query is projected to its primary key, ``merge_id`` and the
-            source key, because DataJoint cannot restrict on an attribute
-            that is secondary on both sides.
+            The restriction, with ``False`` in place of each dict or string
+            that names an attribute the join lacks. A string is one clause,
+            so an OR written inside a string must name only attributes of
+            one source. A query holds only ``merge_id`` and always applies.
         """
         if isinstance(restriction, dj.Not):
             return Merge._negated(
                 Merge._applicable_restriction(
-                    restriction.restriction, valid_attrs, source_key
+                    restriction.restriction, valid_attrs
                 )
             )
         if isinstance(restriction, (dict, str)):
@@ -229,24 +226,8 @@ class Merge(ExportMixin, dj.Manual):
             return restriction if named <= valid_attrs else False
         if isinstance(restriction, list):  # AndList is a list
             return type(restriction)(
-                Merge._applicable_restriction(sub, valid_attrs, source_key)
+                Merge._applicable_restriction(sub, valid_attrs)
                 for sub in restriction
-            )
-        if isinstance(restriction, QueryExpression):
-            heading = restriction.heading
-            row_keys = [[RESERVED_PRIMARY_KEY], source_key]
-            identifies_rows = any(
-                key and set(key) <= set(heading.names) for key in row_keys
-            )
-            if (
-                not identifies_rows
-                and not set(heading.primary_key) <= valid_attrs
-            ):
-                return False
-            return restriction.proj(
-                *{RESERVED_PRIMARY_KEY, *source_key}.intersection(
-                    heading.secondary_attributes
-                )
             )
         return restriction
 
@@ -734,7 +715,7 @@ class Merge(ExportMixin, dj.Manual):
                 parent_pk = parent.primary_key
                 joined = joined * parent
             applicable = self._applicable_restriction(
-                restriction, set(joined.heading.names), parent_pk
+                restriction, set(joined.heading.names)
             )
             rows = (joined & applicable).fetch(
                 self._reserved_pk, *parent_pk, as_dict=True
