@@ -170,6 +170,16 @@ iv = Interval([[0.0, 3.0], [2.0, 5.0], [7.0, 9.0]])
 iv.consolidate().times  # [[0.0, 5.0], [7.0, 9.0]]
 ```
 
+Intervals that only share an endpoint stay separate. Pass `merge_touching=True`
+to merge those too. `intersect` takes the same option and applies it to both
+lists first:
+
+```python
+iv = Interval([[0.0, 3.0], [3.0, 5.0], [7.0, 9.0]])
+iv.consolidate().times  # [[0.0, 3.0], [3.0, 5.0], [7.0, 9.0]]
+iv.consolidate(merge_touching=True).times  # [[0.0, 5.0], [7.0, 9.0]]
+```
+
 ### Chaining
 
 Because every operation returns an `Interval`, a multi-step pipeline can be
