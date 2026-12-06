@@ -898,14 +898,13 @@ class Interval:
         # Merge the intervals to remove into sorted, separate spans. A span
         # starts where an interval begins after every earlier one has ended.
         intervals2 = np.reshape(intervals2, (-1, 2))
-        intervals2 = intervals2[np.argsort(intervals2[:, 0], kind="stable")]
+        intervals2 = intervals2[np.argsort(intervals2[:, 0])]
         latest_end = np.maximum.accumulate(intervals2[:, 1])
         is_span_start = np.ones(len(intervals2), dtype=bool)
         is_span_start[1:] = intervals2[1:, 0] > latest_end[:-1]
         span_starts = intervals2[is_span_start, 0]
-        span_ends = np.maximum.reduceat(
-            intervals2[:, 1], np.flatnonzero(is_span_start)
-        )
+        # A span ends at the row before the next span starts
+        span_ends = latest_end[np.roll(is_span_start, -1)]
 
         result = []
         for start1, end1 in intervals1:
