@@ -60,14 +60,27 @@ def tables(dj_conn, teardown, guards):
                     allow_direct_insert=True,
                 )
 
-    schema = dj.Schema(
-        context=dict(GuardParams=GuardParams, GuardGroup=GuardGroup)
+    class GuardComputed(SpyglassMixin, guards.FactoryOnlyMaster, dj.Computed):
+        definition = """
+        -> GuardParams
+        """
+
+        def make(self, key):
+            self.insert1(key, allow_direct_insert=True)
+
+    context = dict(
+        GuardParams=GuardParams,
+        GuardGroup=GuardGroup,
+        GuardComputed=GuardComputed,
     )
-    schema(GuardParams)
-    schema(GuardGroup)
+    schema = dj.Schema(context=context)
+    for table in context.values():
+        schema(table)
     schema.activate(SCHEMA_NAME, connection=dj_conn)
 
-    yield SimpleNamespace(params=GuardParams, group=GuardGroup)
+    yield SimpleNamespace(
+        params=GuardParams, group=GuardGroup, computed=GuardComputed
+    )
 
     if teardown:
         schema.drop(force=True)
@@ -134,6 +147,22 @@ def test_factory_master_allow_direct_insert(tables):
 
     tables.group.create_group("built", [0, 1])
     assert len(tables.group.Member & {"group_name": "built"}) == 2
+
+
+def test_computed_master_allow_direct_insert(tables, guards):
+    """The flag also reaches DataJoint, which needs it outside ``make``."""
+    key = {"params_name": "default"}
+
+    with pytest.raises(guards.UnsupportedDirectInsertError):
+        tables.computed().insert1(key)
+    assert not tables.computed & key
+
+    tables.computed().insert1(key, allow_direct_insert=True)
+    assert tables.computed & key
+
+    (tables.computed & key).delete_quick()
+    tables.computed.populate(key)
+    assert tables.computed & key
 
 
 def test_factory_master_update1(tables, guards):

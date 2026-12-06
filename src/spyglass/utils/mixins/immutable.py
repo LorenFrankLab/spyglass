@@ -63,7 +63,9 @@ class _IdentityMasterGuard:
             Drop row keys not in the table heading. Default ``False``.
         allow_direct_insert : bool, optional
             Escape hatch for a deliberate maintenance or test bypass of
-            the create path. Default ``False``.
+            the create path. Default ``False``. Forwarded to
+            ``dj.Table.insert``, where the same keyword permits an insert
+            into an auto-populated table outside ``make``.
         **kwargs
             Additional keyword arguments forwarded to
             ``super().insert``.
@@ -80,11 +82,12 @@ class _IdentityMasterGuard:
                 f"{self._direct_insert_reason()} Pass allow_direct_insert=True "
                 "only for a maintenance or test bypass."
             )
-        super().insert(
+        return super().insert(
             rows,
             replace=replace,
             skip_duplicates=skip_duplicates,
             ignore_extra_fields=ignore_extra_fields,
+            allow_direct_insert=allow_direct_insert,
             **kwargs,
         )
 
@@ -114,7 +117,7 @@ class _IdentityMasterGuard:
                 "allow_master_mutation=True only for a maintenance edit of a "
                 "row with no live references."
             )
-        super().update1(row)
+        return super().update1(row)
 
 
 class FactoryOnlyMaster(_IdentityMasterGuard):
@@ -176,7 +179,7 @@ class ImmutableParamsLookup:
                 "new named row instead, or pass allow_param_mutation=True for "
                 "a maintenance edit of a row with no live references."
             )
-        super().update1(row)
+        return super().update1(row)
 
     def insert(self, rows, replace=False, *args, **kwargs):
         """Reject ``replace=True``; otherwise forward to the next ``insert``.
@@ -207,4 +210,4 @@ class ImmutableParamsLookup:
                 "content under the same name changes what they mean. Insert a "
                 "new named row instead."
             )
-        super().insert(rows, replace, *args, **kwargs)
+        return super().insert(rows, replace, *args, **kwargs)
