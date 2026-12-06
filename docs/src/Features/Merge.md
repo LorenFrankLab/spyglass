@@ -105,6 +105,22 @@ When provided as arguments, methods like `merge_get_part` and `merge_get_parent`
 will override the permissive treatment of mappings described above to only
 return relevant tables.
 
+`fetch_nwb` follows the same rule. Pass attributes of the source tables as the
+argument. The table's own restriction still applies.
+
+```python
+# Selects only the files of this sort group
+SpikeSortingOutput().fetch_nwb({"nwb_file_name": nwb_file, "sort_group_id": 0})
+
+# The `&` drops `sort_group_id`, so this selects every row of the table
+(SpikeSortingOutput & {"sort_group_id": 0}).fetch_nwb()
+```
+
+A restriction that selects rows from more than one source raises an error. Pass
+`multi_source=True` to fetch from all of them. With `return_merge_ids=True`,
+`fetch_nwb` also returns the `merge_id` of each file. An attribute that no
+source has raises an error.
+
 ### Building Downstream
 
 A downstream analysis will ideally be able to use all diverget pipelines

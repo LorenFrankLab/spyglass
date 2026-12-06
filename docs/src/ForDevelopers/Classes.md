@@ -132,24 +132,23 @@ These mixins form a dependency chain for NWB file fetching and export logging:
 `Merge.fetch_nwb` and `Merge.close_nwb` share `_restricted_sources`, so a
 release resolves the same rows the fetch held.
 
-- Master-column (`merge_id`, `source`) and un-introspectable (`True`, string)
-    restrictions use per-source `merge_restrict_class`. Source discovery applies
-    the full master restriction, so `{"source": X}` resolves to one source.
-- A string naming a parent attribute fails against the master, so each source's
-    `master * part * parent` join is probed instead. If no source can evaluate
-    it (a typo, bad SQL), the original error is re-raised rather than returning
-    an empty list.
-- Parent-attribute dict/list restrictions resolve through
-    `master * part * parent`, keeping per source only the clauses its parent can
-    evaluate (`_applicable_restriction`). This preserves OR structure:
+- Each source is resolved on its own `master * part * parent` join. A
+    restriction can name master columns (`merge_id`, `source`), parent
+    attributes, or both. The table's own restriction (`Merge & ...`) always
+    applies as well.
+- `_applicable_restriction` rewrites the restriction for each source. A dict or
+    string that names an attribute the source lacks becomes `False`, because
+    DataJoint would ignore it and match every row. This keeps OR structure:
     `[{"leaf_a_id": 0}, {"leaf_b_id": 0}]` routes each branch to its own source.
-    A `True` or `{}` clause inside an OR matches everything.
-- Skipped sources and no-match results warn rather than raise, since a caller
-    may restrict on one source's key.
-- The parent is restricted by primary key from the matched join, because
-    DataJoint rejects `parent & matched` when they share a secondary attribute.
-    Parent key to `merge_id` is 1:1 because `Merge.insert` hashes the parent key
-    and source.
+- A table used as the restriction is projected to its primary key. It becomes
+    `False` for a source that shares none of those attributes.
+- An attribute that no source has (a typo) raises a `ValueError`. An attribute
+    that exists but matches no row returns an empty list.
+- The parent is restricted by the primary keys of the matched rows. Each
+    matched row also gives the `merge_id` of its file, so no file is looked up
+    by content.
+- The joins are not logged for export. `fetch_nwb` logs the merge rows it
+    returned.
 - `Merge & {parent_attr: value}` silently drops a parent attribute; pass it as
     the `fetch_nwb(restriction)` argument instead.
 
