@@ -11,8 +11,6 @@ speeds. eLife 10, e64505 (2021).
 from __future__ import annotations
 
 import copy
-import uuid
-from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Union
 
 import datajoint as dj
@@ -33,9 +31,9 @@ from spyglass.decoding.v1.utils import (
     concatenate_interval_results,
     create_interval_labels,
     get_valid_kwargs,
+    save_decoder_results,
 )
 from spyglass.position.position_merge import PositionOutput  # noqa: F401
-from spyglass.settings import config
 from spyglass.spikesorting.analysis.v1.group import SortedSpikesGroup
 from spyglass.spikesorting.spikesorting_merge import (
     SpikeSortingOutput,  # noqa: F401
@@ -376,28 +374,7 @@ class SortedSpikesDecodingV1(SpyglassMixin, dj.Computed):
         classifier_path : Path
             Path where classifier was saved (.pkl file)
         """
-        nwb_file_name = key["nwb_file_name"].replace("_.nwb", "")
-
-        # Make sure the results directory exists
-        results_dir = Path(config["SPYGLASS_ANALYSIS_DIR"]) / nwb_file_name
-        results_dir.mkdir(parents=True, exist_ok=True)
-
-        # Generate a unique path for the results file
-        path_exists = True
-        while path_exists:
-            results_path = (
-                results_dir / f"{nwb_file_name}_{str(uuid.uuid4())}.nc"
-            )
-            # if the results_path already exists, try a different uuid
-            path_exists = results_path.exists()
-
-        # Save results and model to disk
-        classifier.save_results(results, results_path)
-
-        classifier_path = results_path.with_suffix(".pkl")
-        classifier.save_model(classifier_path)
-
-        return results_path, classifier_path
+        return save_decoder_results(classifier, results, key)
 
     def fetch_results(self) -> xr.Dataset:
         """Retrieve the decoding results.

@@ -821,9 +821,6 @@ def mock_save_decoder_results_globally(mock_results_storage):
     This prevents NetCDF4/HDF5 engine detection errors in CI by:
     1. Writing netCDF files with explicit netcdf4 engine
     2. Storing actual data in memory for loading via mock_detector_io_globally
-
-    Yields the real ``ClusterlessDecodingV1._save_decoder_results``, for a test
-    of that method itself.
     """
     from unittest.mock import patch
 
@@ -834,8 +831,6 @@ def mock_save_decoder_results_globally(mock_results_storage):
     from spyglass.decoding.v1.clusterless import ClusterlessDecodingV1
     from spyglass.decoding.v1.sorted_spikes import SortedSpikesDecodingV1
 
-    real_clusterless_save = ClusterlessDecodingV1._save_decoder_results
-
     # Patch both tables' _save_decoder_results methods globally
     with (
         patch.object(
@@ -845,7 +840,7 @@ def mock_save_decoder_results_globally(mock_results_storage):
             SortedSpikesDecodingV1, "_save_decoder_results", _mock_save_results
         ),
     ):
-        yield real_clusterless_save
+        yield
 
 
 # ============================================================================

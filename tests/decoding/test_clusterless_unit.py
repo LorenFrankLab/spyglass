@@ -5,6 +5,9 @@ calculations, database operations) but mock the expensive external
 dependencies (non_local_detector, file I/O).
 """
 
+from pathlib import Path
+
+import numpy as np
 import pytest
 
 
@@ -120,9 +123,6 @@ def test_clusterless_refused_populate_removes_result_files(
     group_unitwave,
 ):
     """A populate refused after make_compute leaves no result files."""
-    from pathlib import Path
-
-    import numpy as np
     from datajoint.errors import DataJointError
 
     _ = pop_pos_group, group_unitwave  # ensure populated
@@ -175,33 +175,38 @@ def test_clusterless_refused_populate_removes_result_files(
     with pytest.raises(DataJointError, match="Referential integrity"):
         table.populate(selection_key)
 
-    assert len(fetch_calls) == 2
-    assert len(saved) == 2
-    assert not table & selection_key
-    assert [p for p in saved if Path(p).exists()] == []
+    assert len(fetch_calls) == 2, "make_fetch should run twice"
+    assert len(saved) == 2, "make_compute should save two files"
+    assert not table & selection_key, "A refused populate inserted a row"
+    assert [
+        p for p in saved if Path(p).exists()
+    ] == [], "Result files left behind"
 
 
-def test_clusterless_failed_save_removes_result_files(
-    decode_v1, mini_dict, mock_save_decoder_results_globally
+@pytest.mark.parametrize("failing_save", ["save_results", "save_model"])
+def test_failed_decoder_save_removes_result_files(
+    decode_v1, mini_dict, failing_save
 ):
-    """A save that fails after writing the results leaves neither file."""
-    real_save = mock_save_decoder_results_globally
+    """A save that fails after it wrote to disk leaves neither file."""
+    from spyglass.decoding.v1.utils import save_decoder_results
+
     written = []
 
     class Classifier:
-        def save_results(self, results, path):
-            path.write_text("results")
+        def _save(self, name, path):
+            path.write_text("partial")
             written.append(path)
+            if name == failing_save:
+                raise OSError("No space left on device")
+
+        def save_results(self, results, path):
+            self._save("save_results", path)
 
         def save_model(self, path):
-            path.write_text("partial model")
-            written.append(path)
-            raise OSError("No space left on device")
-
-    table = decode_v1.clusterless.ClusterlessDecodingV1()
+            self._save("save_model", path)
 
     with pytest.raises(OSError, match="No space left"):
-        real_save(table, classifier=Classifier(), results=None, key=mini_dict)
+        save_decoder_results(Classifier(), results=None, key=mini_dict)
 
-    assert len(written) == 2, "Both saves should have started"
+    assert written, "The failing save should have written a file"
     assert [p for p in written if p.exists()] == [], "Result files left behind"
