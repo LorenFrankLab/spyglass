@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import docker
 import pytest
 
+import tests.container as container
 from tests.container import DockerMySQLManager
 
 
@@ -14,6 +15,7 @@ class _FakeContainers:
     def __init__(self):
         self.container = None
         self.n_run = 0
+        self.health = "healthy"  # health of the next container run
 
     def get(self, name):
         if self.container is None:
@@ -25,7 +27,7 @@ class _FakeContainers:
         self.container = SimpleNamespace(
             name=kwargs["name"],
             status="running",
-            health="healthy",
+            health=self.health,
             reload=lambda: None,
             stop=lambda: None,
             remove=self._remove,
@@ -66,3 +68,19 @@ def test_wait_after_stop_starts_no_container(manager):
 
     assert manager.client.containers.n_run == 1
     assert manager.container_status is None
+
+
+def test_wait_raises_once_when_container_never_healthy(manager, monkeypatch):
+    """A database that cannot start fails every later wait without waiting."""
+    sleeps = []
+    monkeypatch.setattr(container.time, "sleep", sleeps.append)
+    manager.client.containers.health = "unhealthy"
+
+    with pytest.raises(RuntimeError, match="unhealthy after 6 s"):
+        manager.wait(timeout=6, wait=3)
+    assert sleeps == [3, 3]
+
+    with pytest.raises(RuntimeError, match="unhealthy after 6 s"):
+        manager.wait(timeout=6, wait=3)
+    assert sleeps == [3, 3]
+    assert manager.client.containers.n_run == 1
