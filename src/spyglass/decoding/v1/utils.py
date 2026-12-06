@@ -239,20 +239,17 @@ def save_decoder_results(
     """
     nwb_file_name = key["nwb_file_name"].replace("_.nwb", "")
 
-    # Make sure the results directory exists
     results_dir = Path(config["SPYGLASS_ANALYSIS_DIR"]) / nwb_file_name
     results_dir.mkdir(parents=True, exist_ok=True)
 
-    # Generate a unique path for the results file
     path_exists = True
     while path_exists:
         results_path = results_dir / f"{nwb_file_name}_{str(uuid.uuid4())}.nc"
-        # if the results_path already exists, try a different uuid
         path_exists = results_path.exists()
     classifier_path = results_path.with_suffix(".pkl")
 
-    # Save results and model to disk. Populate removes them only once
-    # make_compute has returned, so a failed save removes its own files.
+    # A caller can only clean up paths it gets back, so a failed save removes
+    # its own files.
     try:
         classifier.save_results(results, results_path)
         classifier.save_model(classifier_path)

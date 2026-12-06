@@ -353,26 +353,9 @@ class SortedSpikesDecodingV1(SpyglassMixin, dj.Computed):
         return classifier, results
 
     def _save_decoder_results(self, classifier, results, key):
-        """Save decoder results and model to disk (external I/O).
+        """Save results and model with ``save_decoder_results``.
 
-        This method wraps all file I/O operations, making it easy to
-        mock in tests to avoid filesystem dependencies.
-
-        Parameters
-        ----------
-        classifier : SortedSpikesDetector
-            Fitted classifier to save
-        results : xr.Dataset
-            Decoding results to save
-        key : dict
-            The key for naming files
-
-        Returns
-        -------
-        results_path : Path
-            Path where results were saved (.nc file)
-        classifier_path : Path
-            Path where classifier was saved (.pkl file)
+        Kept as a method so tests can mock the file I/O.
         """
         return save_decoder_results(classifier, results, key)
 

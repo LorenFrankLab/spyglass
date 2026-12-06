@@ -142,7 +142,7 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
 - Add opt-in `PopulateMixin` cleanup of files a tri-part `make_compute` wrote
-    when the populate fails before `make_insert` commits #1717
+    when the populate fails before `make_insert` returns #1717
 
 ### Pipelines
 
