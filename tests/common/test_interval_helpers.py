@@ -531,3 +531,22 @@ def test_consolidate_disjoint_and_empty_lists(interval_obj):
     assert (
         len(empty.union_consolidate()) == 0
     ), "Problem with Interval.union_consolidate on an empty list"
+
+
+@pytest.mark.parametrize("as_array", [False, True])
+def test_valid_times_keyword(interval_obj, as_array):
+    """Times given as `valid_times` are not carried into returned objects."""
+    times = [[0, 10], [20, 30]]
+    obj = interval_obj(
+        valid_times=np.array(times) if as_array else times,
+        interval_list_name="example",
+    )
+    assert obj.times.tolist() == times, "Problem with Interval(valid_times=x)"
+    ret = obj.intersect([[2, 3]])
+    assert ret.times.tolist() == [
+        [2, 3]
+    ], "Interval.intersect returned the valid_times keyword"
+    assert ret.name == "example", "Interval.intersect dropped the name"
+    assert (
+        interval_obj(**obj.as_dict) == obj
+    ), "Problem with Interval(**interval.as_dict)"

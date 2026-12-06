@@ -71,6 +71,7 @@ class Interval:
             "valid_times" and "interval_list_name" for times and name.
         """
 
+        valid_times = kwargs.pop("valid_times", None)  # only for this object
         self.kwargs = dict(  # Returned objects will set this behavior
             kwargs,
             no_overlap=no_overlap,
@@ -82,7 +83,7 @@ class Interval:
         self.name = name or kwargs.get("interval_list_name")
         self.pipeline = kwargs.get("pipeline")
         self.nwb_file_name = kwargs.get("nwb_file_name")
-        self.times = kwargs.get("valid_times") or interval_list
+        self.times = interval_list if valid_times is None else valid_times
         self.times = self._extract(self.times, from_inds=from_inds)
 
         if warn or no_duplicates:
