@@ -337,7 +337,9 @@ class IngestionMixin(BaseMixin):
 
         # check extension requirements (if any). Logs warning if objects found
         # and requirements not met
-        if not self.check_extension_requirements(ctx.nwb_file_name):
+        if not self.check_extension_requirements(
+            ctx.nwb_file_name, nwb_file=ctx.nwb_file
+        ):
             ctx.problem(
                 "soft",
                 "extension_unmet",
@@ -1279,13 +1281,18 @@ class IngestionMixin(BaseMixin):
             )
         ]
 
-    def check_extension_requirements(self, nwb_file_name: str) -> bool:
+    def check_extension_requirements(
+        self, nwb_file_name: str, nwb_file=None
+    ) -> bool:
         """Check that the NWB file meets the extension requirements (if any).
 
         Parameters
         ----------
         nwb_file_name : str
             The name of the NWB file to check.
+        nwb_file : pynwb.NWBFile, optional
+            The open file. Its source path is read instead of looking the name
+            up in `Nwbfile`, so a file not yet registered can be checked.
 
         Returns
         -------
@@ -1298,7 +1305,11 @@ class IngestionMixin(BaseMixin):
 
         from spyglass.common.common_nwbfile import Nwbfile
 
-        nwb_file_path = Nwbfile().get_abs_path(nwb_file_name)
+        # Not the open file's type map: that holds every extension pynwb has
+        # loaded, so it would pass a file that does not declare one.
+        nwb_file_path = getattr(nwb_file, "container_source", None)
+        if not nwb_file_path:
+            nwb_file_path = Nwbfile().get_abs_path(nwb_file_name)
         file_namespaces = get_file_namespaces(nwb_file_path)
 
         for extension, min_version in self._extension_requirements.items():

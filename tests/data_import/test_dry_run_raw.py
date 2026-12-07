@@ -96,6 +96,23 @@ def test_insert_sessions_resolves_the_nwbfile_foreign_key(
     assert not blocked, f"Nothing should be blocked on a good file: {blocked}"
 
 
+def test_extension_check_reads_an_unregistered_file(common, unregistered_raw):
+    """An extension check must not need the `Nwbfile` row.
+
+    It resolved the path through `Nwbfile`, so on a file not yet registered
+    it raised, and the plan carried a `parse_error` beside
+    `file_will_be_registered` for the same missing row.
+    """
+    from spyglass.common.common_optogenetics import OpticalFiberDevice
+    from spyglass.utils.nwb_helper_fn import get_nwb_file
+
+    nwb_file = get_nwb_file(str(unregistered_raw))
+
+    assert not OpticalFiberDevice().check_extension_requirements(
+        "checkonly20230622_.nwb", nwb_file=nwb_file
+    ), "The mini file does not declare ndx-ophys-devices"
+
+
 def test_planning_a_raw_file_resolves_every_cross_reference(
     common, unregistered_raw
 ):
