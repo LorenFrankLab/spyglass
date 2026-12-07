@@ -495,6 +495,38 @@ def test_export_limit_without_key_order_logs_all_candidates(
     ), "Export left out rows the limit chose from"
 
 
+@pytest.mark.parametrize(
+    "limited", ["fetch", "fetch_of_query", "top_then_query"]
+)
+def test_export_limit_without_key_order_keeps_restriction(
+    trodes_pos_v1, common, log_one_step, limited
+):
+    """A limit ordered by a non-key attribute exports no row outside the
+    restriction it chose from."""
+    import datajoint as dj
+
+    restricted = trodes_pos_v1 & ONE_PARAMS
+    by_params = "trodes_pos_params_name DESC"
+    top_row = restricted & dj.Top(limit=1, order_by=by_params)
+    intervals = common.IntervalList & POS_0
+    by_query = restricted & intervals
+    step = {
+        "fetch": lambda: restricted.fetch("KEY", limit=1, order_by=by_params),
+        "fetch_of_query": lambda: by_query.fetch(
+            "KEY", limit=1, order_by=by_params
+        ),
+        "top_then_query": lambda: (top_row & intervals).fetch("KEY"),
+    }[limited]
+    assert len(restricted) == 1 < len(trodes_pos_v1), "Fixture rows changed"
+
+    fetched, _, exported = log_one_step(trodes_pos_v1, step)
+
+    assert fetched == _keys(restricted), "Limit changed the fetched row"
+    assert _keys(exported) == _keys(
+        restricted
+    ), "Export holds rows outside the restriction"
+
+
 def test_export_fetch_limit_on_table_with_top_logs_fetched_row(
     trodes_pos_v1, log_one_step
 ):
