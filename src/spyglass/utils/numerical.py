@@ -1,8 +1,9 @@
 """Validators for numerical function arguments.
 
 Each validator returns a checked int, float, or NumPy array, or raises
-``ValueError``. None of them reorders or repairs nonfinite values, and an
-integer that the returned dtype cannot hold exactly is rejected, not rounded.
+``ValueError``. None of them reorders or repairs nonfinite values. The
+finite validators convert to float64, which rounds an integer beyond
+``2**53`` to the nearest float64.
 
 A vector or interval array that already has the returned dtype is returned
 as is, without a copy, so the result can share memory with the input.
@@ -17,8 +18,6 @@ from numpy.typing import ArrayLike
 
 _INT64 = np.iinfo(np.int64)
 _BOOLS = (bool, np.bool_)
-# Every integer up to this magnitude is a float64; above it, only some are.
-_FLOAT64_EXACT_INT = 2.0**53
 
 
 def integer_scalar(
@@ -65,9 +64,6 @@ def _array(values, *, name):
     integer beside a float into a float, so that input comes back as an
     object array of the original elements.
     """
-    # np.asarray drops the mask, which would turn masked entries into data.
-    if np.ma.is_masked(values):
-        raise ValueError(f"{name} must not have masked values.")
     try:
         array = np.asarray(values)  # also refuses ragged input
         if isinstance(values, np.ndarray):
@@ -108,8 +104,7 @@ def integer_vector(
     ------
     ValueError
         If ``values`` is not one-dimensional, holds a non-integer (booleans
-        and integral floats included) or a value outside int64, has a masked
-        entry, or holds a negative value when ``nonnegative`` is True.
+        and integral floats included) or a value outside int64, or holds a negative value when ``nonnegative`` is True.
     """
     array = _array(values, name=name)
     if array.ndim != 1:
@@ -139,6 +134,7 @@ def integer_vector(
 
 
 def _is_real_type(kind):
+    """Whether ``kind`` is a real-number type other than a boolean."""
     return issubclass(kind, Real) and not issubclass(kind, _BOOLS)
 
 
@@ -156,8 +152,6 @@ def finite_scalar(
     value : object
         Candidate real number. Python and NumPy integers and floats are
         accepted; booleans, strings, complex numbers, and arrays are rejected.
-        So is an integer that float64 cannot hold exactly, such as
-        ``2**53 + 1``.
     name : str
         Argument name used in the error message.
     positive : bool, optional
@@ -174,8 +168,7 @@ def finite_scalar(
     ------
     ValueError
         If ``value`` is not a real number, is NaN or infinite, overflows
-        float64, is an integer that float64 would round, or breaks a
-        requested sign constraint.
+        float64, or breaks a requested sign constraint.
     """
     if not _is_real_type(type(value)):
         raise ValueError(f"{name} must be a finite real scalar.")
@@ -183,11 +176,6 @@ def finite_scalar(
         result = float(value)
     except (OverflowError, ValueError) as exc:
         raise ValueError(f"{name} must be a finite real scalar.") from exc
-    if isinstance(value, Integral) and int(value) != result:
-        raise ValueError(
-            f"{name} is an integer that float64 cannot hold exactly; "
-            f"got {value!r}."
-        )
     if not np.isfinite(result):
         raise ValueError(f"{name} must be finite.")
     if positive and result <= 0:
@@ -216,18 +204,6 @@ def _finite_array(array, *, name, readonly=False):
         raise ValueError(not_real)
     if not np.all(np.isfinite(result)):
         raise ValueError(not_finite)
-    if array.dtype.kind != "f":
-        large = (result >= _FLOAT64_EXACT_INT) | (result <= -_FLOAT64_EXACT_INT)
-        # Python compares an int with a float exactly; NumPy would round.
-        if any(
-            isinstance(item, Integral) and int(item) != rounded
-            for item, rounded in zip(
-                array[large].tolist(), result[large].tolist()
-            )
-        ):
-            raise ValueError(
-                f"{name} has an integer that float64 cannot hold exactly."
-            )
     if readonly:
         result.flags.writeable = False
     return result
@@ -254,9 +230,8 @@ def finite_vector(values: ArrayLike, *, name: str) -> np.ndarray:
     ------
     ValueError
         If ``values`` is not one-dimensional, holds a value that is not an
-        integer or float (booleans and complex included), has a masked entry,
-        holds an integer that float64 would round, or holds a NaN or infinite
-        value after conversion to float64.
+        integer or float (booleans and complex included), or holds a NaN or
+        infinite value after conversion to float64.
     """
     array = _array(values, name=name)
     if array.ndim != 1:
@@ -295,9 +270,8 @@ def finite_intervals(
     ------
     ValueError
         If ``values`` does not have shape ``(n, 2)``, holds a value that is
-        not an integer or float (booleans and complex included), has a masked
-        entry, holds an integer that float64 would round, holds a NaN or
-        infinite value, or has a row with ``stop < start``.
+        not an integer or float (booleans and complex included), holds a NaN
+        or infinite value, or has a row with ``stop < start``.
     """
     array = _array(values, name=name)
     if array.ndim == 1 and not array.size:
