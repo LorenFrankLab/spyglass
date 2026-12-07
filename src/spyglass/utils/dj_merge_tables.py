@@ -346,7 +346,8 @@ class Merge(ExportMixin, dj.Manual):
             return cached
 
         self._ensure_dependencies_loaded()
-        master_names = frozenset(self.heading.names)
+        # From a new instance: `self` can be a projection, with other columns
+        master_names = frozenset(cls().heading.names)
         by_part = {
             self._part_name(part): frozenset(part.heading.names)
             for part in self.parts(as_objects=True)
@@ -480,6 +481,8 @@ class Merge(ExportMixin, dj.Manual):
         evaluated, so a stored query is a snapshot. Re-apply the restriction
         to pick up rows inserted since.
         """
+        if self._is_projection():  # its columns are not the parts' columns
+            return super().restrict(restriction, *args, **kwargs)
         # Drop unknown dict keys before the part-field check, so a master-only
         # restriction carrying one still takes the master path
         restriction = self._drop_unknown_dict_fields(restriction)
@@ -491,6 +494,18 @@ class Merge(ExportMixin, dj.Manual):
                 else "FALSE"
             )
         return super().restrict(restriction, *args, **kwargs)
+
+    def _is_projection(self) -> bool:
+        """True if ``proj`` renamed, dropped or added a master column.
+
+        DataJoint's ``proj`` keeps this class. The merged union has the
+        master's original columns, so such an instance is read and restricted
+        as the plain projection of the master that it is.
+        """
+        master_names = (
+            self._get_all_heading_fields() - self._get_part_only_fields()
+        )
+        return set(self.heading.names) != master_names
 
     def super_restrict(self, restriction):
         """Raw DataJoint restrict on master only, bypasses part resolution.
@@ -555,8 +570,14 @@ class Merge(ExportMixin, dj.Manual):
         if MASTER_FETCH_FLAG.get() and not attrs:
             return super().fetch(*attrs, log_export=log_export, **kwargs)
 
-        if attrs and all(
-            a in self._MASTER_ONLY_ATTRS | self._DJ_SPECIAL_ATTRS for a in attrs
+        # A projection is read as the master: the union has the columns from
+        # before the projection
+        if self._is_projection() or (
+            attrs
+            and all(
+                a in self._MASTER_ONLY_ATTRS | self._DJ_SPECIAL_ATTRS
+                for a in attrs
+            )
         ):
             with _master_fetch():
                 return super().fetch(*attrs, log_export=log_export, **kwargs)
@@ -597,8 +618,12 @@ class Merge(ExportMixin, dj.Manual):
             ``fetch()``); or if the requested attributes are absent from
             any part table.
         """
-        if attrs and all(
-            a in self._MASTER_ONLY_ATTRS | self._DJ_SPECIAL_ATTRS for a in attrs
+        if self._is_projection() or (
+            attrs
+            and all(
+                a in self._MASTER_ONLY_ATTRS | self._DJ_SPECIAL_ATTRS
+                for a in attrs
+            )
         ):
             with _master_fetch():
                 return super().fetch1(*attrs, log_export=log_export, **kwargs)

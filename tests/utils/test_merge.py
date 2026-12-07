@@ -1,6 +1,9 @@
 from uuid import UUID
 
-from spyglass.utils.dj_merge_tables import RESERVED_PRIMARY_KEY
+from spyglass.utils.dj_merge_tables import (
+    RESERVED_PRIMARY_KEY,
+    RESERVED_SECONDARY_KEY,
+)
 
 import datajoint as dj
 import numpy as np
@@ -1272,6 +1275,68 @@ def test_merge_fetch_key_only_returns_merge_keys(merge_repro):
     assert all(set(k) == {"merge_id"} for k in keys), (
         "merge_fetch('KEY') reaches the union directly, bypassing fetch's "
         "master-only shortcut, so it needs the same KEY rebuild."
+    )
+
+
+# ------------- a projection behaves as a projection (item 27) ---------------
+
+
+def test_proj_rename_fetch1_keeps_the_restriction(merge_repro):
+    """fetch1 after a renaming proj returns the row the restriction chose."""
+    M = merge_repro["MergeRepro"]()
+    mid = _merge_id_of(M, "SourceB")
+    row = (M & {"merge_id": mid}).proj(pos_merge_id="merge_id").fetch1()
+    assert row == {"pos_merge_id": mid}, (
+        f"Got {row!r}. The fetch read the union, which has neither the "
+        "projection's columns nor its restriction, so a row the caller did "
+        "not select came back with no error."
+    )
+
+
+def test_proj_rename_fetch_row_count(merge_repro):
+    """A renaming proj keeps the restriction, so one row stays one row."""
+    M = merge_repro["MergeRepro"]()
+    mid = _merge_id_of(M, "SourceB")
+    rows = (
+        (M & {"merge_id": mid})
+        .proj(pos_merge_id="merge_id")
+        .fetch(as_dict=True)
+    )
+    assert len(rows) == 1, (
+        f"Got {len(rows)} rows for a restriction selecting 1. Renaming "
+        "merge_id leaves the parts restricted on a name no part has, so "
+        "every part keeps all of its rows."
+    )
+
+
+def test_proj_drops_columns(merge_repro):
+    """proj() with no arguments leaves the primary key alone."""
+    M = merge_repro["MergeRepro"]()
+    rows = M.proj().fetch(as_dict=True)
+    assert all(set(r) == {RESERVED_PRIMARY_KEY} for r in rows), (
+        f"Got {rows[:1]!r}. A projection that drops every secondary column "
+        "returned the union's columns instead."
+    )
+
+
+def test_proj_renamed_master_column_is_fetchable(merge_repro):
+    """A renamed master column can be fetched under its new name."""
+    M = merge_repro["MergeRepro"]()
+    values = M.proj(s=RESERVED_SECONDARY_KEY).fetch("s")
+    assert sorted(set(values)) == ["SourceA", "SourceB"], (
+        f"Got {values!r}. The fetch read the union, which has `source` but "
+        "not the renamed `s`."
+    )
+
+
+def test_proj_restrict_by_renamed_key(merge_repro):
+    """A projection can be restricted by the name it renamed to."""
+    M = merge_repro["MergeRepro"]()
+    mid = _merge_id_of(M, "SourceB")
+    projected = M.proj(pos_merge_id=RESERVED_PRIMARY_KEY)
+    assert len(projected & {"pos_merge_id": mid}) == 1, (
+        "Restricting by the projection's own column name was rejected as "
+        "unknown to the merge master."
     )
 
 
