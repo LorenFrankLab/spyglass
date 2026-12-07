@@ -1278,6 +1278,23 @@ def test_merge_fetch_key_only_returns_merge_keys(merge_repro):
     )
 
 
+# ------------- populate refuses a restricted table (item 30) ----------------
+
+
+def test_populate_restricted_raises(merge_repro):
+    """populate on a restricted table raises, as DataJoint's does."""
+    M = merge_repro["MergeRepro"]()
+    with pytest.raises(dj.errors.DataJointError, match="restricted table"):
+        (M & {"source": "SourceA"}).populate()
+
+
+def test_populate_top_only_not_refused(merge_repro):
+    """A dj.Top limit alone is not a restriction, so populate proceeds."""
+    M = merge_repro["MergeRepro"]()
+    # DataJoint reads self.restriction, which never holds a dj.Top limit
+    assert (M & dj.Top(limit=1)).populate() is not None
+
+
 # ------------- every method resolves the same selection (item 28) -----------
 
 

@@ -1967,6 +1967,11 @@ class Merge(ExportMixin, dj.Manual):
         dict
             Rows inserted, keyed by source name.
         """
+        if self.restriction:  # as DataJoint's populate does
+            raise DataJointError(
+                "Cannot call populate on a restricted table. "
+                "Instead, pass conditions to populate() as arguments."
+            )
         restrictions = restrictions or (True,)
         inserted = {}
 
