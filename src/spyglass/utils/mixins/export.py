@@ -21,6 +21,13 @@ EXPORT_ENV_VAR = "SPYGLASS_EXPORT_ID"
 FETCH_LOG_FLAG = ContextVar("FETCH_LOG_FLAG", default=True)
 
 
+def _without_top(query):
+    """Return a copy of `query` without its `dj.Top` row limit."""
+    query = copy(query)
+    query._top = None
+    return query
+
+
 class ExportMixin(FetchMixin):
     """Mixin for DataJoint tables to support export logging.
 
@@ -231,14 +238,7 @@ class ExportMixin(FetchMixin):
         ret = {i.function for i in inspect_stack()} - ignore
         return ret
 
-    def _log_fetch(
-        self,
-        restriction=None,
-        selected=None,
-        limit=None,
-        offset=None,
-        order_by=None,
-    ):
+    def _log_fetch(self, restriction=None, selected=None):
         """Log the rows a fetch, restrict or join selects, for the export.
 
         Parameters
@@ -246,9 +246,8 @@ class ExportMixin(FetchMixin):
         restriction : any DataJoint restriction, optional
             Restriction the call applies on top of the one `self` carries.
         selected : QueryExpression, optional
-            `self` with `restriction` applied, if the caller already has it.
-        limit, offset, order_by : optional
-            Row limit of a `fetch`, as DataJoint takes them.
+            `self` with `restriction` or a fetch's row limit applied, if the
+            caller already has it.
         """
         if (
             not self.export_id
@@ -293,8 +292,7 @@ class ExportMixin(FetchMixin):
         # A limited query is logged by the keys of its rows, read again with
         # the same limits. Any order but the primary key can return tied rows
         # differently in that second read, so then the limits are left out.
-        top = Top(limit, order_by, offset) if limit or offset else None
-        tops = [t for t in (self._top, selected._top, top) if t]
+        tops = [t for t in (self._top, selected._top) if t]
         limit_by_key = bool(tops) and all(
             order.split()[:1] == ["KEY"] for t in tops for order in t.order_by
         )
@@ -348,15 +346,10 @@ class ExportMixin(FetchMixin):
             # A plain query is DataJoint's subquery of a limited table.
             # Build it again on the table without its limit.
             if isinstance(selected, ExportMixin):
-                restricted_table = copy(selected)
+                restricted_table = _without_top(selected)
             else:
-                restricted_table = copy(self)
-                restricted_table._top = None
-                restricted_table = restricted_table.make_subquery()
+                restricted_table = _without_top(self).make_subquery()
                 restricted_table._restriction = AndList(selected.restriction)
-            restricted_table._top = None
-        elif top:
-            restricted_table = QueryExpression.restrict(restricted_table, top)
 
         restricted_entries = self._get_restricted_entries(restricted_table)
         if not restricted_entries:
@@ -366,11 +359,9 @@ class ExportMixin(FetchMixin):
         whole_table = is_trivially_true(restr_str)
         if whole_table and limit_by_key:
             # A limit that cut no rows of a shared table still logs all of it
-            unlimited = copy(self)
-            unlimited._top = None
             whole_table = self._is_shared_schema and len(
                 restricted_entries
-            ) == len(unlimited)
+            ) == len(_without_top(self))
         if whole_table:
             self._warn_unrestricted_fetch(len(restricted_entries))
 
@@ -632,14 +623,18 @@ class ExportMixin(FetchMixin):
             if getattr(method, "__name__", None) == "join":  # special case
                 self._run_join(**kwargs)
             else:
-                self._log_fetch(
-                    restriction=kwargs.get("restriction"),
+                selected = None
+                limit, offset = kwargs.get("limit"), kwargs.get("offset")
+                if "restriction" in kwargs:
                     # `restrict` returns the query it built. Pass it on: a
                     # generator restriction cannot be read a second time.
-                    selected=ret if "restriction" in kwargs else None,
-                    limit=kwargs.get("limit"),
-                    offset=kwargs.get("offset"),
-                    order_by=kwargs.get("order_by"),
+                    selected = ret
+                elif limit or offset:
+                    # A fetch's row limit, applied as DataJoint's fetch does
+                    top = Top(limit, kwargs.get("order_by"), offset)
+                    selected = QueryExpression.restrict(self, top)
+                self._log_fetch(
+                    restriction=kwargs.get("restriction"), selected=selected
                 )
             self._logger.debug(f"Export: {self._called_funcs()}")
 
