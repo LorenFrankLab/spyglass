@@ -1278,6 +1278,64 @@ def test_merge_fetch_key_only_returns_merge_keys(merge_repro):
     )
 
 
+# ------------- every method resolves the same selection (item 28) -----------
+
+
+def _top_one(M):
+    """The merge table limited to one row by dj.Top."""
+    return M & dj.Top(limit=1, order_by=RESERVED_PRIMARY_KEY)
+
+
+def test_top_get_part_table_keeps_the_limit(merge_repro):
+    """dj.Top survives into get_part_table."""
+    M = merge_repro["MergeRepro"]()
+    top = _top_one(M)
+    assert len(top) == 1, "Test setup: dj.Top selects one row."
+    parts = top.get_part_table()
+    rows = sum(len(p) for p in parts)
+    assert (len(parts), rows) == (1, 1), (
+        f"Got {len(parts)} parts holding {rows} rows for a one-row "
+        "selection. self.restriction does not carry a dj.Top limit, so the "
+        "parts were searched for every row."
+    )
+
+
+def test_top_delete_upstream_keeps_the_limit(merge_repro):
+    """dj.Top survives into delete_upstream, which is destructive."""
+    M = merge_repro["MergeRepro"]()
+    parents = _top_one(M).delete_upstream(dry_run=True)
+    assert len(parents) == 1, (
+        f"Got {len(parents)} parents for a one-row selection. With "
+        "dry_run=False this deletes the upstream rows of every merge entry."
+    )
+
+
+def test_no_merge_id_column_display_is_master(merge_repro):
+    """An object without merge_id displays the master, as a plain table."""
+    M = merge_repro["MergeRepro"]()
+    aggregated = dj.U(RESERVED_SECONDARY_KEY) & M
+    assert (
+        RESERVED_PRIMARY_KEY not in aggregated.heading.names
+    ), "Test setup: aggregating away merge_id."
+    assert aggregated.view() is None, (
+        "Without merge_id there is no way to find rows in the parts, so the "
+        "merged view cannot be built."
+    )
+
+
+def test_proj_rename_get_parent_table_keeps_the_restriction(merge_repro):
+    """get_parent_table resolves merge_id through a rename."""
+    M = merge_repro["MergeRepro"]()
+    mid = _merge_id_of(M, "SourceB")
+    projected = (M & {"merge_id": mid}).proj(pos_merge_id=RESERVED_PRIMARY_KEY)
+    parents = projected.get_parent_table(multi_source=True)
+    names = [p.full_table_name for p in parents]
+    assert len(names) == 1 and "source_b" in names[0], (
+        f"Got {names}. The parts were restricted on the new name, which no "
+        "part has, so each kept all of its rows."
+    )
+
+
 # ------------- a projection behaves as a projection (item 27) ---------------
 
 

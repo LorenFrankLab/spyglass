@@ -437,15 +437,32 @@ class Merge(ExportMixin, dj.Manual):
             of merge_id keys, or "FALSE" when none match: MySQL rejects LIMIT
             inside an IN subquery.
         """
-        master = self._master_only()
+        key = self._merge_id_column()
+        if key is None:
+            raise DataJointError(
+                f"This query has no {RESERVED_PRIMARY_KEY} column, so its "
+                "rows cannot be found in the part tables."
+            )
+        master = self._master_only().proj(**{RESERVED_PRIMARY_KEY: key})
         if self._top is None:
-            return master.proj()
+            return master
         limited_ids = master.fetch(RESERVED_PRIMARY_KEY)
         return (
             [{RESERVED_PRIMARY_KEY: mid} for mid in limited_ids]
             if len(limited_ids)
             else "FALSE"
         )
+
+    def _merge_id_column(self):
+        """Name of the column that holds merge_id, or None if there is none.
+
+        A projection can rename merge_id, or give its name to another column.
+        """
+        for attr in self.heading.attributes.values():
+            source = attr.attribute_expression or f"`{attr.name}`"
+            if source == f"`{RESERVED_PRIMARY_KEY}`":
+                return attr.name
+        return None
 
     def restrict(self, restriction, *args, **kwargs):
         """Resolve part-table fields before restricting master.
@@ -1122,10 +1139,6 @@ class Merge(ExportMixin, dj.Manual):
         list
             The matching part tables, empty when none match.
         """
-        # Resolve master-only fields such as `source` against the master, so
-        # the parts receive merge_id alone (see _resolve_top_restriction).
-        restriction = (cls() & restriction)._resolve_top_restriction()
-
         sources = [
             cls._part_name(part)
             for part in cls._merge_restrict_parts(
@@ -1193,12 +1206,6 @@ class Merge(ExportMixin, dj.Manual):
         outlive their source, nor the reverse: a parent delete that fails, or
         a declined confirmation, leaves everything in place.
         """
-        # Normalize to merge_id keys against the master first, where master-
-        # only fields such as `source` are valid. Compiled straight through,
-        # a `source` restriction reaches parts that have no such column, so
-        # every part raises and is dropped and this would delete nothing.
-        restriction = (cls() & restriction)._resolve_top_restriction()
-
         part_parents = cls._merge_restrict_parents(
             restriction=restriction, as_objects=True, return_empties=False
         )
@@ -1344,7 +1351,9 @@ class Merge(ExportMixin, dj.Manual):
             "(T & restriction).delete_upstream(dry_run=...)",
         )
         return cls._merge_delete_parent_restricted(
-            restriction=restriction, dry_run=dry_run, **kwargs
+            restriction=(cls() & restriction)._resolve_top_restriction(),
+            dry_run=dry_run,
+            **kwargs,
         )
 
     def _restricted_sources(self, restriction: str = None):
@@ -1497,7 +1506,7 @@ class Merge(ExportMixin, dj.Manual):
             "merge_get_part", "(T & restriction).get_part_table(...)"
         )
         parts = cls._merge_restrict_parts_to_tables(
-            restriction=restriction,
+            restriction=(cls() & restriction)._resolve_top_restriction(),
             join_master=join_master,
             restrict_part=restrict_part,
             return_empties=return_empties,
@@ -1773,7 +1782,7 @@ class Merge(ExportMixin, dj.Manual):
             Native part tables of Merge, empty when none match.
         """
         return self.__class__._merge_restrict_parts_to_tables(
-            restriction=self.restriction or True,
+            restriction=self._resolve_top_restriction(),
             join_master=join_master,
             restrict_part=restrict_part,
             return_empties=return_empties,
@@ -1827,7 +1836,7 @@ class Merge(ExportMixin, dj.Manual):
         anything but "yes" cancels.
         """
         return self.__class__._merge_delete_parent_restricted(
-            restriction=self.restriction or True,
+            restriction=self._resolve_top_restriction(),
             dry_run=dry_run,
             **kwargs,
         )
@@ -1849,6 +1858,8 @@ class Merge(ExportMixin, dj.Manual):
             gives the columns, as a plain table does. None only when the
             table declares no parts.
         """
+        if self._merge_id_column() is None:  # no rows to find in the parts
+            return None
         query = self._merge_repr(
             restriction=self._resolve_top_restriction(),
             include_empties=include_empties,
@@ -1891,6 +1902,8 @@ class Merge(ExportMixin, dj.Manual):
 
     def _repr_html_(self):
         """HTML repr for notebooks, showing merged view as HTML string."""
+        if self._merge_id_column() is None:  # no rows to find in the parts
+            return repr_html(self._master_only())
         query = self._merge_repr(
             restriction=self._resolve_top_restriction(),
             include_empties=False,
@@ -1918,6 +1931,8 @@ class Merge(ExportMixin, dj.Manual):
             The merged view as HTML. A restriction matching no row still
             gives the columns, as a plain table does.
         """
+        if self._merge_id_column() is None:  # no rows to find in the parts
+            return HTML(repr_html(self._master_only()))
         query = self._merge_repr(
             restriction=self._resolve_top_restriction(),
             include_empties=include_empties,
