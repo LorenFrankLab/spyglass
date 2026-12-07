@@ -363,7 +363,15 @@ class ExportMixin(FetchMixin):
             # No export entry needed if no selected entries
             return
 
-        if is_trivially_true(restr_str) and not limit_by_key:
+        whole_table = is_trivially_true(restr_str)
+        if whole_table and limit_by_key:
+            # A limit that cut no rows of a shared table still logs all of it
+            unlimited = copy(self)
+            unlimited._top = None
+            whole_table = self._is_shared_schema and len(
+                restricted_entries
+            ) == len(unlimited)
+        if whole_table:
             self._warn_unrestricted_fetch(len(restricted_entries))
 
         self._insert_entries_log(restricted_entries)

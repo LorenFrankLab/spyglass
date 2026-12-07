@@ -597,6 +597,33 @@ def test_export_limited_fetch_does_not_warn_of_whole_table(
     ), "Limited fetch warned of a whole-table fetch"
 
 
+@pytest.mark.parametrize("limited", ["fetch", "top", "top_without_limit"])
+def test_export_limit_keeping_whole_table_warns(
+    trodes_pos_v1, log_one_step, caplog, limited
+):
+    """A row limit that cuts no rows of a whole table warns as no limit does."""
+    import datajoint as dj
+
+    n_rows = len(trodes_pos_v1)
+    top_all = trodes_pos_v1 & dj.Top(limit=n_rows)
+    top_none = trodes_pos_v1 & dj.Top(limit=None)
+    step = {
+        "fetch": lambda: trodes_pos_v1.fetch("KEY", limit=n_rows + 1),
+        "top": lambda: top_all.fetch("KEY"),
+        "top_without_limit": lambda: top_none.fetch("KEY"),
+    }[limited]
+
+    with caplog.at_level("WARNING", logger="spyglass"):
+        _, _, exported = log_one_step(trodes_pos_v1, step)
+
+    assert _keys(exported) == _keys(
+        trodes_pos_v1
+    ), "Export does not hold every row"
+    assert (
+        "Unrestricted fetch" in caplog.text
+    ), "Whole-table fetch with a limit did not warn"
+
+
 def test_export_restrict_by_query_logs_only_restricted_table(
     trodes_pos_v1, common, log_one_step
 ):
