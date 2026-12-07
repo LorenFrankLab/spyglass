@@ -245,6 +245,7 @@ def log_one_step(export_tbls):
 # The two TrodesPosV1 rows share an interval and differ in params
 POS_0 = {"interval_list_name": "pos 0 valid times"}
 ONE_PARAMS = {"trodes_pos_params_name": "single_led"}
+BY_PARAMS = "trodes_pos_params_name DESC"  # a non-key order
 
 
 def _keys(query):
@@ -472,14 +473,13 @@ def test_export_limit_without_key_order_logs_all_candidates(
     import datajoint as dj
 
     restricted = trodes_pos_v1 & POS_0
-    by_params = "trodes_pos_params_name DESC"
-    top = dj.Top(limit=1, order_by=by_params)
+    top = dj.Top(limit=1, order_by=BY_PARAMS)
     top_row, top_of_all = restricted & top, trodes_pos_v1 & top
     intervals = common.IntervalList & POS_0
     step = {
-        "fetch": lambda: restricted.fetch("KEY", limit=1, order_by=by_params),
+        "fetch": lambda: restricted.fetch("KEY", limit=1, order_by=BY_PARAMS),
         "fetch_then_key": lambda: restricted.fetch(
-            "KEY", limit=1, order_by=[by_params, "KEY"]
+            "KEY", limit=1, order_by=[BY_PARAMS, "KEY"]
         ),
         "top": lambda: top_row.fetch("KEY"),
         "top_of_whole_table": lambda: top_of_all.fetch("KEY"),
@@ -496,7 +496,8 @@ def test_export_limit_without_key_order_logs_all_candidates(
 
 
 @pytest.mark.parametrize(
-    "limited", ["fetch", "fetch_of_query", "top_then_query"]
+    "limited",
+    ["fetch", "fetch_of_query", "fetch_of_query_with_top", "top_then_query"],
 )
 def test_export_limit_without_key_order_keeps_restriction(
     trodes_pos_v1, common, log_one_step, limited
@@ -506,14 +507,17 @@ def test_export_limit_without_key_order_keeps_restriction(
     import datajoint as dj
 
     restricted = trodes_pos_v1 & ONE_PARAMS
-    by_params = "trodes_pos_params_name DESC"
-    top_row = restricted & dj.Top(limit=1, order_by=by_params)
+    top_row = restricted & dj.Top(limit=1, order_by=BY_PARAMS)
     intervals = common.IntervalList & POS_0
     by_query = restricted & intervals
+    top_two = by_query & dj.Top(limit=2)
     step = {
-        "fetch": lambda: restricted.fetch("KEY", limit=1, order_by=by_params),
+        "fetch": lambda: restricted.fetch("KEY", limit=1, order_by=BY_PARAMS),
         "fetch_of_query": lambda: by_query.fetch(
-            "KEY", limit=1, order_by=by_params
+            "KEY", limit=1, order_by=BY_PARAMS
+        ),
+        "fetch_of_query_with_top": lambda: top_two.fetch(
+            "KEY", limit=1, order_by=BY_PARAMS
         ),
         "top_then_query": lambda: (top_row & intervals).fetch("KEY"),
     }[limited]
@@ -687,7 +691,7 @@ def test_export_restrict_by_top_logs_as_a_carried_top(
     import datajoint as dj
 
     restricted = trodes_pos_v1 & POS_0
-    by_params = dj.Top(limit=1, order_by="trodes_pos_params_name DESC")
+    by_params = dj.Top(limit=1, order_by=BY_PARAMS)
     top_two = restricted & dj.Top(limit=2)
     assert len(trodes_pos_v1) == len(restricted) == 2, "Fixture rows changed"
 
