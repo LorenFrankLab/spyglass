@@ -5,6 +5,7 @@ import sys
 import tempfile
 from functools import cached_property
 from pathlib import Path
+from typing import Union
 
 import datajoint as dj
 
@@ -24,8 +25,53 @@ SHARED_MODULES = [
     "spikesorting",
     # EDIT: waveform not used as a spyglass schema prefix
 ]
+
+
+def table_is_shared(table: Union[str, dj.Table]) -> bool:
+    """Whether a table lives in a spyglass-managed schema.
+
+    Distinguishes data shared with everyone on the server from a user's own
+    tables, which matters wherever the two warrant different treatment --
+    what a cascade may traverse, or whether exporting a whole table is
+    reasonable.
+
+    Deliberately strict: prefixes that merely identify a schema as *known*,
+    such as the connecting user's own prefix or "temp"/"test", are not
+    shared. Callers asking "should I recognize this schema?" want a different
+    question than "does this hold other people's data?".
+
+    Parameters
+    ----------
+    table : str or dj.Table
+        A datajoint table, a full table name (``` `schema`.`table` ```), or a
+        bare schema name.
+
+    Returns
+    -------
+    bool
+        True if the schema's prefix is one of SHARED_MODULES.
+    """
+    name = getattr(table, "full_table_name", None) or str(table)
+    schema = name.split(".")[0].strip("`")
+    return schema.split("_")[0] in SHARED_MODULES
+
+
+# Privileges granted to `dj_user` on shared schema prefixes: everything
+# except CREATE, so only an admin can declare new shared tables. See issue
+# #1065. Order matches MySQL's own ordering in `SHOW GRANTS` output.
+# TRIGGER is load-bearing: AnalysisNwbfile.cleanup() blocks inserts by
+# creating triggers on every registered analysis table, `common_nwbfile`
+# among them, so dropping it makes cleanup fail for a regular user.
+SHARED_PRIVILEGES = (
+    "SELECT, INSERT, UPDATE, DELETE, DROP, REFERENCES, INDEX, ALTER, "
+    "LOCK TABLES, TRIGGER"
+)
 GRANT_ALL = "GRANT ALL PRIVILEGES ON "
-GRANT_SEL = "GRANT SELECT ON "
+GRANT_SHARED = f"GRANT {SHARED_PRIVILEGES} ON "
+# Read access pairs SELECT with REFERENCES: a foreign key is checked against
+# the *parent* table, so a role that can only SELECT a schema cannot declare a
+# table pointing into it. Order matches MySQL's `SHOW GRANTS` output.
+GRANT_SEL = "GRANT SELECT, REFERENCES ON "
 GRANT_SHOW = "GRANT SHOW DATABASES ON "
 CREATE_USR = "CREATE USER IF NOT EXISTS "
 CREATE_ROLE = "CREATE ROLE IF NOT EXISTS "
@@ -47,10 +93,18 @@ class DatabaseSettings:
         """Class to manage common database settings
 
         Roles:
-        - dj_guest:  select for all prefix
-        - dj_collab: select for all prefix, all for user prefix
-        - dj_user:   select for all prefix, all for user prefix, all for shared
+        - dj_guest:  select/references for all prefix
+        - dj_collab: select/references for all prefix, all for user prefix
+        - dj_user:   select/references for all prefix, all for user prefix,
+          all but create for shared prefix
         - dj_admin:     all for all prefix
+
+        Note: dj_user cannot create tables in shared prefixes. An admin must
+        declare new shared tables. See issue #1065.
+
+        Note: read access grants REFERENCES alongside SELECT. A foreign key is
+        validated against the parent table, so SELECT alone would leave a role
+        unable to declare a table referencing any schema it does not own.
 
         Note: To add dj_user role to all those with common access, run...
 
@@ -106,7 +160,7 @@ class DatabaseSettings:
                 f"{GRANT_SEL}`%`.* TO `dj_user`;\n",
             ]
             + [
-                f"{GRANT_ALL}`{module}`.* TO `dj_user`;\n"
+                f"{GRANT_SHARED}`{module}`.* TO `dj_user`;\n"
                 for module in self.shared_modules
             ],  # also gets own prefix below
             admin=[
@@ -150,7 +204,8 @@ class DatabaseSettings:
         return self._create_user_sql("dj_admin") + self._user_prefix_sql
 
     def _add_module_sql(self, module_name):
-        return [f"{GRANT_ALL}`{module_name}{ESC}`.* TO dj_user;\n"]
+        """Grant dj_user shared-module privileges on a new module prefix"""
+        return [f"{GRANT_SHARED}`{module_name}{ESC}`.* TO dj_user;\n"]
 
     def add_guest(self, *args, **kwargs):
         """Add guest user with select permissions to shared modules"""
