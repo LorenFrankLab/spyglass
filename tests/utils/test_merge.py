@@ -215,7 +215,7 @@ def test_merge_get_part_multi_source_returns_list(pos_merge):
     assert isinstance(parts, list) and len(parts) > 1
 
 
-# ------------------- Phase 4: instance-method replacements ------------------
+# ------------------- instance-method replacements ------------------
 
 
 def test_get_part_table_returns_list(pos_merge, pos_merge_key):
@@ -277,7 +277,7 @@ def test_html_instance(pos_merge, pos_merge_key):
     assert isinstance(result, HTML), "html() should return an HTML object."
 
 
-# ------------------- Phase 4 addendum: merge_delete fix --------------------
+# ------------------- merge_delete with no matching rows --------------------
 
 
 def test_merge_delete_noop(pos_merge):
@@ -1017,7 +1017,7 @@ def test_fetch1_key_plus_attr(merge_repro):
     assert part_attr == 2
 
 
-# ----------- composite restrictions on heterogeneous parts (item 1) --------
+# ----------- composite restrictions on heterogeneous parts --------
 #
 # a_id exists only on SourceA, so a dict naming it shares no column with
 # SourceB. DataJoint compiles such a dict to True, which is what made the
@@ -1102,7 +1102,7 @@ def test_fetch_key_plus_attr_unpacks(merge_repro):
     assert all("merge_id" in k for k in keys), "KEY entries are key dicts."
 
 
-# ------------------- source restrictions beyond a plain dict (item 16) ------
+# ------------------- a source restriction resolved on the master ------
 
 
 def _not_source_a(merge_repro):
@@ -1185,7 +1185,7 @@ def test_merge_fetch_source_dict_restriction(merge_repro):
     )
 
 
-# ------------------- NOT IN / NOT LIKE string restrictions (item 5) ---------
+# ------------------- SQL keywords read as operators, not field names ---------
 
 
 def test_string_restrict_not_in_master(pos_merge):
@@ -1253,7 +1253,7 @@ def test_string_restrict_between_part_field(merge_repro):
     )
 
 
-# ------------- KEY shape in a mixed fetch (item 18) -------------------------
+# ------------- KEY beside another attribute is the merge key -------------------------
 
 
 def test_fetch_key_plus_attr_key_is_merge_id(merge_repro):
@@ -1278,7 +1278,7 @@ def test_merge_fetch_key_only_returns_merge_keys(merge_repro):
     )
 
 
-# ------------- populate refuses a restricted table (item 30) ----------------
+# ------------- populate refuses a restricted table ----------------
 
 
 def test_populate_restricted_raises(merge_repro):
@@ -1295,7 +1295,7 @@ def test_populate_top_only_not_refused(merge_repro):
     assert (M & dj.Top(limit=1)).populate() is not None
 
 
-# ------------- every method resolves the same selection (item 28) -----------
+# ------------- every method resolves the same selection -----------
 
 
 def _top_one(M):
@@ -1353,7 +1353,7 @@ def test_proj_rename_get_parent_table_keeps_the_restriction(merge_repro):
     )
 
 
-# ------------- a projection behaves as a projection (item 27) ---------------
+# ------------- a projection behaves as a projection ---------------
 
 
 def test_proj_rename_fetch1_keeps_the_restriction(merge_repro):
@@ -1481,7 +1481,7 @@ def test_empty_fetch_builds_query_once(merge_repro, monkeypatch):
     )
 
 
-# ------------- source with a part column, in composites (item 29) ----------
+# ------------- a source and a part column in one composite ----------
 
 
 def test_source_and_part_field_in_or_list(merge_repro):
@@ -1551,7 +1551,7 @@ def test_source_and_part_field_single_dict(merge_repro):
     assert len(M & {"source": "SourceA", "a_id": 1}) == 1
 
 
-# ------------- the merged query's heading (item 26) -------------------------
+# ------------- the merged query describes its own rows -------------------------
 
 
 def test_fetch_uuid_from_second_part(merge_repro):
@@ -1587,7 +1587,7 @@ def test_fetch_no_attrs_no_match_is_empty_frame(merge_repro):
     )
 
 
-# ------------- plain-table parity on empty fetches (items 22, 23) ----------
+# ------------- an empty fetch keeps a plain table's shape ----------
 
 
 def _merge_id_of(M, source):
@@ -1675,7 +1675,7 @@ def test_fetch_right_part_rows_still_return_values(merge_repro):
     assert list((M & {"merge_id": mid}).fetch("b_id")) == [1]
 
 
-# ------------- KEY with as_dict (item 21) -----------------------------------
+# ------------- KEY under as_dict returns one dict per row -----------------------------------
 
 
 def test_fetch_key_and_attr_as_dict_returns_rows(merge_repro):
@@ -1735,7 +1735,7 @@ def test_fetch_key_as_dict_order_by_limit_offset(merge_repro):
     ), "merge_id holds a column name rather than a value."
 
 
-# ------------- part heading caching (item 19) -------------------------------
+# ------------- part headings are read once per class -------------------------------
 
 
 def _count_sql(table, fn):
@@ -1797,7 +1797,7 @@ def test_fetch_part_field_adds_no_heading_queries(merge_repro):
     )
 
 
-# ------------- named-column fetch and the union's fillers (item 14) ---------
+# ------------- a named column never returns a filler value ---------
 
 
 def test_fetch_part_field_excludes_filler_rows(merge_repro):
@@ -1855,7 +1855,7 @@ def test_merge_fetch_part_field_excludes_filler_rows(merge_repro):
     )
 
 
-# ------------- string restrictions spanning parts (item 15) -----------------
+# ------------- a string restriction scoped to each part -----------------
 
 
 def test_string_restrict_list_scoped_to_part(merge_repro):
@@ -1907,7 +1907,7 @@ def test_string_restrict_split_form_works(merge_repro):
     )
 
 
-# ------------- delete_upstream atomicity (item 7) ---------------------------
+# ------------- delete_upstream is one transaction ---------------------------
 
 
 def test_delete_upstream_declined_leaves_all_rows(merge_repro, monkeypatch):
@@ -1996,7 +1996,7 @@ def test_populate_signature_matches_datajoint(pos_merge):
     )
 
 
-# ------------- fetch(format="array") parity (item 10) -----------------------
+# ------------- fetch(format="array") reads the union -----------------------
 
 
 def test_fetch_array_format_matches_fetch(merge_repro):

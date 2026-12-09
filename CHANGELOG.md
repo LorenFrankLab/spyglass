@@ -95,6 +95,10 @@ returned `merge_id` and `source`, and now returns every part column as well, so
 code that indexes columns by position sees more of them. A `fetch` naming part
 fields returns only the rows of the parts that have them, so it can return fewer
 rows than `len()` counts, and fields that no single part has together raise.
+Each column keeps its own declared type, so a `uuid` in one part no longer reads
+back as bytes. `proj` gives a projection of the master and does not resolve part
+fields, so restrict before projecting. `populate` refuses a restricted table, as
+DataJoint does.
 
 **Migration guide**:
 

@@ -367,10 +367,20 @@ Fetching:
 - `limit`, `offset` and `order_by` apply to the whole result, and `order_by` may
     name a part field.
 - `fetch(format="array")` returns the same columns as `fetch()`.
+- Each column keeps the type its own table declares, so a `uuid` reads back as a
+    `UUID` and `format="frame"` puts the data in columns rather than the index.
 
 Other:
 
-- `populate(*restrictions, **kwargs)` takes DataJoint's signature.
+- `populate(*restrictions, **kwargs)` takes DataJoint's signature, and refuses a
+    restricted table as DataJoint does. Pass the restriction as an argument.
+- `proj` gives a projection of the master, as on a plain table, so it does not
+    resolve part fields. Restrict before projecting to select on one.
+- A `dj.Top` limit and a renamed `merge_id` are honoured by `get_part_table`,
+    `get_parent_table` and `delete_upstream`. A query with no `merge_id` column
+    cannot reach the parts and says so.
+- A list or a negation naming both a `source` and a part field selects every
+    matching row, not one source's.
 - `get_part_table()` returns a list, as `parts()` does, and `[]` when no part
     matches. `multi_source` is removed.
 - `delete_upstream()` deletes the upstream rows and lets the cascade take the
