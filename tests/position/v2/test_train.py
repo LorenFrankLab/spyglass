@@ -1098,6 +1098,59 @@ class TestRankComparableMetrics:
         )
         assert [r["model_id"] for r in ranked] == ["p_only", "none"]
 
+    def test_nan_test_error_falls_back_to_p_cutoff(self, sgp):
+        """A NaN in the preferred metric must not hide the usable one.
+
+        ``float("nan")`` is an instance of ``float``, so it was accepted
+        as a score and broke out of the metric loop, leaving the finite
+        ``test_error_p`` on the same row unread.
+        """
+        ranked = self._rank(
+            sgp,
+            [
+                {
+                    "model_id": "nan_full",
+                    "evaluation": {
+                        "test_error": float("nan"),
+                        "test_error_p": 2.0,
+                    },
+                },
+            ],
+        )
+        assert ranked[0]["metric"] == "test_error_p"
+        assert ranked[0]["value"] == 2.0
+
+    def test_non_finite_only_row_is_unscored(self, sgp):
+        """NaN and infinity cannot be ordered, so the row is unscored."""
+        ranked = self._rank(
+            sgp,
+            [
+                {
+                    "model_id": "junk",
+                    "evaluation": {
+                        "test_error": float("nan"),
+                        "test_error_p": float("inf"),
+                    },
+                },
+                {"model_id": "real", "evaluation": {"test_error_p": 9.0}},
+            ],
+        )
+        assert [r["model_id"] for r in ranked] == ["real", "junk"]
+        assert ranked[1]["metric"] is None
+        assert ranked[1]["value"] is None
+
+    def test_infinity_is_not_a_score(self, sgp):
+        """An infinite error sorts last, not merely worst-of-the-scored."""
+        ranked = self._rank(
+            sgp,
+            [
+                {"model_id": "inf", "evaluation": {"test_error": float("inf")}},
+                {"model_id": "p_only", "evaluation": {"test_error_p": 7.0}},
+            ],
+        )
+        assert [r["model_id"] for r in ranked] == ["p_only", "inf"]
+        assert ranked[1]["value"] is None
+
 
 class TestEvaluationResultsParsing:
     """Evaluation results come from this model's folder, in either format.

@@ -4,6 +4,8 @@ No database access: each function takes rows a caller already fetched, so the
 table keeps the query and the ordering logic lives here.
 """
 
+import math
+
 # Metrics that can be ordered against each other, most preferred first. A
 # p-cutoff error is measured on a subset of predictions, so it cannot be
 # compared with a full-test error.
@@ -15,9 +17,12 @@ def rank_model_rows(rows) -> list:
 
     Pure helper (no DB). Each row is ``{"model_id", "evaluation"}`` where
     ``evaluation`` is the tool-specific metrics dict (or None). A model is
-    *scored* when its evaluation carries a real (non-bool) numeric value
-    for ``test_error`` (preferred) or ``test_error_p`` (fallback); other
-    keys (e.g. ``train_error``) are not comparable. Scored models sort
+    *scored* when its evaluation carries a real, finite, non-bool numeric
+    value for ``test_error`` (preferred) or ``test_error_p`` (fallback);
+    other keys (e.g. ``train_error``) are not comparable. A NaN or
+    infinite value is not a score: it cannot be ordered against anything,
+    so the fallback metric on the same row is still consulted and a row
+    with neither joins the unscored group. Scored models sort
     first, grouped by metric and ascending by error within a group, since
     a p-cutoff error is measured on a subset of predictions and so cannot
     be ordered against a full-test error. Unscored models follow, ordered
@@ -45,9 +50,12 @@ def rank_model_rows(rows) -> list:
                 candidate = evaluation.get(key)
                 if isinstance(candidate, bool):
                     continue  # a bool is not a metric value
-                if isinstance(candidate, (int, float)):
-                    metric, value = key, float(candidate)
-                    break
+                if not isinstance(candidate, (int, float)):
+                    continue
+                if not math.isfinite(candidate):
+                    continue  # NaN/inf cannot be ordered: try the fallback
+                metric, value = key, float(candidate)
+                break
             iters = evaluation.get("training_iterations")
             if isinstance(iters, (int, float)) and not isinstance(iters, bool):
                 iterations = int(iters)
