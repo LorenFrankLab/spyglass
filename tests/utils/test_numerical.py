@@ -333,23 +333,6 @@ def test_finite_intervals_of_the_returned_dtype_are_not_copied():
     assert finite_intervals(values, name="intervals") is values
 
 
-@pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int64, object])
-def test_finite_intervals_readonly_returns_owned_copy(dtype):
-    values = np.array([[0, 1], [2, 3]], dtype=dtype)
-    got = finite_intervals(values, name="intervals", readonly=True)
-    np.testing.assert_array_equal(got, [[0.0, 1.0], [2.0, 3.0]])
-    assert got.dtype == np.float64
-    assert not got.flags.writeable
-    assert not np.shares_memory(got, values)
-    assert values.flags.writeable
-
-
-def test_finite_intervals_readonly_from_list():
-    got = finite_intervals([[0.0, 1.0]], name="intervals", readonly=True)
-    np.testing.assert_array_equal(got, [[0.0, 1.0]])
-    assert not got.flags.writeable
-
-
 @pytest.mark.parametrize(
     "values, match",
     [

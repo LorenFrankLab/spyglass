@@ -185,7 +185,7 @@ def finite_scalar(
     return result
 
 
-def _finite_array(array, *, name, readonly=False):
+def _finite_array(array, *, name):
     """Convert the result of `_array` to finite float64."""
     not_real = f"{name} must contain finite real numbers."
     not_finite = f"{name} must contain only finite values."
@@ -198,14 +198,11 @@ def _finite_array(array, *, name, readonly=False):
             raise ValueError(not_finite) from exc
     elif array.dtype.kind in "iuf":
         with np.errstate(over="ignore", invalid="ignore"):
-            # A typed array is the caller's, so readonly needs its own copy.
-            result = array.astype(np.float64, copy=readonly)
+            result = array.astype(np.float64, copy=False)
     else:
         raise ValueError(not_real)
     if not np.all(np.isfinite(result)):
         raise ValueError(not_finite)
-    if readonly:
-        result.flags.writeable = False
     return result
 
 
@@ -239,14 +236,11 @@ def finite_vector(values: ArrayLike, *, name: str) -> np.ndarray:
     return _finite_array(array, name=name)
 
 
-def finite_intervals(
-    values: ArrayLike, *, name: str, readonly: bool = False
-) -> np.ndarray:
+def finite_intervals(values: ArrayLike, *, name: str) -> np.ndarray:
     """Return finite float64 ``(n, 2)`` intervals without sorting or merging.
 
     Empty ``[]`` denotes ``(0, 2)``. Reversed intervals are rejected;
-    zero-length intervals are allowed. ``readonly=True`` returns an owned,
-    non-writeable array so the caller's array stays writable.
+    zero-length intervals are allowed.
 
     Parameters
     ----------
@@ -256,15 +250,12 @@ def finite_intervals(
         element by element.
     name : str
         Argument name used in the error message.
-    readonly : bool, optional
-        If True, return a non-writeable array that shares no memory with
-        ``values``. Default False.
 
     Returns
     -------
     np.ndarray, shape (n_intervals, 2)
-        float64 intervals in input order. Unless ``readonly`` is True, a
-        float64 array is returned as is, not copied.
+        float64 intervals in input order. A float64 array is returned as is,
+        not copied.
 
     Raises
     ------
@@ -278,7 +269,7 @@ def finite_intervals(
         array = array.reshape(0, 2)
     if array.ndim != 2 or array.shape[1] != 2:
         raise ValueError(f"{name} must have shape (n, 2).")
-    result = _finite_array(array, name=name, readonly=readonly)
+    result = _finite_array(array, name=name)
     if np.any(result[:, 1] < result[:, 0]):
         raise ValueError(f"{name} stop must be at least its start.")
     return result
