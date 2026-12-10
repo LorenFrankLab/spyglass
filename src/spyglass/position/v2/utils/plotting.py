@@ -37,7 +37,9 @@ def _plot_trajectory(
         Marker opacity (default 0.6).
     invert_yaxis : bool, optional
         For 2D plots, invert the y-axis to match video coordinates
-        (default True). Ignored for 3D.
+        (default True). Ignored for 3D. An axes that is already inverted
+        is left alone, since ``Axes.invert_yaxis`` toggles: overlaying a
+        second trajectory would otherwise flip the plot back.
     **kwargs
         Forwarded to ``Axes.scatter``.
 
@@ -96,7 +98,7 @@ def _plot_trajectory(
         ax.set_xlabel("X position (cm)")
         ax.set_ylabel("Y position (cm)")
         ax.set_aspect("equal")
-        if invert_yaxis:
+        if invert_yaxis and not ax.yaxis_inverted():
             ax.invert_yaxis()  # Match video pixel coordinates
 
     if color is not None:

@@ -96,6 +96,34 @@ class TestPlotTrajectoryHelper:
         with pytest.raises(KeyError, match="position_x"):
             _plot_trajectory(df)
 
+    def test_overlaying_keeps_the_axes_inverted(self):
+        """``invert_yaxis()`` toggles, so a second draw flipped it back.
+
+        Overlaying two trajectories on one axes is the ordinary way to
+        compare entries, and the second call silently restored the normal
+        y direction, leaving the plot mirrored against the video.
+        """
+        import matplotlib.pyplot as plt
+
+        from spyglass.position.v2.utils.plotting import _plot_trajectory
+
+        _, ax = plt.subplots()
+        _plot_trajectory(_df_2d(), ax=ax, color_by=None)
+        assert ax.yaxis_inverted()
+        _plot_trajectory(_df_2d(), ax=ax, color_by=None)
+        assert ax.yaxis_inverted()
+
+    def test_pre_inverted_axes_is_left_inverted(self):
+        """A caller who inverted the axes itself keeps that direction."""
+        import matplotlib.pyplot as plt
+
+        from spyglass.position.v2.utils.plotting import _plot_trajectory
+
+        _, ax = plt.subplots()
+        ax.invert_yaxis()
+        _plot_trajectory(_df_2d(), ax=ax, color_by=None)
+        assert ax.yaxis_inverted()
+
 
 class TestPoseV2PlotTrajectory:
     """Tests for the ``PoseV2.plot_trajectory`` wrapper."""
