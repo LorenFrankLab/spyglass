@@ -72,6 +72,26 @@ class TestSelectDevice:
         with pytest.raises(ValueError, match="No CUDA devices"):
             select({})
 
+    def test_floor_is_applied_before_the_idle_preference(self, fns):
+        """A card that cannot fit the job is not a candidate, idle or not.
+
+        Same pair as ``test_idle_small_card_beats_busy_large_card``, but
+        the caller needs 50 GiB. The idle 40 GiB card cannot hold that at
+        any load, so preferring it would turn a runnable job into a
+        failure; the busy 80 GiB card is the only real candidate.
+        """
+        select, _ = fns
+        assert select(mem((60, 80), (39, 40)), min_free_bytes=50 * GIB) == 0
+
+    def test_floor_nobody_meets_falls_back_to_most_free(self, fns):
+        """An impossible floor still names the emptiest card.
+
+        ``resolve_cuda_device`` is what refuses the run; this helper's job
+        is to report the best candidate so that refusal can name it.
+        """
+        select, _ = fns
+        assert select(mem((10, 80), (30, 80)), min_free_bytes=50 * GIB) == 1
+
 
 class TestResolveCudaDevice:
     """End-to-end resolution policy against a faked hardware report."""
@@ -113,6 +133,18 @@ class TestResolveCudaDevice:
             assert resolve("cuda:0") == "cuda:0"
         warning = mock_logger.warning.call_args[0][0]
         assert "cuda:9" in warning, "should point at the emptier device"
+
+    def test_floor_outranks_idleness_when_resolving(self, fns):
+        """A floor above the idle card's capacity picks the busy card.
+
+        cuda:1 is untouched and would win on idleness, but 39 GiB cannot
+        satisfy ``min_free_gib=50``; cuda:0 can, despite its co-tenant.
+        Ranking before filtering made this raise instead.
+        """
+        _, resolve = fns
+        info = {0: (60 * GIB, 80 * GIB), 1: (39 * GIB, 40 * GIB)}
+        with patch(f"{MODULE}.cuda_memory_info", return_value=info):
+            assert resolve("cuda", min_free_gib=50) == "cuda:0"
 
     def test_all_devices_full_raises_with_breakdown(self, fns):
         """Fail immediately rather than OOM minutes into inference."""

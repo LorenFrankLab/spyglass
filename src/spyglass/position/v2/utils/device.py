@@ -46,6 +46,7 @@ DEFAULT_IDLE_FRAC = 0.05
 def _select_device(
     mem_by_index: Mapping[int, Tuple[int, int]],
     idle_frac: float = DEFAULT_IDLE_FRAC,
+    min_free_bytes: float = 0,
 ) -> int:
     """Return the index of the best device to run on.
 
@@ -57,6 +58,13 @@ def _select_device(
     bandwidth, no risk of the co-tenant job growing into the memory this
     run was counting on).
 
+    The memory floor comes first. Idleness is a preference among devices
+    that could run the job at all, so a device below *min_free_bytes* is
+    not a candidate however idle it is: preferring it would turn a
+    runnable job into an immediate refusal. When no device clears the
+    floor the whole set is considered again, so the caller still gets the
+    emptiest device to name in its failure.
+
     Pure helper, split out from the ``torch`` query so the selection rule
     itself is testable on a plain mapping without a GPU present.
 
@@ -67,6 +75,9 @@ def _select_device(
     idle_frac : float, optional
         Fraction of total memory a device may have in use and still count
         as unused, by default :data:`DEFAULT_IDLE_FRAC`.
+    min_free_bytes : float, optional
+        Free memory a device must have to be considered, by default 0
+        (every device qualifies).
 
     Returns
     -------
@@ -86,9 +97,13 @@ def _select_device(
         free, total = mem_by_index[i]
         return (total - free) / total if total else 1.0
 
-    candidates = [i for i in mem_by_index if used_frac(i) <= idle_frac]
-    if not candidates:  # every GPU in use: fall back to the most free
-        candidates = list(mem_by_index)
+    eligible = [i for i in mem_by_index if mem_by_index[i][0] >= min_free_bytes]
+    if not eligible:  # no device can fit the job: report the emptiest
+        eligible = list(mem_by_index)
+
+    candidates = [i for i in eligible if used_frac(i) <= idle_frac]
+    if not candidates:  # every eligible GPU in use: fall back to most free
+        candidates = eligible
 
     # sorted() first so ties break to the lowest index, not dict order.
     return max(sorted(candidates), key=lambda i: mem_by_index[i][0])
@@ -161,13 +176,14 @@ def resolve_cuda_device(
     if not mem_by_index:  # pragma: no cover - requires a GPU-less host
         return device  # pragma: no cover
 
+    floor_bytes = 0 if min_free_gib is None else min_free_gib * BYTES_PER_GIB
     explicit = str(device).lower().startswith("cuda:")
     if explicit:
         index = int(str(device).split(":", 1)[1])
         entry = mem_by_index.get(index)
         free = entry[0] if entry else None
     else:
-        index = _select_device(mem_by_index)
+        index = _select_device(mem_by_index, min_free_bytes=floor_bytes)
         free, total = mem_by_index[index]
         device = f"cuda:{index}"
         logger.info(
@@ -182,7 +198,7 @@ def resolve_cuda_device(
         return device  # pragma: no cover
 
     if min_free_gib is not None and free < min_free_gib * BYTES_PER_GIB:
-        best = _select_device(mem_by_index)
+        best = _select_device(mem_by_index, min_free_bytes=floor_bytes)
         detail = (
             f"cuda:{index} has only {free / BYTES_PER_GIB:.1f} GiB free "
             f"(need at least {min_free_gib:.1f} GiB)."
