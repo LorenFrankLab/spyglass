@@ -328,6 +328,11 @@ def test_finite_intervals_accept_empty_as_zero_by_two(values):
     assert got.shape == (0, 2)
 
 
+def test_finite_intervals_of_the_returned_dtype_are_not_copied():
+    values = finite_intervals([[0, 1], [2, 3]], name="intervals")
+    assert finite_intervals(values, name="intervals") is values
+
+
 @pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int64, object])
 def test_finite_intervals_readonly_returns_owned_copy(dtype):
     values = np.array([[0, 1], [2, 3]], dtype=dtype)
