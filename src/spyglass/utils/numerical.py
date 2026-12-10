@@ -245,5 +245,5 @@ def finite_intervals(values: ArrayLike, *, name: str) -> np.ndarray:
         raise ValueError(f"{name} must have shape (n, 2).")
     result = _finite_array(array, name=name)
     if np.any(result[:, 1] < result[:, 0]):
-        raise ValueError(f"{name} stop must be at least its start.")
+        raise ValueError(f"{name} stop must be greater than or equal to start.")
     return result

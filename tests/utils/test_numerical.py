@@ -341,10 +341,12 @@ def test_finite_intervals_of_the_returned_dtype_are_not_copied():
         pytest.param(np.empty((0, 3)), "must have shape", id="empty-3-cols"),
         pytest.param(np.zeros((1, 2, 2)), "must have shape", id="3d"),
         pytest.param(1.0, "must have shape", id="scalar"),
-        pytest.param([[2, 1]], "stop must be at least its start", id="rev"),
+        pytest.param(
+            [[2, 1]], "stop must be greater than or equal to start", id="rev"
+        ),
         pytest.param(
             [[0, 1], [3, 2.5]],
-            "stop must be at least its start",
+            "stop must be greater than or equal to start",
             id="second-row-reversed",
         ),
         pytest.param([[0, np.inf]], "must contain only finite", id="inf"),
