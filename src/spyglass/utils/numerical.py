@@ -1,12 +1,18 @@
 """Validators for numerical function arguments.
 
-Each validator returns a checked int, float, or NumPy array, or raises
-``ValueError``. None of them reorders or repairs nonfinite values. The
-finite validators convert to float64, which rounds an integer beyond
-``2**53`` to the nearest float64.
+Each validator returns a checked int, float, or NumPy array, or raises a
+``ValueError`` whose message starts with ``name``. Booleans never count as
+numbers. No validator sorts, deduplicates, or repairs values, so a result
+stays aligned with any array the caller pairs it with. The finite validators
+convert to float64, which rounds an integer beyond ``2**53`` to the nearest
+float64.
 
-A vector or interval array that already has the returned dtype is returned
-as is, without a copy, so the result can share memory with the input.
+An array that already has the returned dtype is returned as is, without a
+copy, so the result shares memory with the input.
+
+An integer or float array is checked with array operations. An object array
+or any other sequence is checked element by element in Python, which is slow
+for a large input.
 """
 
 from __future__ import annotations
@@ -28,10 +34,10 @@ def integer_scalar(
     Parameters
     ----------
     value : object
-        Candidate integer. Python and NumPy integers are accepted; booleans
-        and floats, even integral ones such as ``1.0``, are rejected.
+        Python or NumPy integer. Floats are rejected, even integral ones
+        such as ``1.0``.
     name : str
-        Argument name used in the error message.
+        Label for the value at the start of the error message.
     nonnegative : bool, optional
         If True, reject negative values. Default False.
 
@@ -39,12 +45,6 @@ def integer_scalar(
     -------
     int
         ``value`` as a Python int.
-
-    Raises
-    ------
-    ValueError
-        If ``value`` is not an integer, does not fit in int64, or is negative
-        when ``nonnegative`` is True.
     """
     if not isinstance(value, Integral) or isinstance(value, _BOOLS):
         raise ValueError(f"{name} must be an integer; got {value!r}.")
@@ -78,19 +78,18 @@ def integer_vector(
 ) -> np.ndarray:
     """Return a 1D int64 vector without lossy conversion or reordering.
 
-    Python sequences are checked element-wise so NumPy cannot coerce
-    booleans or cast large unsigned values. Empty 1D inputs are valid, except
-    an empty array of a non-integer dtype such as bool or str. An empty
-    float64 array is valid because that is the dtype of ``np.array([])``.
+    An empty float64 array is valid, because that is the dtype of
+    ``np.array([])``. An empty array of any other dtype follows the rule for
+    ``values``.
 
     Parameters
     ----------
     values : array_like, shape (n_values,)
-        Integer values. A NumPy array needs an integer dtype; an object
-        array or any other sequence is checked element by element with
+        Integers that fit in int64. A NumPy array needs an integer dtype.
+        Each element of an object array or other sequence is checked with
         `integer_scalar`.
     name : str
-        Argument name used in the error message.
+        Label for the values at the start of the error message.
     nonnegative : bool, optional
         If True, reject negative values. Default False.
 
@@ -99,17 +98,11 @@ def integer_vector(
     np.ndarray, shape (n_values,)
         int64 values in input order, duplicates kept. An int64 array is
         returned as is, not copied.
-
-    Raises
-    ------
-    ValueError
-        If ``values`` is not one-dimensional, holds a non-integer (booleans
-        and integral floats included) or a value outside int64, or holds a negative value when ``nonnegative`` is True.
     """
     array = _array(values, name=name)
     if array.ndim != 1:
         raise ValueError(f"{name} must be a one-dimensional integer array.")
-    if array.dtype.kind == "O":
+    if array.dtype.kind == "O":  # NumPy object
         return np.asarray(
             [
                 integer_scalar(value, name=name, nonnegative=nonnegative)
@@ -121,7 +114,7 @@ def integer_vector(
     # about what its values would have been.
     if array.dtype == np.float64 and not array.size:
         return np.empty(0, dtype=np.int64)
-    if array.dtype.kind not in "iu":
+    if array.dtype.kind not in "iu":  # not integer, signed or unsigned
         raise ValueError(
             f"{name} must contain integers, without booleans or rounding."
         )
@@ -150,10 +143,10 @@ def finite_scalar(
     Parameters
     ----------
     value : object
-        Candidate real number. Python and NumPy integers and floats are
-        accepted; booleans, strings, complex numbers, and arrays are rejected.
+        Python or NumPy integer or float. Strings, complex numbers, and
+        arrays are rejected.
     name : str
-        Argument name used in the error message.
+        Label for the value at the start of the error message.
     positive : bool, optional
         If True, reject values ``<= 0``. Default False.
     nonnegative : bool, optional
@@ -163,12 +156,6 @@ def finite_scalar(
     -------
     float
         ``value`` as a Python float.
-
-    Raises
-    ------
-    ValueError
-        If ``value`` is not a real number, is NaN or infinite, overflows
-        float64, or breaks a requested sign constraint.
     """
     if not _is_real_type(type(value)):
         raise ValueError(f"{name} must be a finite real scalar.")
@@ -189,14 +176,14 @@ def _finite_array(array, *, name):
     """Convert the result of `_array` to finite float64."""
     not_real = f"{name} must contain finite real numbers."
     not_finite = f"{name} must contain only finite values."
-    if array.dtype.kind == "O":
+    if array.dtype.kind == "O":  # NumPy object
         if not all(map(_is_real_type, set(map(type, array.ravel().tolist())))):
             raise ValueError(not_real)
         try:
             result = array.astype(np.float64)
         except OverflowError as exc:
             raise ValueError(not_finite) from exc
-    elif array.dtype.kind in "iuf":
+    elif array.dtype.kind in "iuf":  # integer or float
         with np.errstate(over="ignore", invalid="ignore"):
             result = array.astype(np.float64, copy=False)
     else:
@@ -209,26 +196,21 @@ def _finite_array(array, *, name):
 def finite_vector(values: ArrayLike, *, name: str) -> np.ndarray:
     """Return a finite float64 1D vector, preserving order and duplicates.
 
+    Order and duplicates are kept because callers pair the result by
+    position with another array, such as spike times with sample indices.
+
     Parameters
     ----------
     values : array_like, shape (n_values,)
-        Real values. A NumPy array needs an integer, float, or object dtype;
-        an object array or any other sequence is checked element by element.
+        Real values. A NumPy array needs an integer, float, or object dtype.
     name : str
-        Argument name used in the error message.
+        Label for the values at the start of the error message.
 
     Returns
     -------
     np.ndarray, shape (n_values,)
         float64 values in input order. A float64 array is returned as is,
         not copied.
-
-    Raises
-    ------
-    ValueError
-        If ``values`` is not one-dimensional, holds a value that is not an
-        integer or float (booleans and complex included), or holds a NaN or
-        infinite value after conversion to float64.
     """
     array = _array(values, name=name)
     if array.ndim != 1:
@@ -239,30 +221,22 @@ def finite_vector(values: ArrayLike, *, name: str) -> np.ndarray:
 def finite_intervals(values: ArrayLike, *, name: str) -> np.ndarray:
     """Return finite float64 ``(n, 2)`` intervals without sorting or merging.
 
-    Empty ``[]`` denotes ``(0, 2)``. Reversed intervals are rejected;
-    zero-length intervals are allowed.
+    A zero-length interval is valid. An interval with ``stop < start`` is
+    not. An empty 1D input such as ``[]`` comes back with shape ``(0, 2)``.
 
     Parameters
     ----------
     values : array_like, shape (n_intervals, 2)
         ``[start, stop]`` rows. A NumPy array needs an integer, float, or
-        object dtype; an object array or any other sequence is checked
-        element by element.
+        object dtype.
     name : str
-        Argument name used in the error message.
+        Label for the intervals at the start of the error message.
 
     Returns
     -------
     np.ndarray, shape (n_intervals, 2)
         float64 intervals in input order. A float64 array is returned as is,
         not copied.
-
-    Raises
-    ------
-    ValueError
-        If ``values`` does not have shape ``(n, 2)``, holds a value that is
-        not an integer or float (booleans and complex included), holds a NaN
-        or infinite value, or has a row with ``stop < start``.
     """
     array = _array(values, name=name)
     if array.ndim == 1 and not array.size:
