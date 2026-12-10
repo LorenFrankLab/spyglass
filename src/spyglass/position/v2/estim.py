@@ -2768,6 +2768,35 @@ class PoseV2(SpyglassMixin, dj.Computed):
             )
         return valid_paths
 
+    def fetch_video_path(self) -> str:
+        """Return the one video path this entry is about.
+
+        The singular accessor the ``PositionOutput`` dispatcher calls. A
+        VidFileGroup may hold several videos (a 3-D group has one per
+        camera) and there is no way to pick among them, so such a group is
+        refused rather than answered arbitrarily. Use
+        ``fetch_video_paths`` for every video in the group.
+
+        Returns
+        -------
+        str
+            Absolute path to the group's single existing video file.
+
+        Raises
+        ------
+        ValueError
+            If the group holds no valid video path, or more than one.
+        """
+        valid_paths = self.fetch_video_paths()
+        if len(valid_paths) > 1:
+            vid_group_id = self.fetch1("vid_group_id")
+            raise ValueError(
+                f"vid_group_id='{vid_group_id}' holds {len(valid_paths)} "
+                "videos, so there is no single video path to return. Call "
+                "fetch_video_paths() for a multi-camera group."
+            )
+        return valid_paths[0]
+
     def make_video(
         self,
         output_path: Union[Path, str, None] = None,

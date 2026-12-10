@@ -526,7 +526,7 @@ class TestPoseV2Integration:
 
 
 class TestFetchMethods:
-    """Test PoseV2.fetch_pose_dataframe() and fetch_video_path()."""
+    """Test PoseV2's fetch_pose_dataframe and video-path accessors."""
 
     def test_fetch_pose_dataframe_delegates_to_pose_estim(
         self, pose_v2_instance
@@ -589,6 +589,55 @@ class TestFetchMethods:
 
             with pytest.raises(ValueError, match="No valid video paths"):
                 pose_v2_instance.fetch_video_paths()
+
+    def test_fetch_video_path_returns_the_single_path(
+        self, pose_v2_instance, tmp_path
+    ):
+        """fetch_video_path() returns a one-video group's path as a str."""
+        vid = tmp_path / "video1.mp4"
+        vid.touch()
+
+        with (
+            patch.object(pose_v2_instance, "ensure_single_entry"),
+            patch.object(pose_v2_instance, "fetch1", return_value="one_group"),
+            patch("spyglass.position.v2.estim.VidFileGroup") as mock_vfg,
+            patch("spyglass.position.v2.estim.VideoFile"),
+        ):
+            mock_rows = MagicMock()
+            mock_rows.fetch.return_value = [str(vid)]
+            mock_vfg.File.__and__.return_value.__mul__.return_value = mock_rows
+
+            result = pose_v2_instance.fetch_video_path()
+
+        assert result == str(vid)
+        assert isinstance(result, str)
+
+    def test_fetch_video_path_raises_on_multi_camera_group(
+        self, pose_v2_instance, tmp_path
+    ):
+        """fetch_video_path() refuses a group holding several videos."""
+        vid1 = tmp_path / "video1.mp4"
+        vid2 = tmp_path / "video2.mp4"
+        vid1.touch()
+        vid2.touch()
+
+        with (
+            patch.object(pose_v2_instance, "ensure_single_entry"),
+            patch.object(pose_v2_instance, "fetch1", return_value="two_group"),
+            patch("spyglass.position.v2.estim.VidFileGroup") as mock_vfg,
+            patch("spyglass.position.v2.estim.VideoFile"),
+        ):
+            mock_rows = MagicMock()
+            mock_rows.fetch.return_value = [str(vid1), str(vid2)]
+            mock_vfg.File.__and__.return_value.__mul__.return_value = mock_rows
+
+            with pytest.raises(ValueError) as excinfo:
+                pose_v2_instance.fetch_video_path()
+
+        message = str(excinfo.value)
+        assert "two_group" in message
+        assert "2" in message
+        assert "fetch_video_paths" in message
 
 
 class TestPositionOutputInsert:
