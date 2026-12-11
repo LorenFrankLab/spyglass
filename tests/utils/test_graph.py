@@ -123,7 +123,7 @@ def test_rg_add_list(add_graph_rgs, add_graph_tables):
 def _renamed_fk_graph(tables, restr, leaf, direction="up"):
     from spyglass.utils.dj_graph import RestrGraph
 
-    table = tables[leaf]
+    table = tables[leaf]()
     return RestrGraph(
         seed_table=table,
         leaves={table.full_table_name: restr},
@@ -167,35 +167,35 @@ def _restricted_keys(graph, table):
     ],
 )
 def test_rg_renamed_fk_restricts_referenced_parents(
-    renamed_fk_tables, child, restr, parent, expected
+    graph_tables, child, restr, parent, expected
 ):
     """Parent rows equal exactly those referenced through the renamed FK."""
-    graph = _renamed_fk_graph(renamed_fk_tables, restr, child)
-    keys = _restricted_keys(graph, renamed_fk_tables[parent])
+    graph = _renamed_fk_graph(graph_tables, restr, child)
+    keys = _restricted_keys(graph, graph_tables[parent])
     assert keys == expected, f"Renamed FK restricted {parent} to {keys}"
 
 
 @pytest.mark.parametrize("child", ["DirectAndRenamed", "TwoRenamed"])
-def test_rg_two_fks_to_one_parent_cascade_down(renamed_fk_tables, child):
+def test_rg_two_fks_to_one_parent_cascade_down(graph_tables, child):
     """A parent row reaches the child rows that reference it by either FK."""
     graph = _renamed_fk_graph(
-        renamed_fk_tables,
+        graph_tables,
         "session_id = 0 AND unit_id = 1",
         "Unit",
         direction="down",
     )
-    keys = _restricted_keys(graph, renamed_fk_tables[child])
+    keys = _restricted_keys(graph, graph_tables[child])
     assert keys == {(0, 0, 1)}, f"Second FK did not restrict {child}: {keys}"
 
 
-def test_rg_renamed_fk_ambiguous_orientation_raises(renamed_fk_tables):
+def test_rg_renamed_fk_ambiguous_orientation_raises(graph_tables):
     """A rename that fits both tables in both directions is not guessed."""
     from spyglass.utils.dj_graph import AbstractGraph
 
     with pytest.raises(dj.DataJointError, match="Cannot orient"):
         AbstractGraph._bridge_renamed_values(
-            renamed_fk_tables["UnitPair"],
-            renamed_fk_tables["KeptUnit"],
+            graph_tables["UnitPair"](),
+            graph_tables["KeptUnit"](),
             {"unit_id": "session_id"},
         )
 
