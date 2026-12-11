@@ -655,6 +655,29 @@ def renamed_fk_tables(SpyglassMixin, dj_conn, teardown):
         ]
 
     @schema
+    class LabeledUnit(SpyglassMixin, dj.Lookup):
+        definition = """
+        session_id: int
+        unit_id: int
+        ---
+        label: int
+        """
+        contents = [(0, 1, 5), (0, 2, 6)]
+
+    @schema
+    class LabeledUnitPair(SpyglassMixin, dj.Lookup):
+        definition = """
+        label: int
+        unit_id: int
+        ---
+        -> LabeledUnit.proj(contributor_id='unit_id')
+        """
+        contents = [
+            dict(label=6, unit_id=10, session_id=0, contributor_id=1),
+            dict(label=6, unit_id=11, session_id=0, contributor_id=2),
+        ]
+
+    @schema
     class DirectAndRenamed(SpyglassMixin, dj.Lookup):
         definition = """
         -> Unit
@@ -680,6 +703,8 @@ def renamed_fk_tables(SpyglassMixin, dj_conn, teardown):
         "UnitPairById": UnitPairById(),
         "ProbeUnit": ProbeUnit(),
         "ProbeUnitPair": ProbeUnitPair(),
+        "LabeledUnit": LabeledUnit(),
+        "LabeledUnitPair": LabeledUnitPair(),
     }
 
     if teardown:

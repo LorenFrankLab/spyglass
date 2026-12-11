@@ -615,9 +615,9 @@ class AbstractGraph(ABC):
     ) -> QueryExpression:
         """Restrict ft2 by ft1 when ft1 already has both names of a rename.
 
-        Takes the distinct values of ft1's foreign key attributes, plus any
-        other ft1 primary key attributes ft2 also has, and renames the
-        renamed attributes onto ft2's names.
+        Takes the distinct values of ft1's foreign key attributes and renames
+        the renamed attributes onto ft2's names. Only the foreign key
+        restricts ft2: other attributes the two tables both have do not.
 
         Parameters
         ----------
@@ -645,13 +645,7 @@ class AbstractGraph(ABC):
             raise dj.errors.DataJointError(
                 f"Cannot orient rename {attr_map} between tables"
             )
-        mapped = {*attr_map, *attr_map.values()}
-        shared = [
-            name
-            for name in ft1.primary_key
-            if name in names2 and name not in mapped
-        ]
-        values = dj.U(*attr_map.values(), *shared) & ft1
+        values = dj.U(*attr_map.values()) & ft1
         return ft2 & values.proj(**renames)
 
     def _bridge_restr(

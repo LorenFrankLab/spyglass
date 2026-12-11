@@ -153,6 +153,9 @@ def _restricted_keys(graph, table):
         ("UnitPairById", "pair_id = 0", "Unit", {(0, 1)}),
         # two renames, one onto a name the child has: session still restricts
         ("ProbeUnitPair", "pair_id = 0", "ProbeUnit", {(0, 1, 1)}),
+        # renamed key beside the name it renames: a child key that only
+        # shares a name with a parent attribute does not restrict the parent
+        ("LabeledUnitPair", "label = 6", "LabeledUnit", {(0, 1), (0, 2)}),
         # two foreign keys to one parent: both links restrict it
         (
             "DirectAndRenamed",
