@@ -668,8 +668,8 @@ class AbstractGraph(ABC):
 
         Similar to ((table1 & restr) * table2).fetch(*table2.primary_key)
         but with the ability to resolve aliases across tables. One table should
-        be the parent of the other. If direction or attr_map is not provided,
-        attr_map is taken from the graph.
+        be the parent of the other. If attr_map is not provided, it is taken
+        from the graph.
 
         Parameters
         ----------
@@ -696,10 +696,7 @@ class AbstractGraph(ABC):
         ):
             return ["False"]  # Stop cascade if outside, see #1002
 
-        # `direction` is not read below. It marks `attr_map` as this link's
-        # own. Without it the edge is looked up by table names, which finds
-        # the same link for every foreign key between the two tables
-        if not all([direction, attr_map]):
+        if attr_map is None:  # No map given, so take the link from the graph
             _, edge = self._get_edge(table1, table2)
             attr_map = edge.get("attr_map")
 
@@ -1037,9 +1034,7 @@ class AbstractGraph(ABC):
 
         for next_table, data in next_tables.items():
             if next_table.isnumeric():  # Skip alias nodes
-                # Keep `data`: both edges of an alias node carry this link's
-                # attr_map, and this one also has the direction
-                next_table = next(iter(next_func(next_table)))
+                next_table, data = next_func(next_table).popitem()
 
             if (
                 next_table in self.no_visit  # Subclasses can set this
