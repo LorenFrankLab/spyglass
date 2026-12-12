@@ -225,6 +225,111 @@ def graph_schema(SpyglassMixin, _Merge):
         merge_child_attr: int
         """
 
+    # Children whose renamed foreign key sits beside the name it renames, or
+    # beside a second foreign key to the same parent. No link to the nodes
+    # above, so their paths are unchanged
+
+    class Unit(SpyglassMixin, dj.Lookup):
+        definition = """
+        session_id: int
+        unit_id: int
+        """
+        contents = [(s, u) for s in range(2) for u in range(4)]
+
+    class KeptUnit(SpyglassMixin, dj.Lookup):
+        definition = """
+        session_id: int
+        unit_id: int
+        """
+        contents = [(s, u) for s in range(2) for u in range(10, 14)]
+
+    pairs = [
+        dict(session_id=0, unit_id=10, contributor_id=1),
+        dict(session_id=1, unit_id=10, contributor_id=2),
+        dict(session_id=0, unit_id=12, contributor_id=2),
+    ]
+
+    class UnitPair(SpyglassMixin, dj.Lookup):
+        definition = """
+        -> KeptUnit
+        -> Unit.proj(contributor_id='unit_id')
+        """
+        contents = pairs
+
+    class UnitPairSecondary(SpyglassMixin, dj.Lookup):
+        definition = """
+        -> KeptUnit
+        ---
+        -> Unit.proj(contributor_id='unit_id')
+        """
+        contents = pairs
+
+    class UnitPairById(SpyglassMixin, dj.Lookup):
+        definition = """
+        pair_id: int
+        ---
+        -> KeptUnit
+        -> Unit.proj(contributor_id='unit_id')
+        """
+        contents = [dict(pair, pair_id=i) for i, pair in enumerate(pairs)]
+
+    class ProbeUnit(SpyglassMixin, dj.Lookup):
+        definition = """
+        session_id: int
+        unit_id: int
+        probe_id: int
+        """
+        contents = [
+            (s, u, p) for s in range(2) for u in range(4) for p in range(2)
+        ]
+
+    class ProbeUnitPair(SpyglassMixin, dj.Lookup):
+        definition = """
+        pair_id: int
+        unit_id: int
+        ---
+        -> ProbeUnit.proj(contributor_id='unit_id', source_probe_id='probe_id')
+        """
+        contents = [
+            dict(pair, pair_id=i, source_probe_id=1)
+            for i, pair in enumerate(pairs)
+        ]
+
+    class LabeledUnit(SpyglassMixin, dj.Lookup):
+        definition = """
+        session_id: int
+        unit_id: int
+        ---
+        label: int
+        """
+        contents = [(0, 1, 5), (0, 2, 6)]
+
+    class LabeledUnitPair(SpyglassMixin, dj.Lookup):
+        definition = """
+        label: int
+        unit_id: int
+        ---
+        -> LabeledUnit.proj(contributor_id='unit_id')
+        """
+        contents = [
+            dict(label=6, unit_id=10, session_id=0, contributor_id=1),
+            dict(label=6, unit_id=11, session_id=0, contributor_id=2),
+        ]
+
+    class DirectAndRenamed(SpyglassMixin, dj.Lookup):
+        definition = """
+        -> Unit
+        -> Unit.proj(contributor_id='unit_id')
+        """
+        contents = [(0, 0, 1), (1, 0, 2), (0, 2, 3)]
+
+    class TwoRenamed(SpyglassMixin, dj.Lookup):
+        definition = """
+        -> Unit.proj(first_id='unit_id')
+        -> Unit.proj(second_id='unit_id')
+        """
+        contents = [dict(session_id=0, first_id=0, second_id=1)]
+
     yield {
         "ParentNode": ParentNode,
         "OtherParentNode": OtherParentNode,
@@ -237,6 +342,17 @@ def graph_schema(SpyglassMixin, _Merge):
         "SkAliasNode": SkAliasNode,
         "MergeOutput": MergeOutput,
         "MergeChild": MergeChild,
+        "Unit": Unit,
+        "KeptUnit": KeptUnit,
+        "UnitPair": UnitPair,
+        "DirectAndRenamed": DirectAndRenamed,
+        "TwoRenamed": TwoRenamed,
+        "UnitPairSecondary": UnitPairSecondary,
+        "UnitPairById": UnitPairById,
+        "ProbeUnit": ProbeUnit,
+        "ProbeUnitPair": ProbeUnitPair,
+        "LabeledUnit": LabeledUnit,
+        "LabeledUnitPair": LabeledUnitPair,
     }
 
 
