@@ -256,8 +256,32 @@ class TestComputePoseOutputs:
         assert not np.any(np.isnan(result["centroid"][5:, 0]))
 
     def test_no_database_access(self):
-        """Runs without any live DataJoint connection."""
-        self.fn(_make_2level_df(), _ORIENT_NONE, _CENTROID_1PT, _NO_SMOOTH)
+        """No query reaches the database, which `make_compute` depends on.
+
+        Calling the function proves nothing on its own: a connection is open
+        in the test process, so a stray query would succeed and leave the test
+        green. Patching `Connection.query` makes any query raise instead.
+        Imports are not the test -- `skeleton` imports datajoint and is still
+        pure -- the query is.
+        """
+        from unittest.mock import patch
+
+        with patch(
+            "datajoint.connection.Connection.query",
+            side_effect=AssertionError(
+                "compute_pose_outputs issued a database query"
+            ),
+        ):
+            result = self.fn(
+                _make_2level_df(), _ORIENT_NONE, _CENTROID_1PT, _NO_SMOOTH
+            )
+
+        assert set(result) >= {
+            "centroid",
+            "orientation",
+            "velocity_2d",
+            "speed",
+        }
 
     def test_velocity_smoothing_reduces_variance(self):
         """velocity_smoothing_std_dev Gaussian smoothing reduces velocity noise."""

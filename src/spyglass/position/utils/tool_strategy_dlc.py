@@ -1036,6 +1036,11 @@ class DLCStrategy(PoseToolStrategy):
         ``_filtered``, ``_skeleton`` and tracker-suffixed files that share a
         scorer with the raw pose output. The glob below keeps a filtered file,
         which carries the same table.
+
+        With DeepLabCut absent that import fails. A *scorer* is then matched
+        against the file name, which DLC writes as
+        ``{video_stem}{scorer}.h5``. The pre-2.1 prefix is the one rule the
+        glob cannot reproduce, since it looks for ``DLC_``.
         """
         folder = Path(folder)
 
@@ -1057,12 +1062,20 @@ class DLCStrategy(PoseToolStrategy):
             video_stem=video_stem
         )
         candidates = self._pose_files(folder, pattern)
-        if candidates and scorer:
-            logger.warning(
-                f"No DLC output named for scorer {scorer!r} in {folder}; "
-                f"using the newest of {[p.name for p in candidates]}, which "
-                "may belong to another model."
-            )
+
+        if scorer:
+            # DLC writes ``{video_stem}{scorer}.h5``, so the scorer is in
+            # the file name and narrowing it needs no DLC install.
+            named = [p for p in candidates if scorer in p.name]
+            if named:
+                return named
+            if candidates:
+                logger.warning(
+                    f"No DLC output named for scorer {scorer!r} in {folder}; "
+                    f"using the newest of {[p.name for p in candidates]}, "
+                    "which may belong to another model."
+                )
+
         return candidates
 
     @staticmethod

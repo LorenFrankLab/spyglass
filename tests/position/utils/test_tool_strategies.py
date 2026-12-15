@@ -554,9 +554,7 @@ class TestDlcOutputResolution:
             f.write_text("x")
             os.utime(f, (1_600_000_000 + i, 1_600_000_000 + i))
 
-    def test_scorer_wins_over_a_newer_foreign_output(
-        self, strategy, tmp_path, skip_if_no_dlc
-    ):
+    def test_scorer_wins_over_a_newer_foreign_output(self, strategy, tmp_path):
         """The scorer's own file is returned, not the newest one."""
         self._plant(tmp_path, [self.SCORER, self.FOREIGN])
 
@@ -564,9 +562,7 @@ class TestDlcOutputResolution:
 
         assert [f.name for f in got] == [f"vid{self.SCORER}.h5"]
 
-    def test_a_skeleton_file_is_not_pose_output(
-        self, strategy, tmp_path, skip_if_no_dlc
-    ):
+    def test_a_skeleton_file_is_not_pose_output(self, strategy, tmp_path):
         """`_skeleton.h5` holds bone lengths, so it is not a candidate."""
         self._plant(tmp_path, [f"{self.SCORER}_skeleton"])
 
@@ -574,9 +570,7 @@ class TestDlcOutputResolution:
 
         assert got == []
 
-    def test_a_filtered_file_stays_a_candidate(
-        self, strategy, tmp_path, skip_if_no_dlc
-    ):
+    def test_a_filtered_file_stays_a_candidate(self, strategy, tmp_path):
         """Filtered output holds the same table, so it still resolves."""
         self._plant(tmp_path, [f"{self.SCORER}_filtered"])
 
@@ -584,9 +578,7 @@ class TestDlcOutputResolution:
 
         assert [f.name for f in got] == [f"vid{self.SCORER}_filtered.h5"]
 
-    def test_a_tracklet_file_is_not_pose_output(
-        self, strategy, tmp_path, skip_if_no_dlc
-    ):
+    def test_a_tracklet_file_is_not_pose_output(self, strategy, tmp_path):
         """A multi-animal tracker file is a different product."""
         self._plant(tmp_path, [f"{self.SCORER}_el"])
 
@@ -597,7 +589,12 @@ class TestDlcOutputResolution:
     def test_legacy_deepcut_naming_resolves(
         self, strategy, tmp_path, skip_if_no_dlc
     ):
-        """A pre-2.1 project writes `DeepCut` where 3.x writes `DLC`."""
+        """A pre-2.1 project writes `DeepCut` where 3.x writes `DLC`.
+
+        This one keeps `skip_if_no_dlc`: the primary glob is
+        `{video_stem}DLC_*.h5`, which legacy naming does not match, so
+        `find_analyzed_data` is the only thing that resolves it.
+        """
         legacy = self.SCORER.replace("DLC", "DeepCut")
         self._plant(tmp_path, [legacy])
 
@@ -619,7 +616,7 @@ class TestDlcOutputResolution:
         }
 
     def test_absent_scorer_warns_before_falling_back(
-        self, strategy, tmp_path, caplog, skip_if_no_dlc
+        self, strategy, tmp_path, caplog
     ):
         """A scorer with no file of its own warns, naming the scorer."""
         self._plant(tmp_path, [self.FOREIGN])
@@ -639,7 +636,7 @@ class TestDlcOutputResolution:
         )
 
     def test_load_mode_narrows_to_the_models_scorer(
-        self, strategy, tmp_path, monkeypatch, skip_if_no_dlc
+        self, strategy, tmp_path, monkeypatch
     ):
         """In load mode the Model row names the scorer."""
         out = tmp_path / "out"

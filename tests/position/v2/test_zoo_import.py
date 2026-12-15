@@ -690,16 +690,41 @@ class TestZooInferenceDispatch:
         assert "one animal per entry" in caplog.text
 
     def test_project_model_still_uses_analyze_videos(
-        self, runner, capture_zoo, tmp_path
+        self, runner, capture_zoo, video, monkeypatch, tmp_path
     ):
-        """Regression: a non-zoo model must not take the zoo branch."""
+        """Regression: a non-zoo model must not take the zoo branch.
+
+        The video has to exist. `run_dlc_inference` validates it before
+        branching, so passing a path that does not raised first and left
+        `capture_zoo` empty for the wrong reason -- the assertion held
+        without the branch ever being reached. Reaching `analyze_videos` is
+        the claim, so that is what this records.
+        """
+        import deeplabcut
+
+        reached_project_path = {}
+
+        def _fake_analyze(**kwargs):
+            reached_project_path.update(kwargs)
+            vid = pathlib.Path(kwargs["videos"][0])
+            dest = pathlib.Path(kwargs.get("destfolder") or vid.parent)
+            (dest / f"{vid.stem}DLC_proj.h5").write_text("mock")
+            return "DLC_proj"
+
+        monkeypatch.setattr(deeplabcut, "analyze_videos", _fake_analyze)
+
         cfg = tmp_path / "config.yaml"
         cfg.write_text("Task: t\n")
-        with pytest.raises(Exception) as exc:
-            runner.run_dlc_inference(
-                {"model_path": str(cfg), "superanimal_name": None},
-                str(tmp_path / "v.mp4"),
-            )
-        # Fails somewhere in the project path, never having called the zoo API
+
+        # `run_dlc_inference` resolves the output file by path and never
+        # parses it, and `_err_msg` only logs, so the stub .h5 returns
+        # cleanly. Which branch ran is the subject, so that is the assertion.
+        returned = runner.run_dlc_inference(
+            {"model_path": str(cfg), "superanimal_name": None},
+            video,
+            destfolder=str(tmp_path),
+        )
+
+        assert reached_project_path, "the project path never ran"
         assert not capture_zoo
-        assert not isinstance(exc.value, AssertionError)
+        assert pathlib.Path(returned).name.endswith("DLC_proj.h5")

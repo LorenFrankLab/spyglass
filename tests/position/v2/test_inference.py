@@ -364,7 +364,17 @@ class TestPoseEstimPopulation:
         estim_key = {**selection_key, "analysis_file_name": analysis_file_name}
         PoseEstim().insert1(estim_key)
 
-        assert len(PoseEstim() & selection_key) == 1
+        try:
+            assert len(PoseEstim() & selection_key) == 1
+        finally:
+            # `model_id` and `vid_group_id` both derive from the
+            # session-scoped `dlc_project_config`, so this key is the one
+            # `test_restriction_and_keys_create_tasks` queues later in the
+            # same file. Left behind, its `task_mode='load'` trips that
+            # test's divergence guard against the 'trigger' it asks for.
+            (PoseEstimSelection() & selection_key).super_delete(
+                warn=False, safemode=False
+            )
 
     def test_pose_estim_fetch_dataframe(
         self,
@@ -590,7 +600,17 @@ class TestEndToEndInference:
         ):
             PoseEstim().populate(selection_key)
 
-        assert len(PoseEstim() & selection_key) == 1
+        try:
+            assert len(PoseEstim() & selection_key) == 1
+        finally:
+            # Same key as `test_pose_estim_insert` and the one
+            # `test_restriction_and_keys_create_tasks` queues with 'trigger':
+            # `model_id` and `vid_group_id` both come from the session-scoped
+            # `dlc_project_config`. Leaving the row trips that test's
+            # divergence guard.
+            (PoseEstimSelection() & selection_key).super_delete(
+                warn=False, safemode=False
+            )
 
 
 class TestFetchVideoTimestamps:
@@ -1132,6 +1152,16 @@ class TestLoadDLCOutputTimestamps:
                 nwb_file_name=str(tmp_path / "out.nwb"),
             )
 
+    @staticmethod
+    def _stored_timestamps(nwb_path):
+        """The timestamps `load_dlc_output` actually wrote."""
+        from pynwb import NWBHDF5IO
+
+        with NWBHDF5IO(str(nwb_path), mode="r", load_namespaces=True) as io:
+            pose = io.read().processing["behavior"]["PoseEstimation"]
+            series = list(pose.pose_estimation_series.values())[0]
+            return np.asarray(series.timestamps[:])
+
     def test_uses_provided_timestamps(self, position_v2, tmp_path):
         """load_dlc_output uses explicitly-provided timestamps."""
         import pandas as pd
@@ -1157,7 +1187,9 @@ class TestLoadDLCOutputTimestamps:
             nwb_file_name=str(tmp_path / "with_ts.nwb"),
             timestamps=ts,
         )
+
         assert Path(nwb_path).exists()
+        np.testing.assert_allclose(self._stored_timestamps(nwb_path), ts)
 
     def test_uses_named_time_index(self, position_v2, tmp_path):
         """load_dlc_output uses df.index when it is named 'time'."""
@@ -1175,7 +1207,8 @@ class TestLoadDLCOutputTimestamps:
         df = pd.DataFrame(
             [[float(i), float(i), 0.99] for i in range(n)], columns=cols
         )
-        df.index = pd.Index(np.linspace(0.0, 1.0, n), name="time")
+        index = np.linspace(0.0, 1.0, n)
+        df.index = pd.Index(index, name="time")
         h5_path = tmp_path / "with_time_index.h5"
         df.to_hdf(str(h5_path), key="df_with_missing", mode="w")
 
@@ -1183,7 +1216,105 @@ class TestLoadDLCOutputTimestamps:
             dlc_output_path=str(h5_path),
             nwb_file_name=str(tmp_path / "with_time_idx.nwb"),
         )
+
         assert Path(nwb_path).exists()
+        np.testing.assert_allclose(self._stored_timestamps(nwb_path), index)
+
+
+class TestNetworkIdentifiersInCI:
+    """The same claims as the class below, without DeepLabCut installed.
+
+    `TestNetworkIdentifiersComeFromModel` monkeypatches the real `deeplabcut`
+    module and so carries `skip_if_no_dlc`, which means it never runs under
+    `--no-pose`, which is every CI run. `run_dlc_inference` defers
+    `from deeplabcut import analyze_videos` into the function body, so a fake
+    module in `sys.modules` reaches it and the same assertions hold with no
+    DLC present.
+
+    The project still has to exist on disk: `run_dlc_inference` checks
+    `resolve_model_path(...).exists()` and the `.yaml` suffix before it
+    branches, independently of whether `deeplabcut` is real.
+    """
+
+    @pytest.fixture
+    def fake_dlc(self, monkeypatch):
+        """A stand-in `deeplabcut` that records its call and writes an h5."""
+        import sys
+        import types
+
+        seen = {}
+
+        def _analyze_videos(**kwargs):
+            seen.update(kwargs)
+            video = Path(kwargs["videos"][0])
+            dest = Path(kwargs.get("destfolder") or video.parent)
+            (dest / f"{video.stem}DLC_fake.h5").write_text("mock")
+            return "DLC_fake"
+
+        module = types.ModuleType("deeplabcut")
+        module.analyze_videos = _analyze_videos
+        monkeypatch.setitem(sys.modules, "deeplabcut", module)
+        return seen
+
+    @pytest.fixture
+    def project_config(self, tmp_path):
+        """A config.yaml that exists. Its contents are never read here --
+        `run_dlc_inference` passes the path straight to `analyze_videos`."""
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text("Task: ci\n")
+        return cfg
+
+    @staticmethod
+    def _model_info(project_config):
+        return {
+            "model_id": "mdl-ci",
+            "model_path": str(project_config),
+            "shuffle": 3,
+            "trainingsetindex": 2,
+            "model_prefix": "",
+        }
+
+    def test_the_model_row_selects_the_network(
+        self, pv2_estim, fake_dlc, project_config, mock_video_file, tmp_path
+    ):
+        """shuffle and trainingsetindex come from the model row."""
+        from spyglass.position.v2.utils.nwb_io import PoseInferenceRunner
+
+        PoseInferenceRunner().run_dlc_inference(
+            self._model_info(project_config),
+            str(mock_video_file),
+            destfolder=str(tmp_path),
+        )
+
+        assert fake_dlc["shuffle"] == 3
+        assert fake_dlc["trainingsetindex"] == 2
+        assert fake_dlc["config"] == str(project_config)
+
+    @pytest.mark.parametrize(
+        "param", ["shuffle", "trainingsetindex", "model_prefix", "modelprefix"]
+    )
+    def test_a_caller_cannot_choose_the_network(
+        self,
+        pv2_estim,
+        fake_dlc,
+        project_config,
+        mock_video_file,
+        tmp_path,
+        param,
+    ):
+        """These three name a trained snapshot, so a caller naming one is
+        refused rather than quietly overridden."""
+        from spyglass.position.v2.utils.nwb_io import PoseInferenceRunner
+
+        with pytest.raises(ValueError, match="identify the trained network"):
+            PoseInferenceRunner().run_dlc_inference(
+                self._model_info(project_config),
+                str(mock_video_file),
+                destfolder=str(tmp_path),
+                **{param: 1},
+            )
+
+        assert not fake_dlc
 
 
 class TestNetworkIdentifiersComeFromModel:
