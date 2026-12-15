@@ -809,7 +809,9 @@ class SLEAPStrategy(PoseToolStrategy):
         adapter at the call site.
 
         TODO: add a ``Predictor`` adapter before sleap-nn drops
-        ``legacy_predict``, so that release needs no change here.
+        ``legacy_predict``. Held as H51: the adapter is deferred until
+        sleap-nn's ``Predictor`` surface settles, since writing it against a
+        moving API repeats the mistake of importing one fixed module path.
         """
         import importlib
 

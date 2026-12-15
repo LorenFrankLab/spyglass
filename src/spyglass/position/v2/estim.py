@@ -25,9 +25,7 @@ Results are registered in ``PositionOutput`` automatically and accessible via
 """
 
 import dataclasses
-import subprocess
 from datetime import datetime
-from fractions import Fraction
 from pathlib import Path
 from typing import Optional, Union
 
@@ -3047,7 +3045,7 @@ class PoseV2(SpyglassMixin, dj.Computed):
     def make_video(
         self,
         output_path: Union[Path, str, None] = None,
-        cm_to_pixels: float = 1.0,
+        cm_to_pixels: Union[float, None] = None,
         percent_frames: float = 1.0,
         **kwargs,
     ) -> str:
@@ -3064,8 +3062,12 @@ class PoseV2(SpyglassMixin, dj.Computed):
         output_path : Union[Path, str, None], optional
             Path for the output video file. Defaults to
             ``<video_stem>_pose.mp4`` next to the source video.
-        cm_to_pixels : float, optional
-            Conversion factor from centimeters to pixels, by default 1.0.
+        cm_to_pixels : float or None, optional
+            Centimetres one pixel spans. Read from the group's
+            ``CameraDevice`` when None, which is the default --
+            ``meters_per_pixel * 100``, as V1 passes it
+            (``v1/position_dlc_selection.py``). A hard 1.0 drew the
+            centimetre values as pixel counts.
         percent_frames : float, optional
             Fraction of video frames to process (0.0–1.0), by default 1.0.
         **kwargs
@@ -3106,6 +3108,7 @@ class PoseV2(SpyglassMixin, dj.Computed):
 
         # --- processed pose data ---
         df = self.fetch1_dataframe()
+
         timestamps = df.index.values
         position_mean = df[["position_x", "position_y"]].values
         orientation_mean = df["orientation"].values
@@ -3126,44 +3129,38 @@ class PoseV2(SpyglassMixin, dj.Computed):
             )
         video_path = valid_paths[0]
         if len(valid_paths) > 1:
+            # A 3-D group holds one video per camera; the overlay is drawn on
+            # one of them. A 2-D group cannot get here holding several --
+            # `PoseEstimSelection.insert` refuses that.
             self._warn_msg(
                 f"Multiple videos in group '{vid_group_id}'; "
-                f"using first: {video_path}"
+                f"drawing on: {video_path}"
             )
 
-        # --- fps from video (needed for time display in VideoMaker) ---
-        # Timestamps stored in V2 NWB are frame indices (0, 1, 2, ...) because
-        # DLC does not embed absolute timestamps. fps converts them to seconds.
-        ret = subprocess.run(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-select_streams",
-                "v",
-                "-show_entries",
-                "stream=r_frame_rate",
-                "-of",
-                "csv=p=0",
-                str(video_path),
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            check=True,
-        )
-        if ret.returncode != 0:
-            raise FileNotFoundError(
-                f"ffprobe failed on {video_path}: {ret.stderr}"
+        # --- scale ---
+        if cm_to_pixels is None:
+            meters_per_pixel = PoseEstim._fetch_meters_per_pixel(
+                {"vid_group_id": vid_group_id}
             )
-        fps = float(Fraction(ret.stdout.strip()))  # e.g. "30000/1001" → 29.97
+            if meters_per_pixel is None:
+                cm_to_pixels = 1.0
+                self._warn_msg(
+                    "No meters_per_pixel on this group's CameraDevice, so "
+                    "the overlay is drawn with cm_to_pixels=1.0: the stored "
+                    "values are plotted as pixel counts and the dots will "
+                    "not sit on the animal. Record the camera scale, or pass "
+                    "cm_to_pixels explicitly."
+                )
+            else:
+                cm_to_pixels = meters_per_pixel * 100
 
-        # video_frame_inds: timestamps ARE frame indices (0, 1, 2, ...) since
-        # DLC runs inference on every frame. Mirrors V1's video_frame_ind column
-        video_frame_inds = timestamps.astype(int)
-
-        # position_time: convert frame indices to seconds for VideoMaker display
-        position_time = timestamps / fps
+        # A row made by populate holds one pose row per NWB video timestamp
+        # (`nwb_io._populate_nwb_pose_estimation`), so the row number is the
+        # frame number. The timestamps themselves are session clock times --
+        # 1687474800.08, not 0, 1, 2 -- so reading them as frame indices
+        # matched no frame at all and every frame rendered bare.
+        video_frame_inds = np.arange(len(df))
+        position_time = timestamps
 
         # --- raw bodypart positions + likelihoods from PoseEstim ---
         bodypart_centroids: dict = {}

@@ -1172,3 +1172,109 @@ class TestParityV1Pipeline:
         assert np.allclose(
             v2["speed"], v1["speed"], atol=1e-10, equal_nan=True
         ), "velocity-smoothed speed diverged from V1 step-by-step"
+
+
+class TestMakeVideoDrawsThePose:
+    """`make_video` hands VideoMaker frame numbers and a real scale.
+
+    No test called `make_video` before this, which is how review item 8 went
+    unseen: it rendered 270 bare frames, each labelled `time = 0.0000s`.
+    VideoMaker is mocked because the defect is entirely in *what it is
+    given* -- rendering a real clip proves nothing extra and costs minutes.
+    """
+
+    TIMESTAMPS = np.array(
+        [1687474800.08, 1687474800.11, 1687474800.15, 1687474800.18]
+    )
+
+    def _call(self, pose_v2_instance, tmp_path, meters_per_pixel, **kwargs):
+        """Run make_video against mocked tables, returning VideoMaker kwargs."""
+        from spyglass.position.v2 import estim as estim_mod
+
+        video = tmp_path / "cam.mp4"
+        video.write_bytes(b"MOCK")
+
+        df = pd.DataFrame(
+            {
+                "position_x": [1.0, 2.0, 3.0, 4.0],
+                "position_y": [5.0, 6.0, 7.0, 8.0],
+                "orientation": [0.1, 0.2, 0.3, 0.4],
+            },
+            index=self.TIMESTAMPS,
+        )
+
+        rows = MagicMock()
+        rows.fetch.return_value = [str(video)]
+
+        with (
+            patch.object(pose_v2_instance, "ensure_single_entry"),
+            patch.object(pose_v2_instance, "fetch1_dataframe", return_value=df),
+            patch.object(
+                pose_v2_instance,
+                "fetch1",
+                return_value={"vid_group_id": "grp", "model_id": "m"},
+            ),
+            patch("spyglass.position.v2.estim.VidFileGroup") as mock_vfg,
+            patch("spyglass.position.v2.estim.VideoFile"),
+            patch.object(
+                estim_mod.PoseEstim,
+                "_fetch_meters_per_pixel",
+                return_value=meters_per_pixel,
+            ),
+            patch(
+                "spyglass.position.utils.make_video.VideoMaker"
+            ) as mock_maker,
+        ):
+            mock_vfg.File.__and__.return_value.__mul__.return_value = rows
+            # No PoseEstim row, so the raw-bodypart overlay is skipped; the
+            # processed pose is what items 8 is about.
+            estim_mod.PoseEstim.__and__.return_value.__bool__.return_value = (
+                False
+            )
+            pose_v2_instance.make_video(
+                output_path=str(tmp_path / "out.mp4"), **kwargs
+            )
+
+        return mock_maker.call_args.kwargs
+
+    def test_frame_numbers_are_row_numbers(self, pose_v2_instance, tmp_path):
+        """Row number is frame number; the timestamps are session clock times.
+
+        Casting those to int gave 1687474800, which matches no frame in a
+        270-frame clip, so nothing was ever drawn.
+        """
+        got = self._call(pose_v2_instance, tmp_path, 0.001)
+
+        np.testing.assert_array_equal(
+            got["video_frame_inds"], np.array([0, 1, 2, 3])
+        )
+
+    def test_position_time_is_the_session_clock(
+        self, pose_v2_instance, tmp_path
+    ):
+        """The times are passed through, not divided by a probed frame rate."""
+        got = self._call(pose_v2_instance, tmp_path, 0.001)
+
+        np.testing.assert_allclose(got["position_time"], self.TIMESTAMPS)
+
+    def test_scale_comes_from_the_camera(self, pose_v2_instance, tmp_path):
+        """cm_to_pixels is meters_per_pixel * 100, as V1 passes it."""
+        got = self._call(pose_v2_instance, tmp_path, 0.001)
+
+        assert got["cm_to_pixels"] == pytest.approx(0.1)
+
+    def test_an_explicit_scale_is_kept(self, pose_v2_instance, tmp_path):
+        """A caller's value wins over the camera's."""
+        got = self._call(pose_v2_instance, tmp_path, 0.001, cm_to_pixels=0.25)
+
+        assert got["cm_to_pixels"] == pytest.approx(0.25)
+
+    def test_an_uncalibrated_camera_warns(
+        self, pose_v2_instance, tmp_path, caplog
+    ):
+        """Falling back to 1.0 says the dots will not sit on the animal."""
+        with caplog.at_level("WARNING", logger="spyglass"):
+            got = self._call(pose_v2_instance, tmp_path, None)
+
+        assert got["cm_to_pixels"] == 1.0
+        assert "cm_to_pixels=1.0" in caplog.text
