@@ -1188,8 +1188,23 @@ class TestMakeVideoDrawsThePose:
     )
 
     def _call(self, pose_v2_instance, tmp_path, meters_per_pixel, **kwargs):
-        """Run make_video against mocked tables, returning VideoMaker kwargs."""
-        from spyglass.position.v2 import estim as estim_mod
+        """Run make_video against mocked tables, returning VideoMaker kwargs.
+
+        ``VideoMaker`` is patched on the module object fetched through
+        ``importlib``, not by target string. ``position/utils/__init__.py``
+        re-exports the *function* ``make_video`` from the submodule of the
+        same name, so the package attribute is the function and
+        ``patch("spyglass.position.utils.make_video.VideoMaker")`` walks onto
+        it and raises ``AttributeError``. ``import ... as`` has the same
+        problem: it binds the shadowing attribute too. Production code is
+        unaffected -- a real ``from ... import`` statement resolves through
+        ``sys.modules`` and gets the module.
+        """
+        import importlib
+
+        make_video_mod = importlib.import_module(
+            "spyglass.position.utils.make_video"
+        )
 
         video = tmp_path / "cam.mp4"
         video.write_bytes(b"MOCK")
@@ -1216,19 +1231,17 @@ class TestMakeVideoDrawsThePose:
             ),
             patch("spyglass.position.v2.estim.VidFileGroup") as mock_vfg,
             patch("spyglass.position.v2.estim.VideoFile"),
-            patch.object(
-                estim_mod.PoseEstim,
-                "_fetch_meters_per_pixel",
-                return_value=meters_per_pixel,
-            ),
-            patch(
-                "spyglass.position.utils.make_video.VideoMaker"
-            ) as mock_maker,
+            patch("spyglass.position.v2.estim.PoseEstim") as mock_estim,
+            patch.object(make_video_mod, "VideoMaker") as mock_maker,
         ):
             mock_vfg.File.__and__.return_value.__mul__.return_value = rows
-            # No PoseEstim row, so the raw-bodypart overlay is skipped; the
-            # processed pose is what items 8 is about.
-            estim_mod.PoseEstim.__and__.return_value.__bool__.return_value = (
+            # `make_video` reaches PoseEstim two ways: the scale off the
+            # class, and `PoseEstim() & restriction` off an instance. Both
+            # need wiring, on one mock standing in for the whole class.
+            mock_estim._fetch_meters_per_pixel.return_value = meters_per_pixel
+            # Falsy, so the raw-bodypart overlay is skipped: item 8 is about
+            # the processed pose.
+            mock_estim.return_value.__and__.return_value.__bool__.return_value = (
                 False
             )
             pose_v2_instance.make_video(
@@ -1272,8 +1285,12 @@ class TestMakeVideoDrawsThePose:
     def test_an_uncalibrated_camera_warns(
         self, pose_v2_instance, tmp_path, caplog
     ):
-        """Falling back to 1.0 says the dots will not sit on the animal."""
-        with caplog.at_level("WARNING", logger="spyglass"):
+        """Falling back to 1.0 says the dots will not sit on the animal.
+
+        Captured at DEBUG: `_warn_msg` logs at debug under test mode
+        (`utils/mixins/base.py`), so a WARNING-level capture sees nothing.
+        """
+        with caplog.at_level("DEBUG", logger="spyglass"):
             got = self._call(pose_v2_instance, tmp_path, None)
 
         assert got["cm_to_pixels"] == 1.0
