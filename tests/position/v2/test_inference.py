@@ -953,3 +953,118 @@ class TestLoadDLCOutputTimestamps:
             nwb_file_name=str(tmp_path / "with_time_idx.nwb"),
         )
         assert Path(nwb_path).exists()
+
+
+class TestNetworkIdentifiersComeFromModel:
+    """`shuffle`, `trainingsetindex` and `model_prefix` belong to the model."""
+
+    @pytest.fixture
+    def runner(self, pv2_estim):
+        from spyglass.position.v2.utils.nwb_io import PoseInferenceRunner
+
+        return PoseInferenceRunner()
+
+    @pytest.fixture
+    def capture_analyze(self, monkeypatch):
+        """Record what `analyze_videos` is handed."""
+        import deeplabcut
+
+        seen = {}
+
+        def _fake(**kwargs):
+            seen.update(kwargs)
+            video = Path(kwargs["videos"][0])
+            dest = Path(kwargs.get("destfolder") or video.parent)
+            (dest / f"{video.stem}DLC_test.h5").write_text("mock")
+
+        monkeypatch.setattr(deeplabcut, "analyze_videos", _fake)
+        return seen
+
+    def _model_info(self, dlc_project_config, **over):
+        info = {
+            "model_id": "mdl-test",
+            "model_path": str(dlc_project_config),
+            "shuffle": 3,
+            "trainingsetindex": 2,
+            "model_prefix": "",
+        }
+        info.update(over)
+        return info
+
+    def test_model_shuffle_reaches_analyze_videos(
+        self,
+        runner,
+        capture_analyze,
+        dlc_project_config,
+        mock_video_file,
+        tmp_path,
+        skip_if_no_dlc,
+    ):
+        """The model's shuffle and trainingsetindex select the snapshot."""
+        runner.run_dlc_inference(
+            self._model_info(dlc_project_config),
+            str(mock_video_file),
+            destfolder=str(tmp_path),
+        )
+        assert capture_analyze["shuffle"] == 3
+        assert capture_analyze["trainingsetindex"] == 2
+
+    @pytest.mark.parametrize(
+        "param", ["shuffle", "trainingsetindex", "model_prefix", "modelprefix"]
+    )
+    def test_caller_cannot_choose_the_network(
+        self,
+        runner,
+        capture_analyze,
+        dlc_project_config,
+        mock_video_file,
+        tmp_path,
+        param,
+        skip_if_no_dlc,
+    ):
+        """A network identifier in PoseEstimParams raises, naming the model."""
+        with pytest.raises(ValueError, match="identify the trained network"):
+            runner.run_dlc_inference(
+                self._model_info(dlc_project_config),
+                str(mock_video_file),
+                destfolder=str(tmp_path),
+                **{param: 1},
+            )
+        assert not capture_analyze
+
+    def test_unknown_inference_param_raises(
+        self,
+        runner,
+        capture_analyze,
+        dlc_project_config,
+        mock_video_file,
+        tmp_path,
+        skip_if_no_dlc,
+    ):
+        """A parameter the allow-list does not resolve raises."""
+        with pytest.raises(ValueError, match="Unknown DLC inference"):
+            runner.run_dlc_inference(
+                self._model_info(dlc_project_config),
+                str(mock_video_file),
+                destfolder=str(tmp_path),
+                batch_sizee=4,
+            )
+        assert not capture_analyze
+
+    def test_either_snapshot_spelling_is_accepted(
+        self,
+        runner,
+        capture_analyze,
+        dlc_project_config,
+        mock_video_file,
+        tmp_path,
+        skip_if_no_dlc,
+    ):
+        """`snapshotindex` resolves to DLC's `snapshot_index` API name."""
+        runner.run_dlc_inference(
+            self._model_info(dlc_project_config),
+            str(mock_video_file),
+            destfolder=str(tmp_path),
+            snapshotindex=4,
+        )
+        assert capture_analyze["snapshot_index"] == 4

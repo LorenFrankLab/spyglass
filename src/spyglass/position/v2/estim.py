@@ -890,6 +890,38 @@ class PoseEstim(SpyglassMixin, dj.Computed):
 
         return df
 
+    @staticmethod
+    def _model_info_with_params(model_info: dict, tool_params: dict) -> dict:
+        """Fold the ``ModelParams`` fields inference reads into a ``Model`` row.
+
+        Parameters
+        ----------
+        model_info : dict
+            Row fetched from ``Model``.
+        tool_params : dict
+            ``ModelParams.params`` for that row's parameter set.
+
+        Returns
+        -------
+        dict
+            Copy of *model_info* carrying the zoo markers and the three
+            identifiers that select a trained network.
+
+        Notes
+        -----
+        ``Model`` declares none of these as columns; they reach it through
+        ``ModelSelection`` and feed ``ModelParams.params_hash``.
+        """
+        tool_params = tool_params or {}
+        return {
+            **model_info,
+            "superanimal_name": tool_params.get("superanimal_name"),
+            "zoo_backbone": tool_params.get("zoo_backbone"),
+            "shuffle": tool_params.get("shuffle", 1),
+            "trainingsetindex": tool_params.get("trainingsetindex", 0),
+            "model_prefix": tool_params.get("model_prefix", ""),
+        }
+
     def make_fetch(self, key, device=None):
         """Read every upstream input needed for pose estimation.
 
@@ -949,12 +981,9 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         # `analyze_videos`. Carry the marker set at import on the row that
         # already reaches the inference runner, rather than re-querying
         # ModelParams deeper in the stack (make_compute performs no DB reads).
-        zoo_params = tool_info.get("params") or {}
-        model_info = {
-            **model_info,
-            "superanimal_name": zoo_params.get("superanimal_name"),
-            "zoo_backbone": zoo_params.get("zoo_backbone"),
-        }
+        model_info = self._model_info_with_params(
+            model_info, tool_info.get("params")
+        )
 
         # Fetch inference params from PoseEstimParams
         inference_params = (PoseEstimParams & key).fetch1("params")
@@ -1389,12 +1418,9 @@ class PoseEstim(SpyglassMixin, dj.Computed):
             }
             params_info = (ModelParams() & model_params_key).fetch1()
             tool = params_info["tool"]
-            zoo_params = params_info.get("params") or {}
-            model_info = {
-                **model_info,
-                "superanimal_name": zoo_params.get("superanimal_name"),
-                "zoo_backbone": zoo_params.get("zoo_backbone"),
-            }
+            model_info = self._model_info_with_params(
+                model_info, params_info.get("params")
+            )
 
         self._logger.debug(f"Running inference with {tool} model: {model_key}")
 

@@ -299,20 +299,56 @@ class PoseInferenceRunner(BaseMixin):
             "videos": [videos] if isinstance(videos, str) else videos,
             "save_as_csv": save_as_csv,
             "destfolder": str(destfolder) if destfolder else None,
+            "shuffle": model_info.get("shuffle", 1),
+            "trainingsetindex": model_info.get("trainingsetindex", 0),
         }
+        if model_info.get("model_prefix"):
+            analyze_params["modelprefix"] = model_info["model_prefix"]
+
+        # These three select which trained snapshot `analyze_videos` loads, so
+        # they come from the Model row.
+        from_model = ("shuffle", "trainingsetindex", "model_prefix")
+        claimed = sorted(p for p in (*from_model, "modelprefix") if p in kwargs)
+        if claimed:
+            raise ValueError(
+                f"{claimed} identify the trained network and are read from "
+                f"model {model_info.get('model_id')!r}, which uses shuffle "
+                f"{analyze_params['shuffle']} and trainingsetindex "
+                f"{analyze_params['trainingsetindex']}. Import or train a "
+                "separate model to infer with a different network."
+            )
+
+        # Accept either spelling of a parameter DLC names two ways, then
+        # refuse what neither spelling resolves.
+        from spyglass.position.utils.tool_strategies import (
+            ToolStrategyFactory,
+        )
+
+        aliases = ToolStrategyFactory.create_strategy("DLC")
+        kwargs = aliases.append_aliases(kwargs)
+
         dlc_params = [
-            "shuffle",
-            "trainingsetindex",
             "videotype",
             "in_random_order",
             "snapshot_index",
             "device",
             "batch_size",
             "dynamic",
-            "modelprefix",
             "robust_nframes",
             "cropping",
         ]
+        known = set(dlc_params) | {"gputouse"}
+        for primary, spellings in aliases.get_parameter_aliases().items():
+            if primary in known:
+                known.update(spellings)
+        unknown = sorted(set(kwargs) - known)
+        if unknown:
+            raise ValueError(
+                f"Unknown DLC inference parameter(s) {unknown} in "
+                f"PoseEstimParams. Accepted: {sorted(known)}. A training "
+                "parameter belongs in ModelParams."
+            )
+
         for param in dlc_params:
             if param in kwargs:
                 analyze_params[param] = kwargs[param]

@@ -191,20 +191,23 @@ class DLCStrategy(PoseToolStrategy):
         }
 
     def get_parameter_aliases(self) -> Dict[str, list]:
-        """Alternative spellings accepted for four DLC parameters.
+        """Alternative spellings accepted for five DLC parameters.
 
         Returns
         -------
         Dict[str, list]
             Canonical name to the names that also resolve to it. ``net_type``
             resolves to ``backbone``, so a SLEAP-style parameter set names the
-            architecture the same way.
+            architecture the same way. ``snapshot_index`` is DLC's API name
+            and ``snapshotindex`` its ``config.yaml`` key; V2 stores the
+            former and keeps writing the latter into the project file.
         """
         return {
             "model_type": ["approach"],
             "backbone": ["backbone_type", "net_type"],
             "shuffle": ["shuffle_idx"],
             "maxiters": ["max_iters", "training_iterations"],
+            "snapshot_index": ["snapshotindex"],
         }
 
     def validate_params(self, params: dict) -> None:
