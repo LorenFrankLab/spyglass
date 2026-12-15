@@ -34,8 +34,8 @@ def check_gpu_available(device: Union[str, None]) -> None:
     check and the use; :meth:`PoseInferenceRunner.run_dlc_inference` reports
     that case at load time.
 
-    DLC 3.x on PyTorch is V2's only inference backend, so this lives
-    alongside ``PoseInferenceRunner`` rather than in the tool-agnostic
+    V2's inference backends run on PyTorch, so this lives alongside
+    ``PoseInferenceRunner`` rather than in the tool-agnostic
     ``position/utils/`` package. V1 runs on TensorFlow and selects a device
     by integer ``gputouse``, so the ``device="cuda"`` convention checked here
     does not apply to it.
@@ -61,8 +61,8 @@ def check_gpu_available(device: Union[str, None]) -> None:
         raise RuntimeError(  # pragma: no cover
             f"Requested device={device!r}, but no CUDA device is visible "
             "to PyTorch on this machine (torch.cuda.is_available() is "
-            "False). Check GPU drivers and CUDA_VISIBLE_DEVICES, or use a "
-            "CPU-configured PoseEstimParams entry (device='cpu')."
+            "False). Check GPU drivers and CUDA_VISIBLE_DEVICES, or run "
+            'populate(make_kwargs={"device": "cpu"}).'
         )
 
 
@@ -459,8 +459,8 @@ class PoseInferenceRunner(BaseMixin):
                     " This looks like a GPU availability problem (busy, "
                     "locked by another process, or a driver/visibility "
                     "issue) rather than a bad model file. Check "
-                    "`nvidia-smi` on the inference host, or retry with a "
-                    "CPU PoseEstimParams entry (device='cpu')."
+                    "`nvidia-smi` on the inference host, or retry with "
+                    'populate(make_kwargs={"device": "cpu"}).'
                 )
             self._err_msg(f"DLC inference failed: {e}{hint}")
             raise
@@ -537,7 +537,7 @@ class PoseInferenceRunner(BaseMixin):
         ``training_config.json``) are loaded by converting the UNet weights
         to PyTorch automatically. The ``.analysis.h5`` is written via
         ``sleap_io.save_analysis_h5``, the path that also generates the test
-        fixtures (see ``tests/_data/sleap/make_real_analysis_h5.py``).
+        fixtures.
         """
         if not isinstance(video_path, (list, tuple)):
             video_path = [video_path]

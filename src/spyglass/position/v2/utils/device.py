@@ -13,10 +13,10 @@ only answers "is any GPU visible" (``torch.cuda.is_available()``, True in
 that case). This module answers which GPU.
 
 Lives under ``position/v2/utils/`` rather than the tool-agnostic
-``position/utils/`` for the same reason ``check_gpu_available`` does: DLC
-3.x/PyTorch is the only V2 inference backend, and ``torch.cuda`` device
-strings mean nothing to V1's TensorFlow-based pipeline (which takes an
-integer ``gputouse`` instead).
+``position/utils/`` for the same reason ``check_gpu_available`` does: V2's
+backends run on PyTorch, and ``torch.cuda`` device strings mean nothing to
+V1's TensorFlow-based pipeline (which takes an integer ``gputouse``
+instead).
 
 Selection is deliberately *not* a stored parameter. Which GPU is free
 changes between runs, so freezing an index into ``PoseEstimParams`` would
@@ -215,8 +215,8 @@ def resolve_cuda_device(
         raise RuntimeError(
             f"No CUDA device has enough free memory. {detail} Free memory "
             f"by device (GiB): {_describe(mem_by_index)}. Wait for another "
-            "job to finish, or use a CPU-configured PoseEstimParams entry "
-            "(device='cpu')."
+            "job to finish, or run "
+            'populate(make_kwargs={"device": "cpu"}).'
         )
 
     return device

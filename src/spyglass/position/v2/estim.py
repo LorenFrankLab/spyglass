@@ -90,7 +90,8 @@ try:
 except ImportError:  # pragma: no cover
     ndx_pose = None  # pragma: no cover
 
-schema = dj.schema("cbroz_position_v3_estim")  # Couldn't drop previous
+# TODO: Rename to a shared prefix before release
+schema = dj.schema("cbroz_position_v3_estim")
 
 
 @schema
@@ -594,7 +595,7 @@ class PoseEstim(SpyglassMixin, dj.Computed):
     vid_group_id : str
         Foreign key via PoseEstimSelection -> VidFileGroup
     analysis_file_name : str
-        Foreign key to AnalysisNwbfile (nullable)
+        Foreign key to AnalysisNwbfile
     """
 
     definition = """
@@ -926,8 +927,8 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         pose_estimation, scorer, is_3d = self._fetch_pose_estimation()
 
         # Resolve tool-native series names to the canonical BodyPart namespace
-        # on read, so NWB written before canonicalization (or by tools that
-        # used a different spelling) yields canonical names downstream.
+        # on read, so a tool's own spelling yields canonical names
+        # downstream.
         canon_map = BodyPart.canon_map()
         df = pose_estimation_to_dataframe(
             pose_estimation, scorer, is_3d, canon_map
@@ -983,8 +984,8 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         nwb_file_name = self.fetch1("analysis_file_name")
         self._logger.debug("Fetching pose data from NWB: %s", nwb_file_name)
 
-        # Use standard Spyglass path resolution (handles DANDI streaming,
-        # logging, and caching) instead of a custom AnalysisNwbfile lookup.
+        # `fetch_nwb` resolves the path through Spyglass, which handles
+        # DANDI streaming, logging and caching.
         nwb_data = self.fetch_nwb("analysis_file_name")[0]
         nwbfile = get_nwb_file(nwb_data["nwb2load_filepath"])
 
@@ -1181,12 +1182,9 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         if is_3d:
             fetched["ctx_3d"] = self._fetch_3d_context(key)
         else:
-            try:
-                cam_idxs = list((VidFileGroup.File & key).fetch("camera_index"))
-            except dj.errors.DataJointError:
-                # camera_index column absent (schema not migrated) → 2D only.
-                cam_idxs = []
-            fetched["cam_idxs"] = cam_idxs
+            fetched["cam_idxs"] = list(
+                (VidFileGroup.File & key).fetch("camera_index")
+            )
             fetched["has_calibration"] = bool(VidFileGroup.Calibration & key)
             fetched["canon_map"] = BodyPart.canon_map()
             fetched["meters_per_pixel"] = self._fetch_meters_per_pixel(key)
@@ -1754,13 +1752,9 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         -------
         bool
         """
-        try:
-            file_rows = (VidFileGroup.File & key).fetch(
-                "camera_index", as_dict=False
-            )
-        except dj.errors.DataJointError:
-            # camera_index column absent (schema not yet migrated) → 2D only.
-            return False
+        file_rows = (VidFileGroup.File & key).fetch(
+            "camera_index", as_dict=False
+        )
         distinct_cams = [ci for ci in file_rows if ci >= 0]
         if len(set(distinct_cams)) < 2:
             return False
@@ -2231,8 +2225,6 @@ class PoseEstim(SpyglassMixin, dj.Computed):
             confidence_definition=confidence_def,
         )
 
-        # original_videos now set in builder, no need to set again here
-
         # Store to NWB using helper class
         analysis_abs_path = nwb_analysis_file.get_abs_path(analysis_file_name)
         builder.store_to_nwb(pose_estimation, nwb_skeleton, analysis_abs_path)
@@ -2583,7 +2575,7 @@ class PoseParams(SpyglassMixin, dj.Lookup):
 
         Examples
         --------
-        >>> # Plain dict API (backward compatible)
+        >>> # Plain dict API
         >>> PoseParams.insert_custom(
         ...     params_name="my_config",
         ...     orient={
@@ -2623,7 +2615,7 @@ class PoseParams(SpyglassMixin, dj.Lookup):
     def insert_custom_dict(
         cls, params_name, orient, centroid, smoothing, **kwargs
     ):
-        """Alias for insert_custom for test compatibility."""
+        """Alias for :meth:`insert_custom`."""
         return cls.insert_custom(
             params_name, orient, centroid, smoothing, **kwargs
         )
@@ -2675,7 +2667,8 @@ class PoseSelection(SpyglassMixin, dj.Manual):
         Parameters
         ----------
         key : dict
-            Primary key with pose_estim_id and pose_params_id entries
+            Primary key: ``model_id``, ``vid_group_id``,
+            ``pose_estim_params_id`` and ``pose_params_id``
         **kwargs
             Additional DataJoint insertion options
         """
@@ -2868,6 +2861,10 @@ class PoseSelection(SpyglassMixin, dj.Manual):
 
 
 @schema
+# TODO: Rename PoseV2 to PosV2. The table holds position, orientation and
+# velocity, so "Pose" names only one of its three outputs, and the pose
+# itself lives upstream in PoseEstim. Renaming is deferred because beta
+# testers already have populated PoseV2 rows.
 class PoseV2(SpyglassMixin, dj.Computed):
     """Processed pose derivatives (orientation, centroid, velocity).
 
@@ -2991,7 +2988,7 @@ class PoseV2(SpyglassMixin, dj.Computed):
         # Supported velocity layouts:
         # - 2D current: (n, 3) -> vx, vy, speed
         # - 3D current: (n, 4) -> vx, vy, vz, speed
-        # - legacy: (n,) -> speed only
+        # - (n,) -> speed only
         # - partially populated: (n, 1|2|3)
         is_3d = centroid_data.shape[1] == 3
 
@@ -3232,9 +3229,10 @@ class PoseV2(SpyglassMixin, dj.Computed):
 
         Raises
         ------
+        KeyError
+            If the table restriction does not resolve to exactly one entry.
         ValueError
-            If the table restriction does not resolve to exactly one entry,
-            or if no video path is registered for the VidFileGroup.
+            If no video path is registered for the VidFileGroup.
         FileNotFoundError
             If the source video file does not exist on disk.
 
@@ -3410,8 +3408,8 @@ class PoseV2(SpyglassMixin, dj.Computed):
     def make_compute(self, key, nwb_file_name, pose_df, params):
         """Compute orientation, centroid, velocity, and speed.
 
-        Pure: no database access. Delegates to ``compute_pose_outputs``, the
-        V2 pipeline contract (see ``CLAUDE.md``).
+        Pure: no database access. Delegates to ``compute_pose_outputs``,
+        which holds every scientific processing step in the V2 pipeline.
 
         Parameters
         ----------
@@ -3464,9 +3462,7 @@ class PoseV2(SpyglassMixin, dj.Computed):
             {**key, "nwb_file_name": nwb_file_name},
             outputs["orientation"],
             outputs["centroid"],
-            outputs[
-                "velocity_2d"
-            ],  # compute_pose_outputs key; may be (n,2) or (n,3)
+            outputs["velocity_2d"],  # compute_pose_outputs key; (n, 2)
             outputs["speed"],
             outputs["timestamps"],
             outputs["sampling_rate"],

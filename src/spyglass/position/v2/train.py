@@ -38,7 +38,8 @@ from spyglass.utils import SpyglassMixin, logger
 # -------------------------------- Module setup --------------------------------
 warnings.filterwarnings("ignore", category=UserWarning, module="networkx")
 
-schema = dj.schema("cbroz_position_v3_train")  # TODO: remove cbroz prefix
+# TODO: Rename to a shared prefix before release
+schema = dj.schema("cbroz_position_v3_train")
 
 
 # ----------------------------------- Helpers ----------------------------------
