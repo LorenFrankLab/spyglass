@@ -824,6 +824,57 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         ImportError
             If ndx-pose is not installed
         """
+        pose_estimation, scorer, is_3d = self._fetch_pose_estimation()
+
+        # Resolve tool-native series names to the canonical BodyPart namespace
+        # on read, so NWB written before canonicalization (or by tools that
+        # used a different spelling) yields canonical names downstream.
+        canon_map = BodyPart.canon_map()
+        df = pose_estimation_to_dataframe(
+            pose_estimation, scorer, is_3d, canon_map
+        )
+
+        self._logger.debug(
+            f"Fetched {len(df)} frames of pose data (3d={is_3d})"
+        )
+
+        return df
+
+    def coordinate_unit(self) -> str:
+        """The unit this row's stored pose coordinates carry.
+
+        Returns
+        -------
+        str
+            ``'cm'`` where the camera's ``meters_per_pixel`` scaled the
+            coordinates, ``'pixels'`` where the camera recorded none.
+
+        Notes
+        -----
+        Read from the object :meth:`fetch1_dataframe` reads, which for a 3-D
+        row is the triangulated one in cm rather than the per-camera objects
+        beside it in pixels.
+        """
+        pose_estimation, _, _ = self._fetch_pose_estimation()
+        series = list(pose_estimation.pose_estimation_series.values())
+        return series[0].unit
+
+    def _fetch_pose_estimation(self) -> tuple:
+        """Open this row's analysis NWB and select its PoseEstimation object.
+
+        Returns
+        -------
+        tuple of (ndx_pose.PoseEstimation, str, bool)
+            The object the read path uses, its scorer label, and whether it
+            holds 3-D coordinates.
+
+        Raises
+        ------
+        ImportError
+            If ndx-pose is not installed.
+        ValueError
+            If the file holds no ``behavior`` module or no ``PoseEstimation``.
+        """
         if ndx_pose is None:  # pragma: no cover
             raise ImportError(  # pragma: no cover
                 "ndx-pose is required to fetch pose data. "
@@ -876,19 +927,7 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         else:
             is_3d = False
 
-        # Resolve tool-native series names to the canonical BodyPart namespace
-        # on read, so NWB written before canonicalization (or by tools that
-        # used a different spelling) yields canonical names downstream.
-        canon_map = BodyPart.canon_map()
-        df = pose_estimation_to_dataframe(
-            pose_estimation, scorer, is_3d, canon_map
-        )
-
-        self._logger.debug(
-            f"Fetched {len(df)} frames of pose data (3d={is_3d})"
-        )
-
-        return df
+        return pose_estimation, scorer, is_3d
 
     @staticmethod
     def _model_info_with_params(model_info: dict, tool_params: dict) -> dict:
@@ -1529,6 +1568,9 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         ------
         ValueError
             If no VideoFile entries exist or timestamps cannot be retrieved.
+        OSError
+            If the NWB file cannot be read. ``FileNotFoundError`` from a
+            missing file is one of these.
         """
         vf_keys = (VidFileGroup.File & key).fetch("KEY", as_dict=True)
         if not vf_keys:
@@ -1542,13 +1584,13 @@ class PoseEstim(SpyglassMixin, dj.Computed):
             with dedupe_warnings():
                 nwb_data = (VideoFile & vf_keys[0]).fetch_nwb()[0]
             ts = np.asarray(nwb_data["video_file"].timestamps)
-        except (OSError, KeyError, AttributeError) as e:
-            # TypeError is excluded: it means a bad argument reached the
-            # lookup (an unset settings dir, say), which the video-file
-            # fallback cannot stand in for. Those propagate.
-            # The caught cases are logged rather than swallowed so a real
-            # NWB read problem stays distinguishable from a session whose
-            # NWB object IDs are synthetic.
+        except (KeyError, AttributeError) as e:
+            # Only a session whose NWB object IDs are synthetic falls back.
+            # An OSError (an unreadable or absent file) and a TypeError (a
+            # bad argument, an unset settings dir say) both propagate: the
+            # frame-count fallback would answer either with a time base
+            # starting at zero instead of at session time, which misaligns
+            # pose against every other series in the session.
             logger.warning(
                 f"NWB timestamp lookup failed for vid_group_id="
                 f"'{key['vid_group_id']}' ({type(e).__name__}: {e}); "
@@ -3065,9 +3107,30 @@ class PoseV2(SpyglassMixin, dj.Computed):
         list
             ``[nwb_file_name, pose_df, params]``, passed as positional
             arguments to :meth:`make_compute`.
+
+        Raises
+        ------
+        ValueError
+            If the ``PoseEstim`` row stores coordinates in a unit other than
+            centimetres.
         """
+        pose_estim = PoseEstim & key
+        unit = pose_estim.coordinate_unit()
+        if unit != "cm":
+            raise ValueError(
+                f"PoseEstim row {key.get('model_id')!r} stores coordinates "
+                f"in {unit!r}, not cm, so its camera recorded no usable "
+                "meters_per_pixel. PoseV2 labels its output cm and cm/s, and "
+                "reads PoseParams distances (max_LED_separation, "
+                "max_cm_to_interp) as centimetres: against pixel coordinates "
+                "those thresholds reject every frame, giving an all-NaN "
+                "position stored under a centimetre label. Record "
+                "meters_per_pixel on the session's CameraDevice, then delete "
+                "and re-populate the PoseEstim row."
+            )
+
         nwb_file_name = self._get_nwb_file_name(key)
-        pose_df = (PoseEstim & key).fetch1_dataframe()
+        pose_df = pose_estim.fetch1_dataframe()
         params = (PoseParams & key).fetch1()
 
         return [nwb_file_name, pose_df, params]

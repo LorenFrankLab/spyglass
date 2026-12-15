@@ -710,6 +710,8 @@ class TestPositionOutputInsert:
                 "analysis_file_name": "analysis.nwb",
             }
             mock_restricted.fetch1_dataframe.return_value = mock_pose_df
+            # make_fetch declines a row whose coordinates are not in cm.
+            mock_restricted.coordinate_unit.return_value = "cm"
             mock_pe.__and__.return_value = mock_restricted
             mock_pp.__and__.return_value.fetch1.return_value = mock_params
 

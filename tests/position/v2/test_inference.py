@@ -600,7 +600,9 @@ class TestFetchVideoTimestamps:
     1. The NWB lookup's exception was silently swallowed (``ts = None``
        with no logging), so a real failure (e.g. an NFS/HDF5 file-lock
        hiccup) was indistinguishable from "no NWB data, fall back as
-       expected": both fell through to the same generic error.
+       expected": both fell through to the same generic error. A read
+       error now propagates instead; only a synthetic NWB object id falls
+       back, and it says so in the log.
     2. The video-file fallback read frame count from the *raw* registered
        ``VideoFile.path`` (e.g. a ``.h264`` elementary stream) instead of
        the already-converted mp4. OpenCV cannot read a frame count from
@@ -640,8 +642,8 @@ class TestFetchVideoTimestamps:
 
         np.testing.assert_array_equal(result, [1.0, 2.0, 3.0])
 
-    def test_nwb_lookup_failure_is_logged(self, caplog):
-        """A real NWB-lookup exception is logged, not silently swallowed."""
+    def test_synthetic_object_id_is_logged_before_the_fallback(self, caplog):
+        """The fallback says which lookup failure sent it to the video."""
         import logging
         from unittest.mock import MagicMock, patch
 
@@ -652,7 +654,7 @@ class TestFetchVideoTimestamps:
         ):
             self._patch_vf_keys(estim_mod)
             estim_mod.VideoFile.__and__.return_value.fetch_nwb.side_effect = (
-                OSError("unable to lock file")
+                KeyError("no object with id 'synthetic-0001'")
             )
             estim_mod.VideoFile.__and__.return_value.fetch1.return_value = (
                 "/tmp/raw.h264"
@@ -673,9 +675,9 @@ class TestFetchVideoTimestamps:
 
         assert any(
             "NWB timestamp lookup failed" in r.message
-            and "unable to lock file" in r.message
+            and "synthetic-0001" in r.message
             for r in caplog.records
-        ), "Expected the real NWB-lookup exception to be logged"
+        ), "Expected the fallback to log the lookup failure that caused it"
 
     def test_fallback_uses_converted_mp4_not_raw_source(self):
         """The video-file fallback counts frames on the converted mp4."""
@@ -688,7 +690,7 @@ class TestFetchVideoTimestamps:
         ):
             self._patch_vf_keys(estim_mod)
             estim_mod.VideoFile.__and__.return_value.fetch_nwb.side_effect = (
-                OSError("no nwb data")
+                KeyError("video_file")
             )
             estim_mod.VideoFile.__and__.return_value.fetch1.return_value = (
                 "/tmp/raw.h264"
@@ -707,6 +709,116 @@ class TestFetchVideoTimestamps:
         assert mock_ensure_mp4.call_args[0][0] == ["/tmp/raw.h264"]
         mock_cap.assert_called_once_with("/tmp/converted.mp4")
         np.testing.assert_array_equal(result, np.arange(10) / 30.0)
+
+    def test_an_unreadable_nwb_propagates(self):
+        """A read error is not answered with a frame-count time base."""
+        from unittest.mock import MagicMock, patch
+
+        from spyglass.position.v2 import estim as estim_mod
+
+        with patch.multiple(
+            estim_mod, VidFileGroup=MagicMock(), VideoFile=MagicMock()
+        ):
+            self._patch_vf_keys(estim_mod)
+            estim_mod.VideoFile.__and__.return_value.fetch_nwb.side_effect = (
+                OSError("unable to lock file")
+            )
+            estim_mod.VideoFile.__and__.return_value.fetch1.return_value = (
+                "/tmp/raw.h264"
+            )
+            with (
+                patch(
+                    "spyglass.position.utils.general.ensure_mp4",
+                    return_value=["/tmp/converted.mp4"],
+                ) as mock_ensure_mp4,
+                patch("cv2.VideoCapture") as mock_cap,
+            ):
+                mock_cap.return_value.get.side_effect = [30.0, 10]
+                with pytest.raises(OSError, match="unable to lock file"):
+                    estim_mod.PoseEstim._fetch_video_timestamps(self.KEY)
+
+        assert not mock_ensure_mp4.called, "Fallback ran on a read error"
+
+    def test_a_missing_nwb_file_propagates(self):
+        """FileNotFoundError is a read error, not a synthetic object id."""
+        from unittest.mock import MagicMock, patch
+
+        from spyglass.position.v2 import estim as estim_mod
+
+        with patch.multiple(
+            estim_mod, VidFileGroup=MagicMock(), VideoFile=MagicMock()
+        ):
+            self._patch_vf_keys(estim_mod)
+            estim_mod.VideoFile.__and__.return_value.fetch_nwb.side_effect = (
+                FileNotFoundError("/data/raw/sess_.nwb")
+            )
+            with pytest.raises(FileNotFoundError, match="sess_.nwb"):
+                estim_mod.PoseEstim._fetch_video_timestamps(self.KEY)
+
+
+class TestPoseV2RefusesPixelCoordinates:
+    """PoseV2 processes centimetres, so it declines a pixel-unit row."""
+
+    KEY = {"model_id": "DLC_abc123", "pose_params_name": "default"}
+
+    def _patch_tables(self, estim_mod, unit):
+        """Point ``PoseEstim & key`` at a row reporting *unit*."""
+        restricted = estim_mod.PoseEstim.__and__.return_value
+        restricted.coordinate_unit.return_value = unit
+        return restricted
+
+    def test_a_pixel_row_is_refused(self):
+        """A row stored in pixels raises before any processing."""
+        from unittest.mock import MagicMock, patch
+
+        from spyglass.position.v2 import estim as estim_mod
+
+        with patch.multiple(
+            estim_mod, PoseEstim=MagicMock(), PoseParams=MagicMock()
+        ):
+            restricted = self._patch_tables(estim_mod, "pixels")
+            fake_self = MagicMock()
+            with pytest.raises(ValueError, match="not cm"):
+                estim_mod.PoseV2.make_fetch(fake_self, self.KEY)
+
+        assert not restricted.fetch1_dataframe.called
+
+    def test_the_message_names_the_remedy(self):
+        """The refusal says meters_per_pixel and says to re-populate."""
+        from unittest.mock import MagicMock, patch
+
+        from spyglass.position.v2 import estim as estim_mod
+
+        with patch.multiple(
+            estim_mod, PoseEstim=MagicMock(), PoseParams=MagicMock()
+        ):
+            self._patch_tables(estim_mod, "pixels")
+            with pytest.raises(ValueError) as excinfo:
+                estim_mod.PoseV2.make_fetch(MagicMock(), self.KEY)
+
+        message = str(excinfo.value)
+        assert "meters_per_pixel" in message
+        assert "re-populate" in message
+        assert "max_LED_separation" in message
+
+    def test_a_cm_row_proceeds(self):
+        """A centimetre row reaches the dataframe read."""
+        from unittest.mock import MagicMock, patch
+
+        from spyglass.position.v2 import estim as estim_mod
+
+        with patch.multiple(
+            estim_mod, PoseEstim=MagicMock(), PoseParams=MagicMock()
+        ):
+            restricted = self._patch_tables(estim_mod, "cm")
+            restricted.fetch1_dataframe.return_value = "POSE_DF"
+            fake_self = MagicMock()
+            fake_self._get_nwb_file_name.return_value = "sess_.nwb"
+            out = estim_mod.PoseV2.make_fetch(fake_self, self.KEY)
+
+        assert out[0] == "sess_.nwb"
+        assert out[1] == "POSE_DF"
+        restricted.fetch1_dataframe.assert_called_once_with()
 
 
 class TestInsertEstimationTaskValidation:
