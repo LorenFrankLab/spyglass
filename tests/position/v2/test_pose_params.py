@@ -67,10 +67,48 @@ class TestPoseParamsDefaults:
 
         # Check 1pt centroid uses the single LED point
         assert params["centroid"]["method"] == "1pt"
-        assert params["centroid"]["points"] == {"point1": "LED"}
+        assert params["centroid"]["points"] == {"point1": "whiteLED"}
 
         # Check uses savgol smoothing
         assert params["smoothing"]["smoothing_params"]["method"] == "savgol"
+
+    @pytest.mark.parametrize(
+        "insert_name, pose_params_id, skeleton_id",
+        [
+            ("insert_default", "default", "2LED"),
+            ("insert_4LED_default", "4LED_default", "4LED"),
+            ("insert_single_LED", "single_LED", "1LED"),
+            ("insert_no_smoothing", "no_smoothing", "2LED"),
+        ],
+    )
+    def test_a_preset_names_body_parts_its_skeleton_has(
+        self, mini_insert, insert_name, pose_params_id, skeleton_id
+    ):
+        """Nothing checks a preset's names at insert time.
+
+        ``compute_pose_outputs`` indexes the pose frame by them, so a name
+        the matching built-in skeleton does not carry raises ``KeyError``
+        once the preset is used -- `single_LED` named ``LED`` against a
+        skeleton of ``whiteLED``.
+        """
+        from spyglass.position.v2.estim import PoseParams
+        from spyglass.position.v2.train import Skeleton
+
+        getattr(PoseParams, insert_name)(skip_duplicates=True)
+        params = (PoseParams & {"pose_params_id": pose_params_id}).fetch1()
+
+        referenced = set(params["centroid"].get("points", {}).values())
+        orient = params["orient"]
+        for field in ("bodypart1", "bodypart2", "led1", "led2", "led3"):
+            if orient.get(field):
+                referenced.add(orient[field])
+
+        nodes = set(
+            (Skeleton & {"skeleton_id": skeleton_id}).fetch1("bodyparts")
+        )
+
+        assert referenced
+        assert referenced <= nodes
 
     def test_insert_no_smoothing(self, mini_insert):
         """Test inserting no smoothing params."""

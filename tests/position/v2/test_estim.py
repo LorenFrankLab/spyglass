@@ -6,6 +6,7 @@ Focus areas:
 - Data processing components (testable portions)
 """
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -279,45 +280,53 @@ class TestPoseEstimSelectionMethods:
         selection = PoseEstimSelection()
         key = {"model_id": "test_model", "vid_group_id": "test_vid"}
 
-        with (
-            patch("spyglass.position.v2.estim.pose_output_dir", None),
-            patch("pathlib.Path.mkdir") as mock_mkdir,
-        ):
+        with patch("spyglass.position.v2.estim.pose_output_dir", None):
             result = selection._infer_output_dir(key)
 
-            mock_mkdir.assert_called_once_with(parents=True, exist_ok=True)
-            # pose_output_dir=None -> base is cwd/pose_estimation_output
-            assert "pose_estimation_output" in result
-            assert result.endswith("/v2_test_model_test_vid")
+        # pose_output_dir=None -> base is cwd/pose_estimation_output
+        assert "pose_estimation_output" in result
+        assert result.endswith("/v2_test_model_test_vid")
 
     def test_infer_output_dir_with_configured_dir(self, PoseEstimSelection):
         """Test _infer_output_dir with configured pose_output_dir."""
         selection = PoseEstimSelection()
         key = {"model_id": "model123", "vid_group_id": "vid456"}
 
-        with (
-            patch("spyglass.position.v2.estim.pose_output_dir", "/custom/path"),
-            patch("pathlib.Path.mkdir") as mock_mkdir,
+        with patch(
+            "spyglass.position.v2.estim.pose_output_dir", "/custom/path"
         ):
             result = selection._infer_output_dir(key)
 
-            mock_mkdir.assert_called_once_with(parents=True, exist_ok=True)
-            assert result == "/custom/path/v2_model123_vid456"
+        assert result == "/custom/path/v2_model123_vid456"
+
+    def test_infer_output_dir_writes_nothing(
+        self, PoseEstimSelection, tmp_path
+    ):
+        """Inferring a path creates no folder.
+
+        ``insert_estimation_task`` infers the path before its own checks, so
+        a folder made here outlives a call that then raises -- and a folder
+        is made for ``/custom/path`` in the test above.
+        """
+        selection = PoseEstimSelection()
+        key = {"model_id": "m", "vid_group_id": "g"}
+
+        with patch("spyglass.position.v2.estim.pose_output_dir", str(tmp_path)):
+            result = selection._infer_output_dir(key)
+
+        assert not Path(result).exists()
+        assert list(tmp_path.iterdir()) == []
 
     def test_infer_output_dir_missing_keys(self, PoseEstimSelection):
         """Test _infer_output_dir with missing keys."""
         selection = PoseEstimSelection()
         key = {}  # Empty key
 
-        with (
-            patch("spyglass.position.v2.estim.pose_output_dir", None),
-            patch("pathlib.Path.mkdir") as mock_mkdir,
-        ):
+        with patch("spyglass.position.v2.estim.pose_output_dir", None):
             result = selection._infer_output_dir(key)
 
-            mock_mkdir.assert_called_once()
-            # missing model_id -> "unknown_model"; missing vid_group_id -> ""
-            assert result.endswith("/v2_unknown_model_")
+        # missing model_id -> "unknown_model"; missing vid_group_id -> ""
+        assert result.endswith("/v2_unknown_model_")
 
 
 class TestPoseEstimSelectionSessionGuard:

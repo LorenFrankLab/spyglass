@@ -314,6 +314,41 @@ class TestPoseEstimPopulation:
             # load_dlc_output creates exactly one PoseEstimation object.
             assert len(pose_estimations) == 1
 
+    def test_a_second_load_joins_the_one_skeletons_container(
+        self,
+        position_v2,
+        mock_dlc_inference_output,
+        mock_nwb_file_for_parent,
+    ):
+        """ndx-pose keeps every skeleton in one ``Skeletons`` container.
+
+        Its ``skeletons`` is an hdmf ``LabelledDict``, which has no
+        ``append``, so a second load into the same file raised
+        ``AttributeError`` instead of adding the skeleton.
+        """
+        from pynwb import NWBHDF5IO
+
+        PoseEstim = position_v2.estim.PoseEstim
+
+        nwb_path = PoseEstim.load_dlc_output(
+            dlc_output_path=str(mock_dlc_inference_output["h5"]),
+            nwb_file_name=mock_nwb_file_for_parent.name,
+            pose_estimation_name="FirstPose",
+        )
+        PoseEstim.load_dlc_output(
+            dlc_output_path=str(mock_dlc_inference_output["h5"]),
+            nwb_file_name=mock_nwb_file_for_parent.name,
+            pose_estimation_name="SecondPose",
+        )
+
+        with NWBHDF5IO(str(nwb_path), mode="r", load_namespaces=True) as io:
+            behavior = io.read().processing["behavior"]
+
+            assert set(behavior["Skeletons"].skeletons) == {
+                "FirstPose_skeleton",
+                "SecondPose_skeleton",
+            }
+
     def test_pose_estim_insert(
         self,
         position_v2,

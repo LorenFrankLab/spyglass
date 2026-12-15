@@ -286,3 +286,85 @@ class TestPoseV2Populate:
             "y",
             "likelihood",
         ]
+
+
+class TestWhatTheStoredFileHolds:
+    """The analysis NWB written by `make_insert`, read back as ndx-pose."""
+
+    def test_original_videos_hold_the_video_path(
+        self, pv2_estim, planted_dlc_output, video_keys
+    ):
+        """ndx-pose defines the field as paths.
+
+        It held the text of a `VidFileGroup.File` key, which no reader of the
+        file can resolve back to a video.
+        """
+        from pynwb import NWBHDF5IO
+
+        from spyglass.common import AnalysisNwbfile, VideoFile
+
+        expected = (VideoFile & video_keys[0]).fetch1("path")
+        row = (pv2_estim.PoseEstim & planted_dlc_output["key"]).fetch1()
+        path = AnalysisNwbfile().get_abs_path(row["analysis_file_name"])
+
+        with NWBHDF5IO(path, mode="r", load_namespaces=True) as io:
+            pose = io.read().processing["behavior"]["PoseEstimation"]
+            stored = [str(v) for v in pose.original_videos]
+
+        assert stored == [expected]
+
+
+class TestAMismatchLeavesNothingBehind:
+    """A pose frame shorter than the video's timestamps."""
+
+    def test_the_analysis_file_is_never_created(
+        self,
+        pv2_estim,
+        pv2_train,
+        pv2_video,
+        stub_model,
+        video_keys,
+        make_vid_group,
+        tmp_path,
+    ):
+        """The length check ran after `AnalysisNwbfile().create`.
+
+        `make_insert`'s transaction rolls the row back, but not the file the
+        create already wrote, so a mismatch left an analysis file on disk
+        that nothing points at.
+        """
+        from spyglass.common import VideoFile
+        from spyglass.settings import analysis_dir
+
+        vid_group_id = make_vid_group("pv2_short_track_grp", video_keys[:1])
+        estim = pv2_estim.PoseEstim()
+        timestamps = estim._fetch_video_timestamps(
+            {"vid_group_id": vid_group_id}
+        )
+        video_stem = Path((VideoFile & video_keys[0]).fetch1("path")).stem
+        output_dir = tmp_path / "short_out"
+        output_dir.mkdir()
+        _plant_dlc_h5(output_dir, video_stem, SCORER, len(timestamps) - 5)
+
+        sel = {
+            "model_id": stub_model["model_id"],
+            "vid_group_id": vid_group_id,
+            "pose_estim_params_id": "default",
+        }
+        pv2_estim.PoseEstimSelection().insert1(
+            {**sel, "task_mode": "load", "output_dir": str(output_dir)}
+        )
+        before = set(Path(analysis_dir).rglob("*.nwb"))
+
+        try:
+            with pytest.raises(ValueError, match="does not match pose"):
+                estim.populate(sel, reserve_jobs=False)
+
+            after = set(Path(analysis_dir).rglob("*.nwb"))
+
+            assert not (pv2_estim.PoseEstim & sel)
+            assert after - before == set()
+        finally:
+            (pv2_estim.PoseEstimSelection() & sel).super_delete(
+                warn=False, safemode=False
+            )

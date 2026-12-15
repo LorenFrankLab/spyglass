@@ -509,6 +509,10 @@ class PoseEstimSelection(SpyglassMixin, dj.Manual):
     def _infer_output_dir(key):
         """Infer output directory from model and video group info.
 
+        The folder is not created here. ``make_compute`` creates it when
+        trigger-mode inference is about to write into it, so a queued task
+        that raises leaves nothing on disk.
+
         Parameters
         ----------
         key : dict
@@ -529,7 +533,6 @@ class PoseEstimSelection(SpyglassMixin, dj.Manual):
         output_dir = (
             Path(base_dir) / f"v2_{model_id}_{key.get('vid_group_id', '')}"
         )
-        output_dir.mkdir(parents=True, exist_ok=True)
         return str(output_dir)
 
     def _warn_suboptimal_model(self, chosen_model_id):
@@ -662,6 +665,11 @@ class PoseEstim(SpyglassMixin, dj.Computed):
             on the DLC output file, by default None
         pose_estimation_name : str, optional
             Name for the PoseEstimation object in NWB. Default: "PoseEstimation"
+        timestamps : np.ndarray, optional
+            Per-frame timestamps in seconds. Required unless the parsed DLC
+            output carries a ``time`` index. Frame indices are never used as
+            a fallback, so omitting both raises.
+
         Returns
         -------
         Path
@@ -674,19 +682,28 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         FileNotFoundError
             If dlc_output_path doesn't exist
         ValueError
-            If file format is not supported
+            If the file format is not supported, or no timestamps are
+            available from either ``timestamps`` or a ``time`` index
 
         Examples
         --------
+        >>> # DLC output carries frame order only, so the timestamps come
+        >>> # from the registered video's NWB.
+        >>> stamps = (VideoFile & video_key).fetch_nwb()[0][
+        ...     "video_file"
+        ... ].timestamps[:]
+        >>>
         >>> # Load DLC output into new NWB file
         >>> nwb_path = PoseEstim.load_dlc_output(
-        ...     "video1DLC_resnet50_model_shuffle1_100.h5"
+        ...     "video1DLC_resnet50_model_shuffle1_100.h5",
+        ...     timestamps=stamps,
         ... )
         >>>
         >>> # Load into specific NWB file
         >>> nwb_path = PoseEstim.load_dlc_output(
         ...     "video1DLC_resnet50_model_shuffle1_100.h5",
-        ...     nwb_file_name="analysis_20250101.nwb"
+        ...     nwb_file_name="analysis_20250101.nwb",
+        ...     timestamps=stamps,
         ... )
         """
         if ndx_pose is None:  # pragma: no cover
@@ -1258,6 +1275,10 @@ class PoseEstim(SpyglassMixin, dj.Computed):
                     **inference_params,
                     "device": resolved_device,
                 }
+            if output_dir:
+                # The tool writes here. `_infer_output_dir` returns the
+                # path without creating it.
+                Path(output_dir).mkdir(parents=True, exist_ok=True)
 
         # Branch: 3D triangulation vs standard 2D path.
         if fetched["is_3d"]:
@@ -1813,7 +1834,7 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         Returns
         -------
         dict
-            ``model_info``, ``skeleton_edges``, ``video_keys``, and
+            ``model_info``, ``skeleton_edges``, ``video_paths``, and
             ``vid_timestamps``.
         """
         model_info = (
@@ -1832,8 +1853,12 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         return {
             "model_info": model_info,
             "skeleton_edges": skeleton_edges,
-            "video_keys": [
-                str(p) for p in (VidFileGroup.File & key).fetch("KEY")
+            # ndx-pose defines original_videos as video paths, so each
+            # File row resolves to the path VideoFile registered for it.
+            "video_paths": [
+                path
+                for vf_key in (VidFileGroup.File & key).fetch("KEY")
+                if (path := (VideoFile & vf_key).fetch1("path"))
             ],
             "vid_timestamps": self._fetch_video_timestamps(key),
         }
@@ -2189,14 +2214,23 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         """
         ctx = ctx or self._fetch_store_context(key)
 
+        model_info = ctx["model_info"]
+        skeleton_edges = ctx["skeleton_edges"]
+        video_paths = ctx["video_paths"]
+        vid_timestamps = ctx["vid_timestamps"]
+
+        # `create` writes a file that make_insert's transaction cannot
+        # take back, so the lengths are compared before it. The builder
+        # checks them again for callers that reach it directly.
+        if vid_timestamps is not None and len(vid_timestamps) != len(pose_df):
+            raise ValueError(
+                f"Timestamp length {len(vid_timestamps)} does not match pose "
+                f"frame count {len(pose_df)}; check video/pose alignment."
+            )
+
         # Create analysis NWB file
         analysis_file_name = AnalysisNwbfile().create(nwb_file_name)
         nwb_analysis_file = AnalysisNwbfile()
-
-        model_info = ctx["model_info"]
-        skeleton_edges = ctx["skeleton_edges"]
-        video_keys = ctx["video_keys"]
-        vid_timestamps = ctx["vid_timestamps"]
         builder = self._get_nwb_builder_cls()()
 
         source_sw, confidence_def = self._tool_nwb_metadata(model_info)
@@ -2218,7 +2252,7 @@ class PoseEstim(SpyglassMixin, dj.Computed):
             model_id=key["model_id"],
             skeleton_edges=skeleton_edges,
             description=description,
-            original_videos=video_keys,
+            original_videos=video_paths,
             timestamps=vid_timestamps,
             source_software=source_sw,
             unit=coord_unit,
@@ -2415,8 +2449,10 @@ class PoseParams(SpyglassMixin, dj.Lookup):
             },
             "centroid": {
                 "method": "1pt",
+                # `compute_pose_outputs` indexes the pose frame by this
+                # name, so it must be one the 1LED skeleton carries.
                 "points": {
-                    "point1": "LED",
+                    "point1": "whiteLED",
                 },
             },
             "smoothing": {

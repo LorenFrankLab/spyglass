@@ -973,7 +973,7 @@ def _populate_nwb_pose_estimation(
             ndx_pose.Skeletons(skeletons=[skeleton])
         )
     else:
-        behavior_module.data_interfaces["Skeletons"].skeletons.append(skeleton)
+        behavior_module.data_interfaces["Skeletons"].add_skeletons([skeleton])
 
     pose_series_list = [
         ndx_pose.PoseEstimationSeries(
