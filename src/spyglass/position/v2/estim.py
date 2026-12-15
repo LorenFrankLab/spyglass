@@ -206,44 +206,93 @@ class PoseEstimSelection(SpyglassMixin, dj.Manual):
     output_dir='': varchar(255)       # results dir
     """
 
-    def insert1(self, row, **kwargs):
-        """Insert one inference task, requiring a single-session video group.
+    def insert(self, rows, **kwargs):
+        """Insert inference tasks, each on a group inference can run as one row.
 
-        ``VidFileGroup`` permits multi-session groups so one model can train
-        across sessions (see ``ModelSelection``). Inference requires exactly
-        one: ``PoseEstim``, ``PoseV2`` and ``PositionOutput`` each resolve a
-        single ``nwb_file_name``. The check runs at queue time rather than
-        during ``populate``.
+        Checked here rather than in ``insert1`` so a bulk insert carries the
+        same guards. ``Table.insert1`` delegates to this method, so queuing
+        one task is checked too. Each distinct group is checked once per call.
 
         Parameters
         ----------
-        row : dict
-            Entry to insert; must include ``vid_group_id``.
+        rows : sequence
+            Entries to insert. Every dict carrying ``vid_group_id`` is
+            checked.
         **kwargs
             Additional DataJoint insertion options.
 
         Raises
         ------
         ValueError
-            If the video group does not resolve to exactly one ``Nwbfile``.
+            If a video group does not resolve to exactly one ``Nwbfile``, or
+            resolves to 2-D while holding more than one video.
         """
-        vid_group_id = (
-            row.get("vid_group_id") if isinstance(row, dict) else None
-        )
-        if vid_group_id is not None:
-            try:
-                VidFileGroup().get_nwb_file(vid_group_id)
-            except ValueError as e:
-                raise ValueError(
-                    f"Cannot queue pose estimation on video group "
-                    f"'{vid_group_id}': {e} Pose estimation requires a group "
-                    "whose videos all belong to one session. Multi-session "
-                    "groups are for model training (ModelSelection) only. "
-                    "Build a per-session group for inference, e.g. with "
-                    "PoseEstimSelection().insert_from_videofile()."
-                ) from e
+        checked = set()
+        for row in rows:
+            vid_group_id = (
+                row.get("vid_group_id") if isinstance(row, dict) else None
+            )
+            if vid_group_id is None or vid_group_id in checked:
+                continue
+            self._check_inference_group(vid_group_id)
+            checked.add(vid_group_id)
 
-        super().insert1(row, **kwargs)
+        super().insert(rows, **kwargs)
+
+    @staticmethod
+    def _check_inference_group(vid_group_id: str) -> None:
+        """Refuse a video group inference cannot resolve to one pose table.
+
+        ``VidFileGroup`` permits a multi-session group so one model can train
+        across sessions (see ``ModelSelection``). Inference needs exactly one
+        session, since ``PoseEstim``, ``PoseV2`` and ``PositionOutput`` each
+        resolve a single ``nwb_file_name``. A group that resolves to 2-D
+        needs exactly one video, since one row stores one pose table.
+
+        Parameters
+        ----------
+        vid_group_id : str
+            The group a task is being queued on.
+
+        Raises
+        ------
+        ValueError
+            If the group does not resolve to exactly one ``Nwbfile``, or
+            resolves to 2-D while holding more than one video.
+
+        Notes
+        -----
+        3-D is read through ``PoseEstim._is_3d_mode``, the same test
+        ``make_compute`` branches on, so a group cannot queue as one shape and
+        populate as the other.
+        """
+        try:
+            VidFileGroup().get_nwb_file(vid_group_id)
+        except ValueError as e:
+            raise ValueError(
+                f"Cannot queue pose estimation on video group "
+                f"'{vid_group_id}': {e} Pose estimation requires a group "
+                "whose videos all belong to one session. Multi-session "
+                "groups are for model training (ModelSelection) only. "
+                "Build a per-session group for inference, e.g. with "
+                "PoseEstimSelection().insert_from_videofile()."
+            ) from e
+
+        group_key = {"vid_group_id": vid_group_id}
+        if PoseEstim._is_3d_mode(group_key):
+            return
+
+        n_videos = len(VidFileGroup.File & group_key)
+        if n_videos > 1:
+            raise ValueError(
+                f"Cannot queue 2-D pose estimation on video group "
+                f"'{vid_group_id}': it holds {n_videos} videos. One row "
+                "stores one pose table, and the 2-D path runs inference on "
+                "every video in the group and then keeps whichever output "
+                "file is newest by mtime. Queue one group per video, or make "
+                "the group 3-D: give each file a distinct camera_index >= 0 "
+                "and link a Calibration."
+            )
 
     def insert_estimation_task(
         self,
@@ -1183,9 +1232,13 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         # --- 2D path (single camera or multi-camera without calibration) ------
 
         if len(fetched["cam_idxs"]) > 1 and not fetched["has_calibration"]:
+            # Not "the first camera": the output file is chosen by mtime
+            # below. `PoseEstimSelection.insert` refuses such a group, so
+            # this row predates that check or was written around it.
             self._warn_msg(
-                "Multiple camera files detected but no Calibration entry found. "
-                "Falling back to first-camera 2D pose estimation."
+                "Multiple camera files and no Calibration entry. This row "
+                "stores one pose table, taken from whichever output file is "
+                "newest by mtime rather than from a named camera."
             )
 
         output_file_info = None

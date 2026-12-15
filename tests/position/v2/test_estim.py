@@ -377,27 +377,111 @@ class TestPoseEstimSelectionSessionGuard:
         assert len(tbl & key) == 1
         (tbl & key).super_delete(warn=False, safemode=False)
 
+    def test_bulk_insert_carries_the_guard(
+        self, PoseEstimSelection, stub_model, multi_session_group
+    ):
+        """``insert`` checks each row, not only ``insert1``."""
+        rows = [
+            {
+                "model_id": stub_model["model_id"],
+                "vid_group_id": multi_session_group,
+                "pose_estim_params_id": "default",
+                "task_mode": "load",
+                "output_dir": "",
+            }
+        ]
+        with pytest.raises(ValueError, match="Cannot queue pose estimation"):
+            PoseEstimSelection().insert(rows)
+
+        pk = {
+            k: rows[0][k]
+            for k in ("model_id", "vid_group_id", "pose_estim_params_id")
+        }
+        assert not (PoseEstimSelection() & pk)
+
+
+class TestOneVideoPerTwoDimensionalGroup:
+    """A 2-D row stores one pose table, so its group holds one video."""
+
+    def _row(self, model_id, vid_group_id):
+        return {
+            "model_id": model_id,
+            "vid_group_id": vid_group_id,
+            "pose_estim_params_id": "default",
+            "task_mode": "load",
+            "output_dir": "",
+        }
+
+    def test_three_cameras_without_calibration_are_refused(
+        self, PoseEstimSelection, stub_model, multicam_group
+    ):
+        """Three videos and no Calibration is 2-D, so it cannot queue."""
+        with pytest.raises(ValueError) as exc:
+            PoseEstimSelection().insert1(
+                self._row(stub_model["model_id"], multicam_group)
+            )
+
+        msg = str(exc.value)
+        assert "3 videos" in msg
+        assert multicam_group in msg
+        assert "camera_index" in msg  # names the 3-D route out
+
+    def test_the_refusal_is_not_the_session_message(
+        self, PoseEstimSelection, stub_model, multicam_group
+    ):
+        """A one-session multi-video group fails on the count, not the session.
+
+        ``multicam_group`` resolves to exactly one ``Nwbfile``, so collapsing
+        the two guards into one message would send the user to rebuild a group
+        that is already single-session.
+        """
+        with pytest.raises(ValueError) as exc:
+            PoseEstimSelection().insert1(
+                self._row(stub_model["model_id"], multicam_group)
+            )
+
+        msg = str(exc.value)
+        assert "it holds 3 videos" in msg  # the count branch, not the session
+        assert "Expected exactly 1 common NWB file" not in msg
+        assert "Multi-session" not in msg
+
+    def test_one_video_still_queues(
+        self, PoseEstimSelection, stub_model, single_session_group
+    ):
+        """Positive control: the one-video 2-D group is untouched."""
+        tbl = PoseEstimSelection()
+        row = self._row(stub_model["model_id"], single_session_group)
+        tbl.insert1(row)
+
+        key = {k: row[k] for k in ("model_id", "vid_group_id")}
+        assert len(tbl & key) == 1
+        (tbl & key).super_delete(warn=False, safemode=False)
+
 
 class TestPoseEstimMakeFetchSessionErrors:
     """``make_fetch`` must not collapse two distinct failures into one message.
 
-    Defense in depth behind the ``PoseEstimSelection`` guard: rows predating
-    the guard, or written through ``insert`` (plural, which does not route
-    through the guarded ``insert1``), still reach ``make_fetch``.
+    Defense in depth behind the ``PoseEstimSelection`` guard: a row written
+    before the guard existed still reaches ``make_fetch``. Both tests plant
+    one through ``dj.Table.insert``, which is the only way past the guard now
+    that it lives on ``insert`` rather than ``insert1``.
     """
 
     def test_multi_session_names_real_cause(
         self, PoseEstim, PoseEstimSelection, stub_model, multi_session_group
     ):
         """A multi-session group reports the multi-NWB cause, chained."""
+        import datajoint as dj
+
         sel = {
             "model_id": stub_model["model_id"],
             "vid_group_id": multi_session_group,
             "pose_estim_params_id": "default",
         }
-        # Bypass the insert1 guard on purpose; see class docstring.
-        PoseEstimSelection().insert(
-            [{**sel, "task_mode": "load", "output_dir": ""}]
+        # Bypass the queue-time guard on purpose; see class docstring.
+        dj.Table.insert(
+            PoseEstimSelection(),
+            [{**sel, "task_mode": "load", "output_dir": ""}],
         )
 
         with pytest.raises(ValueError) as exc:
@@ -412,14 +496,17 @@ class TestPoseEstimMakeFetchSessionErrors:
         self, PoseEstim, PoseEstimSelection, stub_model, make_vid_group
     ):
         """An empty group still reports the registration problem, not multi-NWB."""
+        import datajoint as dj
+
         gid = make_vid_group("pv2_no_videos_grp", [])
         sel = {
             "model_id": stub_model["model_id"],
             "vid_group_id": gid,
             "pose_estim_params_id": "default",
         }
-        PoseEstimSelection().insert(
-            [{**sel, "task_mode": "load", "output_dir": ""}]
+        dj.Table.insert(
+            PoseEstimSelection(),
+            [{**sel, "task_mode": "load", "output_dir": ""}],
         )
 
         with pytest.raises(ValueError) as exc:
