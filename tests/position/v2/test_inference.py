@@ -1169,3 +1169,122 @@ class TestOutputFileBelongsToThisRun:
             strategy.scorer_for_model(self._model_info(dlc_project_config))
             is None
         )
+
+
+class TestInferenceReadsTheEvaluatedSnapshot:
+    """The model row's snapshot is the one inference loads."""
+
+    @pytest.fixture
+    def runner(self, pv2_estim):
+        from spyglass.position.v2.utils.nwb_io import PoseInferenceRunner
+
+        return PoseInferenceRunner()
+
+    @pytest.fixture
+    def capture_analyze(self, monkeypatch):
+        """Record what `analyze_videos` is handed."""
+        import deeplabcut
+
+        seen = {}
+
+        def _fake(**kwargs):
+            seen.update(kwargs)
+            video = Path(kwargs["videos"][0])
+            dest = Path(kwargs.get("destfolder") or video.parent)
+            (dest / f"{video.stem}DLC_test.h5").write_text("mock")
+
+        monkeypatch.setattr(deeplabcut, "analyze_videos", _fake)
+        return seen
+
+    def _snapshots(self, tmp_path, names):
+        """Plant a train directory holding *names*."""
+        import os
+
+        train = tmp_path / "train"
+        train.mkdir(parents=True, exist_ok=True)
+        for i, name in enumerate(names):
+            f = train / name
+            f.write_bytes(b"")
+            os.utime(f, (1_600_000_000 + i, 1_600_000_000 + i))
+        return train
+
+    def _model_info(self, dlc_project_config, snapshot=None):
+        return {
+            "model_id": "mdl-snap",
+            "model_path": str(dlc_project_config),
+            "shuffle": 1,
+            "trainingsetindex": 0,
+            "model_prefix": "",
+            "snapshot_path": str(snapshot) if snapshot else None,
+        }
+
+    def test_stored_snapshot_index_reaches_analyze_videos(
+        self,
+        runner,
+        capture_analyze,
+        dlc_project_config,
+        mock_video_file,
+        tmp_path,
+        skip_if_no_dlc,
+    ):
+        """The row's snapshot selects the index inference asks for."""
+        train = self._snapshots(
+            tmp_path, ["snapshot-006.pt", "snapshot-010.pt"]
+        )
+
+        runner.run_dlc_inference(
+            self._model_info(dlc_project_config, train / "snapshot-006.pt"),
+            str(mock_video_file),
+            destfolder=str(tmp_path),
+        )
+
+        assert capture_analyze["snapshot_index"] == 0
+
+    def test_params_override_warns_about_the_score(
+        self,
+        runner,
+        capture_analyze,
+        dlc_project_config,
+        mock_video_file,
+        tmp_path,
+        caplog,
+        skip_if_no_dlc,
+    ):
+        """An override is honoured, and named as diverging from the score."""
+        import logging
+
+        train = self._snapshots(
+            tmp_path, ["snapshot-006.pt", "snapshot-010.pt"]
+        )
+
+        # `_warn_msg` logs at debug in test mode, and spyglass's logger is
+        # pinned to INFO, so capture this logger by name at DEBUG.
+        with caplog.at_level(logging.DEBUG, logger="spyglass"):
+            runner.run_dlc_inference(
+                self._model_info(dlc_project_config, train / "snapshot-006.pt"),
+                str(mock_video_file),
+                destfolder=str(tmp_path),
+                snapshot_index=1,
+            )
+
+        assert capture_analyze["snapshot_index"] == 1
+        assert "snapshot-006.pt" in caplog.text
+        assert "different snapshot" in caplog.text
+
+    def test_a_row_without_a_snapshot_asks_for_no_index(
+        self,
+        runner,
+        capture_analyze,
+        dlc_project_config,
+        mock_video_file,
+        tmp_path,
+        skip_if_no_dlc,
+    ):
+        """A row predating `snapshot_path` leaves DLC's own selection."""
+        runner.run_dlc_inference(
+            self._model_info(dlc_project_config),
+            str(mock_video_file),
+            destfolder=str(tmp_path),
+        )
+
+        assert "snapshot_index" not in capture_analyze

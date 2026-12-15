@@ -712,6 +712,154 @@ class TestDlcOutputResolution:
         assert strategy.scorer_for_model(None) is None
 
 
+class TestSnapshotSelection:
+    """One snapshot serves the stored path, the score and inference."""
+
+    @pytest.fixture
+    def strategy(self, DLCStrategy):
+        return DLCStrategy()
+
+    @staticmethod
+    def _plant(train_dir, names):
+        """Create snapshot files in mtime order, oldest first."""
+        import os
+
+        for i, name in enumerate(names):
+            f = train_dir / name
+            f.write_bytes(b"")
+            os.utime(f, (1_600_000_000 + i, 1_600_000_000 + i))
+
+    def test_a_detector_snapshot_is_not_the_models(
+        self, strategy, tmp_path, skip_if_no_dlc
+    ):
+        """A top-down project's detector series is a series of its own."""
+        self._plant(
+            tmp_path,
+            ["snapshot-006.pt", "snapshot-010.pt", "snapshot-detector-020.pt"],
+        )
+
+        chosen, _ = strategy.select_snapshot(tmp_path)
+
+        assert chosen.name == "snapshot-010.pt"
+
+    def test_best_snapshot_wins_over_more_epochs(
+        self, strategy, tmp_path, skip_if_no_dlc
+    ):
+        """`snapshotindex: -1` means the best snapshot where one was saved."""
+        self._plant(tmp_path, ["snapshot-010.pt", "snapshot-best-008.pt"])
+
+        chosen, _ = strategy.select_snapshot(tmp_path)
+
+        assert chosen.name == "snapshot-best-008.pt"
+
+    def test_epoch_order_decides_not_mtime(
+        self, strategy, tmp_path, skip_if_no_dlc
+    ):
+        """The higher-epoch snapshot wins though it is the older file."""
+        self._plant(tmp_path, ["snapshot-010.pt", "snapshot-006.pt"])
+
+        chosen, _ = strategy.select_snapshot(tmp_path)
+
+        assert chosen.name == "snapshot-010.pt"
+
+    def test_position_names_a_given_snapshot(
+        self, strategy, tmp_path, skip_if_no_dlc
+    ):
+        """`snapshot_position` returns the index that selects one file."""
+        self._plant(tmp_path, ["snapshot-006.pt", "snapshot-010.pt"])
+
+        assert strategy.snapshot_position(tmp_path / "snapshot-006.pt") == 0
+        assert strategy.snapshot_position(tmp_path / "snapshot-010.pt") == 1
+
+    def test_a_detector_snapshot_has_no_position(
+        self, strategy, tmp_path, skip_if_no_dlc
+    ):
+        """It is absent from the pose series, so no index names it."""
+        self._plant(tmp_path, ["snapshot-006.pt", "snapshot-detector-020.pt"])
+
+        position = strategy.snapshot_position(
+            tmp_path / "snapshot-detector-020.pt"
+        )
+
+        assert position is None
+
+    def test_an_empty_train_dir_selects_nothing(self, strategy, tmp_path):
+        assert strategy.select_snapshot(tmp_path) == (None, 0)
+
+    def test_snapshotindex_all_still_names_one_snapshot(
+        self, strategy, tmp_path, skip_if_no_dlc
+    ):
+        """A `Model` row stores one snapshot, so "all" reads as the last."""
+        self._plant(tmp_path, ["snapshot-006.pt", "snapshot-010.pt"])
+
+        chosen, position = strategy.select_snapshot(tmp_path, "all")
+
+        assert chosen.name == "snapshot-010.pt"
+        assert position == 1
+
+    def test_evaluation_pins_the_stored_snapshot(
+        self, strategy, DLCStrategy, tmp_path, monkeypatch
+    ):
+        """`evaluate_network` scores the snapshot the Model row stores."""
+        import spyglass.position.utils.tool_strategy_dlc as dlc_mod
+
+        (tmp_path / "config.yaml").write_text("Task: test\n")
+        seen = {}
+        monkeypatch.setattr(
+            dlc_mod, "evaluate_network", lambda *a, **k: seen.update(k)
+        )
+        monkeypatch.setattr(
+            DLCStrategy,
+            "_parse_dlc_evaluation_results",
+            lambda *a, **k: {},
+        )
+        quiet = SimpleNamespace(
+            _info_msg=lambda *a, **k: None,
+            _warn_msg=lambda *a, **k: None,
+            _err_msg=lambda *a, **k: None,
+        )
+
+        strategy.evaluate_model(
+            {"snapshot_path": str(tmp_path / "snapshot-006.pt")},
+            {"params": {"project_path": str(tmp_path), "shuffle": 3}},
+            quiet,
+        )
+
+        assert seen["snapshots_to_evaluate"] == ["snapshot-006"]
+        # `Shuffles` was renamed in DLC 3.0.0 and survives on a shim.
+        assert seen["shuffles"] == [3]
+
+    def test_evaluation_without_a_stored_snapshot_pins_nothing(
+        self, strategy, DLCStrategy, tmp_path, monkeypatch
+    ):
+        """A row predating `snapshot_path` leaves DLC's own selection."""
+        import spyglass.position.utils.tool_strategy_dlc as dlc_mod
+
+        (tmp_path / "config.yaml").write_text("Task: test\n")
+        seen = {}
+        monkeypatch.setattr(
+            dlc_mod, "evaluate_network", lambda *a, **k: seen.update(k)
+        )
+        monkeypatch.setattr(
+            DLCStrategy,
+            "_parse_dlc_evaluation_results",
+            lambda *a, **k: {},
+        )
+        quiet = SimpleNamespace(
+            _info_msg=lambda *a, **k: None,
+            _warn_msg=lambda *a, **k: None,
+            _err_msg=lambda *a, **k: None,
+        )
+
+        strategy.evaluate_model(
+            {"snapshot_path": None},
+            {"params": {"project_path": str(tmp_path)}},
+            quiet,
+        )
+
+        assert "snapshots_to_evaluate" not in seen
+
+
 class TestSleapEpochBudget:
     """An epoch budget must reach the run, fresh or continued.
 

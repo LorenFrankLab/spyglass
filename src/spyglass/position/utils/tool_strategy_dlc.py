@@ -800,7 +800,8 @@ class DLCStrategy(PoseToolStrategy):
         Parameters
         ----------
         model_entry : dict
-            Model table entry (unused; kept for API consistency)
+            Model table entry. Its ``snapshot_path`` is the snapshot
+            evaluated, so the stored score describes the stored snapshot.
         params_entry : dict
             ModelParams entry
         model_instance
@@ -861,15 +862,22 @@ class DLCStrategy(PoseToolStrategy):
             f"Running DLC evaluation on shuffles: {shuffle}"
         )
 
+        # Evaluate the snapshot the row stores. Left to DLC, the selection
+        # comes from `config.yaml` and can name a different file.
+        stored = (model_entry or {}).get("snapshot_path")
+        pinned = self.resolve_stored_path(stored).stem if stored else None
+        eval_kwargs = {"snapshots_to_evaluate": [pinned]} if pinned else {}
+
         # Run DLC evaluation
         try:
             with suppress_print_from_package():
                 evaluate_network(
                     str(config_path),
-                    Shuffles=shuffle,
+                    shuffles=shuffle,
                     trainingsetindex=trainingsetindex,
                     plotting=plotting,
                     show_errors=show_errors,
+                    **eval_kwargs,
                 )
         except Exception as e:
             model_instance._err_msg(f"DLC evaluation failed: {e}")
@@ -881,6 +889,15 @@ class DLCStrategy(PoseToolStrategy):
         results = self._parse_dlc_evaluation_results(
             project_path, shuffle[0], trainingsetindex
         )
+
+        want = self._snapshot_iteration(pinned)
+        got = results.get("training_iterations")
+        if want is not None and got is not None and want != int(got):
+            model_instance._warn_msg(
+                f"Evaluation reports {int(got)} training iterations while "
+                f"snapshot {pinned} names {want}. The score may describe "
+                "another snapshot."
+            )
 
         if show_errors and results:
             model_instance._info_msg(
@@ -1042,6 +1059,152 @@ class DLCStrategy(PoseToolStrategy):
                 "may belong to another model."
             )
         return candidates
+
+    @staticmethod
+    def _pose_snapshots(train_dir: Path, index: Union[int, str] = "all"):
+        """DLC's own pose snapshots in *train_dir*.
+
+        Parameters
+        ----------
+        train_dir : Path
+            A shuffle's ``train`` directory.
+        index : int or str, optional
+            ``snapshotindex`` as DLC reads it: a position, ``"best"`` or
+            ``"all"`` (default).
+
+        Returns
+        -------
+        list
+            ``Snapshot`` objects, ordered by training epochs with a ``best``
+            snapshot last.
+
+        Notes
+        -----
+        ``get_model_snapshots`` separates a detector's series from the pose
+        series by filename prefix, which ``Task.BOTTOM_UP`` and
+        ``Task.TOP_DOWN`` share.
+        """
+        from deeplabcut.pose_estimation_pytorch.apis.utils import (
+            get_model_snapshots,
+        )
+        from deeplabcut.pose_estimation_pytorch.task import Task
+
+        return get_model_snapshots(index, Path(train_dir), Task.BOTTOM_UP)
+
+    @staticmethod
+    def _snapshot_iteration(
+        snapshot: Union[str, Path, None],
+    ) -> Union[int, None]:
+        """The iteration or epoch count a snapshot's name carries.
+
+        Parameters
+        ----------
+        snapshot : str or Path or None
+            A snapshot file, or its stem.
+
+        Returns
+        -------
+        int or None
+            The first run of digits in the stem, or ``None`` where the name
+            holds none and for a *snapshot* of ``None``.
+        """
+        import re
+
+        if snapshot is None:
+            return None
+        match = re.search(r"(\d+)", Path(snapshot).stem)
+        return int(match.group(1)) if match else None
+
+    def _newest_snapshot_on_disk(
+        self, train_dir: Union[str, Path]
+    ) -> Union[Path, None]:
+        """The most recently written snapshot file in *train_dir*.
+
+        Parameters
+        ----------
+        train_dir : str or Path
+            A shuffle's ``train`` directory.
+
+        Returns
+        -------
+        Path or None
+            The newest snapshot by modification time, or ``None`` where the
+            directory holds none.
+
+        Notes
+        -----
+        For a project ``select_snapshot`` cannot read. PyTorch writes
+        ``snapshot-*.pt``; TensorFlow writes a ``*index*`` triple.
+        """
+        train_dir = Path(train_dir)
+        snapshots = list(train_dir.glob("snapshot-*.pt")) or list(
+            train_dir.glob("*index*")
+        )
+        if not snapshots:
+            return None
+
+        return max(snapshots, key=self._fs.getmtime)
+
+    def select_snapshot(
+        self, train_dir: Union[str, Path], index: Union[int, str] = -1
+    ) -> tuple:
+        """The pose snapshot DLC selects in *train_dir*, and its position.
+
+        Parameters
+        ----------
+        train_dir : str or Path
+            A shuffle's ``train`` directory.
+        index : int or str, optional
+            ``snapshotindex`` as DLC reads it. Defaults to -1, DLC's own
+            default.
+
+        Returns
+        -------
+        tuple of (Path or None, int)
+            The snapshot file and its position among the pose snapshots;
+            ``(None, 0)`` where none resolves.
+
+        Notes
+        -----
+        ``snapshotindex: -1`` means the ``best`` snapshot where training saved
+        one, which need not be the one with the most epochs or the newest
+        mtime. ``"all"`` is read as -1, since a ``Model`` row names one
+        snapshot.
+        """
+        if isinstance(index, str) and index.lower() == "all":
+            index = -1
+
+        try:
+            every = [s.path for s in self._pose_snapshots(train_dir)]
+            chosen = self._pose_snapshots(train_dir, index)[0].path
+            return chosen, every.index(chosen)
+        except Exception as e:  # engine, prefix or index mismatch
+            logger.debug(f"No DLC snapshot selection in {train_dir}: {e}")
+            return None, 0
+
+    def snapshot_position(
+        self, snapshot_path: Union[str, Path]
+    ) -> Union[int, None]:
+        """Where *snapshot_path* sits in DLC's ordering of its siblings.
+
+        Parameters
+        ----------
+        snapshot_path : str or Path
+            A snapshot file inside a shuffle's ``train`` directory.
+
+        Returns
+        -------
+        int or None
+            The position ``snapshot_index`` takes to name this file, or None
+            where DLC does not list it.
+        """
+        snapshot_path = Path(snapshot_path)
+        try:
+            every = [s.path for s in self._pose_snapshots(snapshot_path.parent)]
+            return every.index(snapshot_path)
+        except Exception as e:  # absent, or outside the pose series
+            logger.debug(f"No DLC position for {snapshot_path}: {e}")
+            return None
 
     def scorer_for_model(self, model_info: dict) -> Union[str, None]:
         """The scorer DLC names this model's output with.
@@ -2301,31 +2464,20 @@ class DLCStrategy(PoseToolStrategy):
                 f"Training directory not found under: {project_path}"
             )
 
-        # Find latest snapshot: PyTorch uses *.pt, TF uses *index*.
-        snapshots = list(train_dir.glob("snapshot-*.pt")) or list(
-            train_dir.glob("*index*")
+        # DLC's own selection, which excludes a detector's snapshots and
+        # reads `snapshotindex` the way evaluation and inference read it.
+        snapshot_path, _ = self.select_snapshot(
+            train_dir, config.get("snapshotindex", -1)
         )
 
-        if not snapshots:
-            # In test mode or if training failed, there may be no snapshots
-            model_instance._warn_msg("No snapshot files found after training")
-            latest_snapshot = 0
-            snapshot_path = None
-        else:
-            # Find most recently modified snapshot
-            latest_snapshot = 0
-            snapshot_path = None
-            max_modified_time = 0
-            for snapshot in snapshots:
-                modified_time = self._fs.getmtime(snapshot)
-                if modified_time > max_modified_time:
-                    # Extract snapshot number from filename (e.g. "snapshot-010")
-                    import re as _re
+        if snapshot_path is None:  # a TF project, or one DLC cannot read
+            snapshot_path = self._newest_snapshot_on_disk(train_dir)
 
-                    _m = _re.search(r"(\d+)", snapshot.stem)
-                    latest_snapshot = int(_m.group(1)) if _m else 0
-                    snapshot_path = snapshot
-                    max_modified_time = modified_time
+        if snapshot_path is None:
+            # In test mode or if training failed, there may be none
+            model_instance._warn_msg("No snapshot files found after training")
+
+        latest_snapshot = self._snapshot_iteration(snapshot_path) or 0
 
         # Generate model ID. ``default_pk_name`` supplies the date segment,
         # so the prefix must stay date-free to avoid a doubled date. Hashing

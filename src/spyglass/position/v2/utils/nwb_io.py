@@ -353,6 +353,26 @@ class PoseInferenceRunner(BaseMixin):
             if param in kwargs:
                 analyze_params[param] = kwargs[param]
 
+        # The model row stores the snapshot its evaluation scored. Inference
+        # reads that one, so the score describes this output.
+        pinned = model_info.get("snapshot_path")
+        position = (
+            strategy.snapshot_position(strategy.resolve_stored_path(pinned))
+            if pinned
+            else None
+        )
+        if position is not None:
+            asked = analyze_params.get("snapshot_index")
+            if asked is None:
+                analyze_params["snapshot_index"] = position
+            elif asked != position:
+                self._warn_msg(
+                    f"PoseEstimParams asks for snapshot_index {asked}; model "
+                    f"{model_info.get('model_id')!r} was evaluated on index "
+                    f"{position} ({Path(pinned).name}). The stored evaluation "
+                    "score describes a different snapshot than this run."
+                )
+
         # GPU selection: route a legacy `gputouse` to the v2 `device` selector.
         from spyglass.position.utils.dlc_io import route_gputouse_to_device
 
