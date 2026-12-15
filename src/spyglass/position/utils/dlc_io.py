@@ -56,7 +56,9 @@ def squeeze_individuals(
     df : pd.DataFrame
         Parsed DLC output.
     allow_multi_animal : bool, optional
-        Opt out of the guard. Default False.
+        Opt out of the guard on output naming *several* individuals. Default
+        False. It has no bearing on a single-individual level, which is
+        always dropped.
 
     Returns
     -------
@@ -67,41 +69,35 @@ def squeeze_individuals(
     Raises
     ------
     ValueError
-        If the frame is not 3-level and *allow_multi_animal* is False.
+        If the frame is neither 3-level nor single-individual 4-level, and
+        *allow_multi_animal* is False.
 
     Notes
     -----
-    With several individuals the frame is returned **untouched**. Choosing one
-    would be inventing an answer the data does not contain; the caller opted
-    into unsupported territory, so the failure belongs at the step that
+    A length-1 ``individuals`` level names one animal and carries no further
+    information, so it is dropped unconditionally. Gating that behind
+    *allow_multi_animal* made every Model Zoo model raise on its own ordinary
+    output, since DLC builds them all with ``multi_animal=True``.
+
+    With several individuals the frame is returned **untouched**: the data
+    names no single animal to choose. The failure belongs at the step that
     actually cannot cope.
     """
     nlevels = getattr(df.columns, "nlevels", None)
     if isinstance(df.columns, pd.MultiIndex) and nlevels == 3:
         return df
 
-    if not allow_multi_animal:
-        raise ValueError(
-            f"Invalid DLC file structure. Expected 3-level MultiIndex columns "
-            f"[scorer, bodypart, coords], got {nlevels} levels."
-            + (
-                " This looks like multi-animal output (e.g. a SuperAnimal /"
-                " Model Zoo model). Pass allow_multi_animal=True to proceed"
-                " anyway."
-                if nlevels == 4
-                else ""
-            )
-        )
+    names = df.columns.names or []
+    individuals = (
+        df.columns.get_level_values("individuals").unique().tolist()
+        if nlevels == 4 and "individuals" in names
+        else []
+    )
 
-    if nlevels != 4 or "individuals" not in (df.columns.names or []):
-        logger.warning(
-            "Spyglass position is built for single-animal DLC output; got "
-            f"{nlevels} column levels ({list(df.columns.names or [])}). "
-            "Proceeding as requested -- downstream steps are likely to fail."
-        )
-        return df
-
-    individuals = df.columns.get_level_values("individuals").unique().tolist()
+    # A length-1 `individuals` level names one animal and carries nothing
+    # else, so it is dropped before the guard rather than behind it. Gating it
+    # made every Model Zoo model -- all of which are multi-animal by
+    # construction -- raise on its own ordinary single-animal output.
     if len(individuals) == 1:
         logger.warning(
             "Multi-animal DLC output with a single individual "
@@ -109,6 +105,30 @@ def squeeze_individuals(
             "the single-animal layout."
         )
         return df.droplevel("individuals", axis=1)
+
+    if not allow_multi_animal:
+        raise ValueError(
+            f"Invalid DLC file structure. Expected 3-level MultiIndex columns "
+            f"[scorer, bodypart, coords], got {nlevels} levels."
+            + (
+                f" This is multi-animal output naming {len(individuals)} "
+                "individuals (e.g. a SuperAnimal / Model Zoo model run with "
+                "max_individuals > 1). Spyglass position tracks one animal "
+                "per entry; pass allow_multi_animal=True to proceed anyway."
+                if individuals
+                else ""
+            )
+        )
+
+    # Past the guard only with allow_multi_animal=True. A single individual
+    # never reaches here: it was dropped above.
+    if not individuals:
+        logger.warning(
+            "Spyglass position is built for single-animal DLC output; got "
+            f"{nlevels} column levels ({list(names)}). Proceeding as "
+            "requested. Downstream steps are likely to fail."
+        )
+        return df
 
     logger.warning(
         f"Multi-animal DLC output with {len(individuals)} individuals "

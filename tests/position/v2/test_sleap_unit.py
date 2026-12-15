@@ -505,7 +505,7 @@ class TestRunSleapInference:
         """run_sleap_inference raises FileNotFoundError for missing model."""
         from spyglass.position.v2.utils.nwb_io import PoseInferenceRunner
 
-        video_file = tmp_path / "test.avi"
+        video_file = tmp_path / "test.mp4"
         video_file.write_bytes(b"MOCK")
 
         runner = PoseInferenceRunner()
@@ -515,13 +515,29 @@ class TestRunSleapInference:
                 video_path=str(video_file),
             )
 
-    def _patched_sleap_modules(self, run_inference, save_analysis_h5):
-        """Build sys.modules patch for the modern sleap-nn / sleap-io API.
+    def _patched_sleap_modules(
+        self, run_inference, save_analysis_h5, layout="0.3"
+    ):
+        """Build a sys.modules patch presenting one sleap-nn module layout.
 
-        ``run_sleap_inference`` runs ``import sleap_io`` and
-        ``from sleap_nn.predict import run_inference``; both the parent
-        ``sleap_nn`` and the ``sleap_nn.predict`` submodule must be present
-        in ``sys.modules`` for the ``from`` import to resolve.
+        ``run_sleap_inference`` runs ``import sleap_io`` and resolves
+        ``run_inference`` through ``SLEAPStrategy.resolve_run_inference``,
+        which tries ``sleap_nn.legacy_predict`` (0.3) before
+        ``sleap_nn.predict`` (0.2).
+        The parent ``sleap_nn`` and the submodule must both be in
+        ``sys.modules`` for a ``from`` import to resolve.
+
+        A ``None`` entry is how sys.modules spells "this module does not
+        exist": the import machinery raises ``ImportError`` for it. Spelling
+        the absent path out beats leaving it off the dict, where resolution
+        would depend on whether a MagicMock parent happens to yield an empty
+        ``__path__``.
+
+        Parameters
+        ----------
+        layout : {"0.3", "0.2", "neither"}
+            Which module holds ``run_inference``, by default "0.3" -- what
+            the ``sleap`` extra resolves to today.
         """
         import sys
 
@@ -529,23 +545,27 @@ class TestRunSleapInference:
         mock_sleap_io.save_analysis_h5.side_effect = save_analysis_h5
         mock_sleap_io.load_file.return_value = MagicMock()
 
-        mock_predict = MagicMock()
-        mock_predict.run_inference.side_effect = run_inference
+        holder = MagicMock()
+        holder.run_inference.side_effect = run_inference
 
-        return patch.dict(
-            sys.modules,
-            {
-                "sleap_io": mock_sleap_io,
-                "sleap_nn": MagicMock(),
-                "sleap_nn.predict": mock_predict,
-            },
-        )
+        modules = {
+            "sleap_io": mock_sleap_io,
+            "sleap_nn": MagicMock(),
+            "sleap_nn.legacy_predict": None,
+            "sleap_nn.predict": None,
+        }
+        if layout == "0.3":
+            modules["sleap_nn.legacy_predict"] = holder
+        elif layout == "0.2":
+            modules["sleap_nn.predict"] = holder
+
+        return patch.dict(sys.modules, modules)
 
     def test_produces_analysis_h5(self, tmp_path):
         """run_sleap_inference returns path to .analysis.h5 when h5 exists."""
         from spyglass.position.v2.utils.nwb_io import PoseInferenceRunner
 
-        video_file = tmp_path / "test.avi"
+        video_file = tmp_path / "test.mp4"
         video_file.write_bytes(b"MOCK")
 
         model_dir = tmp_path / "model"
@@ -578,7 +598,7 @@ class TestRunSleapInference:
         """run_sleap_inference falls back to .slp path when h5 not created."""
         from spyglass.position.v2.utils.nwb_io import PoseInferenceRunner
 
-        video_file = tmp_path / "test.avi"
+        video_file = tmp_path / "test.mp4"
         video_file.write_bytes(b"MOCK")
 
         model_dir = tmp_path / "model"
@@ -608,6 +628,122 @@ class TestRunSleapInference:
 
         assert result == str(slp_output)
 
+    def _run_on(self, tmp_path, layout):
+        """Run inference on one module layout; returns the output path."""
+        from spyglass.position.v2.utils.nwb_io import PoseInferenceRunner
+
+        video_file = tmp_path / "test.mp4"
+        video_file.write_bytes(b"MOCK")
+        model_dir = tmp_path / "model"
+        model_dir.mkdir()
+
+        def fake_run_inference(*, output_path, **kwargs):
+            Path(output_path).write_bytes(b"FAKE_SLP")
+            return MagicMock()
+
+        def fake_save_h5(labels, path):
+            Path(path).write_bytes(b"FAKE_H5")
+
+        with patch(
+            "spyglass.position.v2.utils.nwb_io.resolve_model_path",
+            return_value=model_dir,
+        ):
+            with self._patched_sleap_modules(
+                fake_run_inference, fake_save_h5, layout=layout
+            ):
+                return PoseInferenceRunner().run_sleap_inference(
+                    model_info={"model_path": str(model_dir)},
+                    video_path=str(video_file),
+                    destfolder=str(tmp_path),
+                )
+
+    def test_runs_on_sleap_nn_0_3(self, tmp_path):
+        """sleap-nn >= 0.3 holds run_inference in legacy_predict.
+
+        The version the ``sleap`` extra resolves to. Importing only 0.2's
+        module path made this raise "SLEAP is not installed" against an
+        installed package.
+        """
+        assert self._run_on(tmp_path, "0.3") == str(
+            tmp_path / "test.analysis.h5"
+        )
+
+    def test_runs_on_sleap_nn_0_2(self, tmp_path):
+        """sleap-nn 0.2 holds it in predict, which still resolves."""
+        assert self._run_on(tmp_path, "0.2") == str(
+            tmp_path / "test.analysis.h5"
+        )
+
+    def test_neither_module_path_names_both(self, tmp_path):
+        """An installed sleap-nn with neither path is not "not installed".
+
+        The message names every candidate and says what to do with a release
+        that moved the function again, so the next move is a one-line table
+        edit rather than a dependency pin.
+        """
+        with pytest.raises(ImportError) as exc:
+            self._run_on(tmp_path, "neither")
+
+        msg = str(exc.value)
+        assert "sleap_nn.legacy_predict.run_inference" in msg
+        assert "sleap_nn.predict.run_inference" in msg
+        assert "RUN_INFERENCE_PATHS" in msg
+        # The misdiagnosis this replaces.
+        assert "is required for inference" not in msg
+
+    def test_every_candidate_path_is_tried(self):
+        """The table is the whole contract; nothing resolves outside it."""
+        from spyglass.position.utils.tool_strategy_sleap import SLEAPStrategy
+
+        assert SLEAPStrategy.RUN_INFERENCE_PATHS == (
+            ("sleap_nn.legacy_predict", "run_inference"),
+            ("sleap_nn.predict", "run_inference"),
+        )
+
+    def test_the_video_is_converted_before_sleap_reads_it(self, tmp_path):
+        """sleap-io cannot open a raw .h264, so the path converts first.
+
+        The DLC path has always called ``ensure_mp4``; this one did not, and
+        sleap-io answered a registered .h264 with "Unknown video file type".
+        """
+        from spyglass.position.v2.utils.nwb_io import PoseInferenceRunner
+
+        raw = tmp_path / "cam.h264"
+        raw.write_bytes(b"MOCK")
+        converted = tmp_path / "cam.mp4"
+        converted.write_bytes(b"MOCK")
+        model_dir = tmp_path / "model"
+        model_dir.mkdir()
+
+        def fake_run_inference(*, output_path, **kwargs):
+            Path(output_path).write_bytes(b"FAKE_SLP")
+            return MagicMock()
+
+        def fake_save_h5(labels, path):
+            Path(path).write_bytes(b"FAKE_H5")
+
+        with (
+            patch(
+                "spyglass.position.v2.utils.nwb_io.resolve_model_path",
+                return_value=model_dir,
+            ),
+            patch(
+                "spyglass.position.utils.general.ensure_mp4",
+                return_value=[str(converted)],
+            ) as mock_ensure,
+            self._patched_sleap_modules(fake_run_inference, fake_save_h5),
+        ):
+            result = PoseInferenceRunner().run_sleap_inference(
+                model_info={"model_path": str(model_dir)},
+                video_path=str(raw),
+                destfolder=str(tmp_path),
+            )
+
+        assert mock_ensure.call_args[0][0] == [str(raw)]
+        # The output is named for the converted file, which is what load mode
+        # must then look for.
+        assert result == str(tmp_path / "cam.analysis.h5")
+
 
 # ---------------------------------------------------------------------------
 # PoseEstim.run_inference SLEAP branch
@@ -621,7 +757,7 @@ class TestRunInferenceSLEAP:
         """run_inference dispatches to run_sleap_inference for SLEAP models."""
         from spyglass.position.v2.estim import PoseEstim
 
-        video_file = tmp_path / "test.avi"
+        video_file = tmp_path / "test.mp4"
         video_file.write_bytes(b"MOCK")
 
         mock_model = MagicMock()

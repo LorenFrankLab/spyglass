@@ -572,20 +572,39 @@ class TestZooInferenceDispatch:
         return str(mock_video_file)
 
     @pytest.fixture
-    def capture_zoo(self, monkeypatch):
-        """Intercept DLC's zoo entry point and record its kwargs."""
+    def capture_zoo(self, monkeypatch, tmp_path):
+        """Intercept DLC's zoo entry point and record its kwargs.
+
+        The stub returns what DLC 3.0.3 returns -- a dict of video path to
+        DataFrame -- and writes an output file named the way DLC names one.
+        It previously returned ``"/tmp/out.h5"``, a bare path string DLC never
+        produces, and the test asserted that value came back. That is why no
+        test saw the input video reaching the ``.h5`` parser.
+        """
         import deeplabcut.modelzoo.video_inference as vi
+        import pandas as pd
 
         seen = {}
 
         def _fake(**kwargs):
             seen.update(kwargs)
-            return "/tmp/out.h5"
+            written = {}
+            for vid in kwargs["videos"]:
+                folder = pathlib.Path(
+                    kwargs.get("dest_folder") or pathlib.Path(vid).parent
+                )
+                folder.mkdir(parents=True, exist_ok=True)
+                out = folder / f"{pathlib.Path(vid).stem}DLC_resnet50_zoo.h5"
+                out.write_bytes(b"FAKE_H5")
+                written[vid] = pd.DataFrame()
+            return written
 
         monkeypatch.setattr(vi, "video_inference_superanimal", _fake)
         return seen
 
-    def test_zoo_model_routes_to_superanimal(self, runner, capture_zoo, video):
+    def test_zoo_model_routes_to_superanimal(
+        self, runner, capture_zoo, video, tmp_path
+    ):
         out = runner.run_dlc_inference(
             {
                 "model_path": "irrelevant.pt",
@@ -593,9 +612,12 @@ class TestZooInferenceDispatch:
                 "zoo_backbone": "hrnet_w32",
             },
             video,
-            destfolder="/out",
+            destfolder=str(tmp_path),
         )
-        assert out == "/tmp/out.h5"
+        # The file DLC wrote, not DLC's return value and not the input video.
+        assert out == str(
+            tmp_path / f"{pathlib.Path(video).stem}DLC_resnet50_zoo.h5"
+        )
         assert capture_zoo["superanimal_name"] == "superanimal_topviewmouse"
         assert capture_zoo["model_name"] == "hrnet_w32"
 

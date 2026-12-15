@@ -176,7 +176,15 @@ class PoseInferenceRunner(BaseMixin):
         Returns
         -------
         str or list
-            Path(s) written by DLC, as for the project path.
+            Path(s) to the ``.h5`` DLC wrote, as for the project path.
+
+        Notes
+        -----
+        ``video_inference_superanimal`` does not return paths. DLC 3.0.3
+        answers with a dict of video path to DataFrame, so returning its value
+        verbatim sent the *input video* to the ``.h5`` parser, which reported
+        ``Unsupported file format: .mp4``. The files are resolved from the
+        output folder instead, by the same call the project path uses.
         """
         try:
             from deeplabcut.modelzoo.video_inference import (
@@ -228,7 +236,37 @@ class PoseInferenceRunner(BaseMixin):
             f"{f' + {detector}' if detector else ''}, "
             f"max_individuals={params['max_individuals']}]: {videos}"
         )
-        return video_inference_superanimal(**params)
+        video_inference_superanimal(**params)
+
+        # The zoo entry point names no scorer, so the files are matched by the
+        # primary output pattern alone.
+        from spyglass.position.utils.tool_strategies import (
+            ToolStrategyFactory,
+        )
+
+        strategy = ToolStrategyFactory.create_strategy("DLC")
+        output_paths = []
+        for vid_path in params["videos"]:
+            vid_path = Path(vid_path)
+            output_dir = Path(destfolder) if destfolder else vid_path.parent
+            found = strategy.resolve_analyzed_file(output_dir, vid_path.stem)
+            if found:
+                output_paths.append(
+                    str(max(found, key=lambda q: q.stat().st_mtime))
+                )
+            else:
+                self._warn_msg(
+                    f"No Model Zoo output found for {vid_path.stem} in "
+                    f"{output_dir}"
+                )
+
+        if not output_paths:
+            self._err_msg(
+                f"No output files created for videos: {params['videos']}"
+            )
+
+        self._info_msg(f"Model Zoo inference complete: {output_paths}")
+        return output_paths if len(output_paths) != 1 else output_paths[0]
 
     def run_dlc_inference(
         self,
@@ -473,22 +511,24 @@ class PoseInferenceRunner(BaseMixin):
             Destination folder for output files. If None, saves alongside
             the video, by default None.
         **kwargs
-            Forwarded to ``sleap_nn.predict.run_inference``; relevant keys
-            are ``batch_size``, ``peak_threshold``, ``integral_patch_size``,
-            and ``device``.
+            Forwarded to sleap-nn's ``run_inference``; relevant keys are
+            ``batch_size``, ``peak_threshold``, ``integral_patch_size``, and
+            ``device``.
 
         Returns
         -------
         Union[str, list]
             Path(s) to ``.analysis.h5`` file(s) produced by SLEAP. Falls
             back to ``.predictions.slp`` path if h5 export is unavailable.
+            Names derive from the converted mp4, not the registered video.
 
         Raises
         ------
         FileNotFoundError
             If any video path or the model directory does not exist.
         ImportError
-            If SLEAP is not installed in the current environment.
+            If sleap-io is absent, or if sleap-nn provides ``run_inference``
+            at neither supported module path.
 
         Notes
         -----
@@ -513,17 +553,26 @@ class PoseInferenceRunner(BaseMixin):
             )
 
         # Deferred import, as in the DLC path, to avoid startup cost.
-        # SLEAP must live in its own env (see environments/environment_sleap
-        # .yml); its NumPy-2 stack conflicts with DeepLabCut 3.x.
         try:
             import sleap_io
-            from sleap_nn.predict import run_inference
         except ImportError as e:
             raise ImportError(
                 "SLEAP (sleap-nn + sleap-io) is required for inference. "
-                "Install in a dedicated environment:\n"
+                "Install with:\n"
+                "  pip install '.[sleap]'\n"
+                "or in a dedicated environment:\n"
                 "  mamba env create -f environments/environment_sleap.yml"
             ) from e
+
+        # Tool-specific entry-point resolution lives on the strategy, beside
+        # SLEAP's other naming rules.
+        from spyglass.position.utils.tool_strategies import (
+            ToolStrategyFactory,
+        )
+
+        run_inference = ToolStrategyFactory.create_strategy(
+            "SLEAP"
+        ).resolve_run_inference()
 
         # Only forward parameters that run_inference accepts.
         infer_kwargs = {
@@ -537,6 +586,14 @@ class PoseInferenceRunner(BaseMixin):
             if k in kwargs
         }
         infer_kwargs.setdefault("device", "auto")
+
+        # sleap-io raises "Unknown video file type" on a raw .h264 stream, so
+        # convert first -- the DLC path does the same, above. Load mode must
+        # look for the converted file's name, not the registered video's.
+        from spyglass.position.utils.general import ensure_mp4
+        from spyglass.settings import pose_video_dir
+
+        video_path = ensure_mp4([str(vp) for vp in video_path], pose_video_dir)
 
         self._info_msg(f"Running SLEAP inference with model {model_path}")
 
