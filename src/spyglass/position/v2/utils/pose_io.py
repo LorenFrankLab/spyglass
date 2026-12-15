@@ -57,9 +57,11 @@ def canonicalize_pose_columns(pose_df, bodyparts, canon_map):
             for bp in unresolved
         )
         raise dj.DataJointError(
-            f"Body part name(s) not in BodyPart: {hints}. Correct the model "
-            "config, ask an admin to add them, or re-run the import with "
-            "normalize_names=True to rewrite the project to canonical names."
+            f"Body part name(s) not in BodyPart: {hints}. Rename them in "
+            "the model's own configuration, or ask an admin to add them to "
+            "BodyPart. A DLC project can also be rewritten in place with "
+            "Model().load(..., normalize_names=True); SLEAP has no import "
+            "step, so a SLEAP skeleton has to be renamed at its source."
         )
 
     canonical = [mapping[bp] for bp in bodyparts]

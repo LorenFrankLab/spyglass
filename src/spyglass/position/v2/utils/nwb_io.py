@@ -655,6 +655,7 @@ class NDXPoseBuilder(BaseMixin):
         unit: str = "cm",
         name: str = "PoseEstimation",
         skeleton_name: str = None,
+        confidence_definition: str = None,
     ) -> tuple:
         """Build ndx-pose PoseEstimation and Skeleton from DLC DataFrame.
 
@@ -689,6 +690,11 @@ class NDXPoseBuilder(BaseMixin):
             Name of the Skeleton NWB object.  Defaults to
             ``f"skeleton_{model_id}"``; pass a unique name per camera to avoid
             collisions when several pose objects share one file.
+        confidence_definition : str, optional
+            What the confidence numbers mean, stored on every series. Defaults
+            to the DLC likelihood. Pass the writing tool's
+            ``PoseToolStrategy.confidence_definition``: SLEAP scores are
+            confidence-map peaks and run above 1.
 
         Returns
         -------
@@ -749,7 +755,9 @@ class NDXPoseBuilder(BaseMixin):
                 reference_frame="(0,0) is top-left corner",
                 timestamps=timestamps,
                 confidence=likelihood,
-                confidence_definition="DLC likelihood score",
+                confidence_definition=(
+                    confidence_definition or "DLC likelihood score"
+                ),
             )
             pose_series_list.append(series)
 

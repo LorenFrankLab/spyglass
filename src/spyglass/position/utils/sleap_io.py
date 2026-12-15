@@ -11,6 +11,59 @@ import numpy as np
 import pandas as pd
 
 
+def resolve_sleap_analysis_h5(file_path: Union[str, Path]) -> Path:
+    """Return an analysis h5 for a SLEAP output, converting a ``.slp`` first.
+
+    ``find_output_files`` selects ``*.predictions.slp`` when no analysis h5 is
+    beside it, and ``run_sleap_inference`` falls back to the ``.slp`` when
+    ``save_analysis_h5`` wrote nothing. A ``.slp`` is a SLEAP project holding
+    embedded predictions, not the "matlab" analysis layout, so handing it to
+    :func:`parse_sleap_analysis_h5` raises ``KeyError: 'node_names'``.
+
+    The converted file is written beside the ``.slp`` and reused on a later
+    call.
+
+    Parameters
+    ----------
+    file_path : str or pathlib.Path
+        A SLEAP ``.analysis.h5`` or ``.predictions.slp``.
+
+    Returns
+    -------
+    pathlib.Path
+        Path to an analysis h5.
+
+    Raises
+    ------
+    FileNotFoundError
+        If ``file_path`` does not exist.
+    ImportError
+        If a ``.slp`` needs converting and sleap-io is not installed.
+    """
+    path = Path(file_path)
+    if not path.exists():
+        raise FileNotFoundError(f"SLEAP output not found: {path}")
+    if path.suffix != ".slp":
+        return path
+
+    h5_path = path.with_suffix(".analysis.h5")
+    if h5_path.exists():
+        return h5_path
+
+    try:
+        import sleap_io
+    except ImportError as e:
+        raise ImportError(
+            f"{path.name} is a SLEAP project file, and sleap-io is needed to "
+            "convert it to the analysis h5 this pipeline reads. Install with "
+            "`pip install '.[sleap]'`, or export the analysis h5 from SLEAP "
+            "and place it beside the .slp."
+        ) from e
+
+    sleap_io.save_analysis_h5(sleap_io.load_file(str(path)), str(h5_path))
+    return h5_path
+
+
 def parse_sleap_analysis_h5(
     file_path: Union[str, Path],
     return_metadata: bool = False,

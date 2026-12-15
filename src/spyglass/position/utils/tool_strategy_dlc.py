@@ -50,6 +50,11 @@ class DLCStrategy(PoseToolStrategy):
         return "DeepLabCut"
 
     @property
+    def confidence_definition(self) -> str:
+        """DLC likelihoods lie in [0, 1]."""
+        return "DLC likelihood score"
+
+    @property
     def supports_training(self) -> bool:
         """True. DLC trains, evaluates and verifies through this strategy."""
         return True

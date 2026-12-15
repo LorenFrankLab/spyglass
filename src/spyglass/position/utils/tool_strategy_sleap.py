@@ -28,6 +28,18 @@ class SLEAPStrategy(PoseToolStrategy):
         return "SLEAP"
 
     @property
+    def confidence_definition(self) -> str:
+        """SLEAP scores are confidence-map peaks, not bounded by 1.
+
+        The ``real_robot`` fixture reaches 1.12, so a threshold written for
+        DLC likelihoods does not carry over unchanged.
+        """
+        return (
+            "SLEAP point confidence score (confidence-map peak value, "
+            "not bounded by 1)"
+        )
+
+    @property
     def supports_training(self) -> bool:
         """True. SLEAP trains, evaluates and verifies through this strategy."""
         return True

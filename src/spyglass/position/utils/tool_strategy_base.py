@@ -43,6 +43,16 @@ class PoseToolStrategy(ABC):
         return self.tool_name
 
     @property
+    def confidence_definition(self) -> str:
+        """What this tool's confidence numbers mean, for ndx-pose.
+
+        Written to each ``PoseEstimationSeries.confidence_definition``, which
+        is the only record of how to read the numbers beside it. Override
+        where the tool's scores are not a DLC-style likelihood.
+        """
+        return f"{self.source_software} confidence score"
+
+    @property
     @abstractmethod
     def supports_training(self) -> bool:
         """Whether this tool supports model training.

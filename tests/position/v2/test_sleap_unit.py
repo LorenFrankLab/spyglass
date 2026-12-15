@@ -808,3 +808,186 @@ class TestRunInferenceSLEAP:
             )
 
         assert mock_runner.run_sleap_inference.called
+
+
+class TestConfidenceDefinition:
+    """The stored confidence label names the tool that wrote the numbers.
+
+    ``confidence_definition`` is the only record in the NWB of how to read the
+    numbers beside it. It was hard-coded to "DLC likelihood score" in the
+    tool-agnostic builder, so a SLEAP entry claimed a bounded likelihood for
+    confidence-map peaks that reach 1.12 in the ``real_robot`` fixture.
+    """
+
+    def test_dlc_says_likelihood(self, pv2_estim):
+        from spyglass.position.utils.tool_strategies import (
+            ToolStrategyFactory,
+        )
+
+        strategy = ToolStrategyFactory.create_strategy("DLC")
+
+        assert strategy.confidence_definition == "DLC likelihood score"
+
+    def test_sleap_does_not_claim_a_likelihood(self, pv2_estim):
+        from spyglass.position.utils.tool_strategies import (
+            ToolStrategyFactory,
+        )
+
+        definition = ToolStrategyFactory.create_strategy(
+            "SLEAP"
+        ).confidence_definition
+
+        assert "likelihood" not in definition.lower()
+        assert "not bounded by 1" in definition
+
+    def test_the_builder_writes_the_label_it_is_given(self, pv2_estim):
+        """``build_pose_estimation`` stores it on every series."""
+        from spyglass.position.v2.utils.nwb_io import NDXPoseBuilder
+
+        n = 4
+        timestamps = 1687474800.0 + np.arange(n) / 30.0
+        columns = pd.MultiIndex.from_tuples(
+            [
+                ("sc", bp, c)
+                for bp in ("nose", "tailBase")
+                for c in ("x", "y", "likelihood")
+            ],
+            names=["scorer", "bodyparts", "coords"],
+        )
+        pose_df = pd.DataFrame(
+            np.ones((n, 6)), columns=columns, index=timestamps
+        )
+
+        pose_estimation, _ = NDXPoseBuilder().build_pose_estimation(
+            pose_df=pose_df,
+            bodyparts=["nose", "tailBase"],
+            scorer="sc",
+            model_id="m1",
+            timestamps=timestamps,
+            source_software="SLEAP",
+            confidence_definition="SLEAP point confidence score",
+        )
+
+        labels = {
+            series.confidence_definition
+            for series in pose_estimation.pose_estimation_series.values()
+        }
+        assert labels == {"SLEAP point confidence score"}
+
+    def test_the_builder_still_defaults_to_dlc(self, pv2_estim):
+        """Callers that pass nothing keep the previous label."""
+        from spyglass.position.v2.utils.nwb_io import NDXPoseBuilder
+
+        n = 4
+        timestamps = 1687474800.0 + np.arange(n) / 30.0
+        columns = pd.MultiIndex.from_tuples(
+            [("sc", "nose", c) for c in ("x", "y", "likelihood")],
+            names=["scorer", "bodyparts", "coords"],
+        )
+        pose_df = pd.DataFrame(
+            np.ones((n, 3)), columns=columns, index=timestamps
+        )
+
+        pose_estimation, _ = NDXPoseBuilder().build_pose_estimation(
+            pose_df=pose_df,
+            bodyparts=["nose"],
+            scorer="sc",
+            model_id="m1",
+            timestamps=timestamps,
+        )
+
+        series = list(pose_estimation.pose_estimation_series.values())[0]
+        assert series.confidence_definition == "DLC likelihood score"
+
+
+class TestResolveSleapAnalysisH5:
+    """A ``.slp`` reaching the analysis-h5 parser raised ``KeyError``.
+
+    ``find_output_files`` selects ``*.predictions.slp`` when no analysis h5 is
+    beside it, and ``run_sleap_inference`` falls back to the ``.slp`` when
+    ``save_analysis_h5`` wrote nothing -- so the pipeline's own output could
+    reach ``parse_sleap_analysis_h5``, which reads the "matlab" layout and
+    fails on the missing ``node_names`` dataset.
+    """
+
+    def test_an_analysis_h5_passes_straight_through(self, tmp_path):
+        from spyglass.position.utils.sleap_io import (
+            resolve_sleap_analysis_h5,
+        )
+
+        h5_path = tmp_path / "vid.analysis.h5"
+        _write_single_animal_h5(h5_path)
+
+        assert resolve_sleap_analysis_h5(h5_path) == h5_path
+
+    def test_a_missing_file_is_named(self, tmp_path):
+        from spyglass.position.utils.sleap_io import (
+            resolve_sleap_analysis_h5,
+        )
+
+        with pytest.raises(FileNotFoundError, match="absent.analysis.h5"):
+            resolve_sleap_analysis_h5(tmp_path / "absent.analysis.h5")
+
+    def test_an_slp_is_converted(self, tmp_path):
+        """sleap-io exports the analysis h5 the parser reads."""
+        from spyglass.position.utils import sleap_io as sleap_io_mod
+
+        slp_path = tmp_path / "vid.predictions.slp"
+        slp_path.touch()
+        expected_h5 = tmp_path / "vid.predictions.analysis.h5"
+
+        fake = MagicMock()
+        fake.load_file.return_value = "labels-object"
+        fake.save_analysis_h5.side_effect = (
+            lambda labels, out: _write_single_animal_h5(Path(out))
+        )
+
+        with patch.dict("sys.modules", {"sleap_io": fake}):
+            resolved = sleap_io_mod.resolve_sleap_analysis_h5(slp_path)
+
+        assert resolved == expected_h5
+        assert expected_h5.exists()
+        fake.load_file.assert_called_once_with(str(slp_path))
+        fake.save_analysis_h5.assert_called_once_with(
+            "labels-object", str(expected_h5)
+        )
+
+    def test_an_existing_conversion_is_reused(self, tmp_path):
+        """No second export when the h5 is already beside the .slp."""
+        from spyglass.position.utils import sleap_io as sleap_io_mod
+
+        slp_path = tmp_path / "vid.predictions.slp"
+        slp_path.touch()
+        h5_path = tmp_path / "vid.predictions.analysis.h5"
+        _write_single_animal_h5(h5_path)
+
+        fake = MagicMock()
+        with patch.dict("sys.modules", {"sleap_io": fake}):
+            resolved = sleap_io_mod.resolve_sleap_analysis_h5(slp_path)
+
+        assert resolved == h5_path
+        fake.save_analysis_h5.assert_not_called()
+
+    def test_the_converted_file_parses(self, tmp_path):
+        """The point of converting: the parser reads what comes back."""
+        from spyglass.position.utils.sleap_io import (
+            parse_sleap_analysis_h5,
+            resolve_sleap_analysis_h5,
+        )
+
+        slp_path = tmp_path / "vid.predictions.slp"
+        slp_path.touch()
+
+        fake = MagicMock()
+        fake.save_analysis_h5.side_effect = (
+            lambda labels, out: _write_single_animal_h5(Path(out))
+        )
+
+        with patch.dict("sys.modules", {"sleap_io": fake}):
+            resolved = resolve_sleap_analysis_h5(slp_path)
+
+        df, scorer, bodyparts = parse_sleap_analysis_h5(
+            resolved, return_metadata=True
+        )
+        assert bodyparts == NODE_NAMES
+        assert len(df) == N_FRAMES

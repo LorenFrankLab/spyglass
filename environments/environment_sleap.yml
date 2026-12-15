@@ -10,8 +10,8 @@
 #      conda activate spyglass-sleap
 #
 #
-# Note: SLEAP cannot share this environment due to conflicts with DLC 3.X
-#       For DLC, use the separate environments/environment_dlc.yml
+# Note: SLEAP and DLC 3 can share one environment ('.[dlc,sleap]' resolves
+#       on Python 3.11). This file installs the SLEAP backend alone.
 #
 # MIGRATING FROM POSITION V1: create a FRESH environment from this file — do
 #       NOT reuse, clone, or `env update` onto a Position-V1 environment.

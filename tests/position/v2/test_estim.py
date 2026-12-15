@@ -989,3 +989,182 @@ class TestPoseEstimFetch1Dataframe:
             pytest.raises(ValueError, match="No behavior module"),
         ):
             table.fetch1_dataframe()
+
+
+class TestParamBodypartGuard:
+    """``PoseSelection`` refuses parameters the skeleton cannot satisfy.
+
+    Every shipped ``PoseParams`` default names Frank Lab LEDs. Against a
+    skeleton built from other nodes the centroid check logged that the method
+    *matched*, and the failure arrived later from compute as a bare
+    ``KeyError: 'redLED_C'`` -- after inference had already run.
+    """
+
+    @staticmethod
+    def _skeleton(pv2_train, skeleton_id, bodyparts):
+        pv2_train.Skeleton().insert1(
+            {
+                "skeleton_id": skeleton_id,
+                "bodyparts": bodyparts,
+                "edges": [(bodyparts[0], bodyparts[1])],
+            },
+            check_duplicates=False,
+            skip_duplicates=True,
+        )
+        return pv2_train.Skeleton & {"skeleton_id": skeleton_id}
+
+    def test_a_skeleton_lacking_the_leds_is_refused(self, pv2_estim, pv2_train):
+        """The SLEAP case: nodes that are real body parts, but not the LEDs."""
+        pv2_estim.PoseParams().insert_default(skip_duplicates=True)
+        skeleton = self._skeleton(
+            pv2_train, "pv2_guard_no_leds", ["nose", "earL", "tailBase"]
+        )
+        params = (pv2_estim.PoseParams & {"pose_params_id": "default"}).fetch1()
+
+        with pytest.raises(ValueError) as err:
+            pv2_estim.PoseSelection()._validate_param_bodyparts(
+                {"pose_params_id": "default"}, skeleton, params
+            )
+
+        message = str(err.value)
+        assert "greenLED" in message and "redLED_C" in message
+        assert "nose" in message  # names what the skeleton does have
+
+    def test_a_matching_skeleton_passes(self, pv2_estim, pv2_train):
+        pv2_estim.PoseParams().insert_default(skip_duplicates=True)
+        skeleton = self._skeleton(
+            pv2_train,
+            "pv2_guard_leds",
+            ["greenLED", "redLED_C", "tailBase"],
+        )
+        params = (pv2_estim.PoseParams & {"pose_params_id": "default"}).fetch1()
+
+        pv2_estim.PoseSelection()._validate_param_bodyparts(
+            {"pose_params_id": "default"}, skeleton, params
+        )
+
+    def test_a_model_naming_no_skeleton_is_not_checked(
+        self, pv2_estim, pv2_train
+    ):
+        """Both shipped ``ModelParams`` defaults leave ``skeleton_id`` NULL."""
+        pv2_estim.PoseParams().insert_default(skip_duplicates=True)
+        params = (pv2_estim.PoseParams & {"pose_params_id": "default"}).fetch1()
+
+        pv2_estim.PoseSelection()._validate_param_bodyparts(
+            {"pose_params_id": "default"}, None, params
+        )
+
+    def test_a_variant_spelling_is_not_a_missing_bodypart(
+        self, pv2_estim, pv2_train
+    ):
+        """``compute_pose_outputs`` resolves names against the frame."""
+        pv2_estim.PoseParams().insert_default(skip_duplicates=True)
+        skeleton = self._skeleton(
+            pv2_train,
+            "pv2_guard_variant",
+            ["greenLED", "redLED_C", "tailBase"],
+        )
+        params = (pv2_estim.PoseParams & {"pose_params_id": "default"}).fetch1()
+        params["orient"] = {**params["orient"], "bodypart1": "green_led"}
+
+        pv2_estim.PoseSelection()._validate_param_bodyparts(
+            {"pose_params_id": "default"}, skeleton, params
+        )
+
+    def test_the_bisector_leds_are_read(self, pv2_estim):
+        """4-LED params name ``led1``/``led2``/``led3``, not bodypart1/2."""
+        pv2_estim.PoseParams().insert_4LED_default(skip_duplicates=True)
+        params = (
+            pv2_estim.PoseParams & {"pose_params_id": "4LED_default"}
+        ).fetch1()
+
+        named = pv2_estim.PoseSelection()._param_bodyparts(params)
+
+        assert {"redLED_L", "redLED_R", "greenLED"} <= named
+
+
+class TestNullSkeletonEdges:
+    """A model naming no skeleton must not stop populate.
+
+    ``ModelParams.skeleton_id`` is nullable and **both** shipped defaults --
+    ``dlc_default`` and ``sleap_default`` -- leave it NULL.
+    ``_fetch_store_context`` restricted ``Skeleton`` on it regardless, and
+    since ``Skeleton``'s primary key is a varchar no row can hold NULL: the
+    restriction matched nothing and ``fetch1`` raised.
+    """
+
+    @staticmethod
+    def _model_without_skeleton(pv2_train, training_group):
+        """A Model chain whose ModelParams leaves skeleton_id NULL."""
+        mp_id = pv2_train.ModelParams().insert1(
+            {
+                "model_params_id": "pv2_null_skel_mp",
+                "tool": "DLC",
+                "params": {
+                    "project_path": "/nonexistent/pv2_null_skel_project",
+                    "shuffle": 1,
+                    "trainingsetindex": 0,
+                },
+                "skeleton_id": None,
+            },
+            skip_duplicates=True,
+        )["model_params_id"]
+
+        sel_key = {
+            "model_params_id": mp_id,
+            "tool": "DLC",
+            "vid_group_id": training_group,
+            "model_selection_id": "pv2_null_skel_sel",
+        }
+        pv2_train.ModelSelection().insert1(
+            sel_key, allow_redundant_model=True, skip_duplicates=True
+        )
+        pv2_train.Model().insert1(
+            {
+                **sel_key,
+                "model_id": "pv2_null_skel_model",
+                "model_path": "stub_scorer",
+            },
+            allow_direct_insert=True,
+            skip_duplicates=True,
+        )
+        return "pv2_null_skel_model"
+
+    def test_no_skeleton_yields_no_edges(
+        self, pv2_estim, pv2_train, training_group
+    ):
+        """The crash: fetch1 on a restriction that cannot match."""
+        model_id = self._model_without_skeleton(pv2_train, training_group)
+        estim = pv2_estim.PoseEstim()
+
+        with patch.object(
+            estim, "_fetch_video_timestamps", return_value=np.arange(3.0)
+        ):
+            ctx = estim._fetch_store_context(
+                {"model_id": model_id, "vid_group_id": training_group}
+            )
+
+        assert ctx["skeleton_edges"] == []
+        assert ctx["model_info"]["skeleton_id"] is None
+
+    def test_a_named_skeleton_still_contributes_its_edges(
+        self, pv2_estim, stub_model
+    ):
+        """The guard must not have emptied the normal path."""
+        estim = pv2_estim.PoseEstim()
+
+        with patch.object(
+            estim, "_fetch_video_timestamps", return_value=np.arange(3.0)
+        ):
+            ctx = estim._fetch_store_context(
+                {
+                    "model_id": stub_model["model_id"],
+                    "vid_group_id": stub_model["vid_group_id"],
+                }
+            )
+
+        assert ctx["model_info"]["skeleton_id"] == stub_model["skeleton_id"]
+        assert [tuple(edge) for edge in ctx["skeleton_edges"]] == [
+            ("greenLED", "redLED_C"),
+            ("redLED_C", "tailBase"),
+        ]

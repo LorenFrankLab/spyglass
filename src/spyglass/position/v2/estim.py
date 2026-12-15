@@ -37,7 +37,10 @@ from pynwb import NWBHDF5IO
 from spyglass.common import AnalysisNwbfile
 from spyglass.common.common_behav import VideoFile
 from spyglass.position.utils.dlc_io import dedupe_warnings, parse_dlc_h5_output
-from spyglass.position.utils.sleap_io import parse_sleap_analysis_h5
+from spyglass.position.utils.sleap_io import (
+    parse_sleap_analysis_h5,
+    resolve_sleap_analysis_h5,
+)
 from spyglass.position.utils.validation import (
     validate_centroid_params,
     validate_orientation_params,
@@ -1502,7 +1505,7 @@ class PoseEstim(SpyglassMixin, dj.Computed):
             )
         elif tool == "SLEAP":
             df_2level, scorer, bodyparts = parse_sleap_analysis_h5(
-                output_file, return_metadata=True
+                resolve_sleap_analysis_h5(output_file), return_metadata=True
             )
             # Promote to 3-level MultiIndex (scorer, bodypart, coord) so the
             # downstream pipeline (convert_to_cm, build_pose_estimation, etc.)
@@ -1822,8 +1825,15 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         model_info = (
             Model * ModelParams & {"model_id": key["model_id"]}
         ).fetch1()
-        skeleton_key = {"skeleton_id": model_info["skeleton_id"]}
-        skeleton_edges = (Skeleton & skeleton_key).fetch1().get("edges", [])
+        # ModelParams carries a nullable skeleton_id, and both shipped
+        # defaults leave it NULL. Skeleton's primary key is a varchar, so no
+        # row can match: restricting on None finds nothing and fetch1 raises.
+        skeleton_id = model_info["skeleton_id"]
+        skeleton_edges = (
+            (Skeleton & {"skeleton_id": skeleton_id}).fetch1().get("edges", [])
+            if skeleton_id
+            else []
+        )
 
         return {
             "model_info": model_info,
@@ -2030,6 +2040,37 @@ class PoseEstim(SpyglassMixin, dj.Computed):
             "scorer": cam_scorer,
         }
 
+    @staticmethod
+    def _tool_nwb_metadata(model_info: dict) -> tuple:
+        """Resolve the ndx-pose metadata that depends on the writing tool.
+
+        Both are hard-coded to DeepLabCut's answer in the builder's defaults,
+        which is wrong for every other tool: SLEAP's confidence numbers are
+        confidence-map peaks rather than likelihoods bounded by 1.
+
+        Parameters
+        ----------
+        model_info : dict
+            Joined ``Model * ModelParams`` row, read for its ``tool``.
+
+        Returns
+        -------
+        tuple of (str, str or None)
+            ``source_software`` and ``confidence_definition``. The tool's own
+            name and ``None`` where no strategy is registered for it, which
+            leaves the builder on its defaults.
+        """
+        from spyglass.position.utils.tool_strategies import (
+            ToolStrategyFactory,
+        )
+
+        try:
+            strategy = ToolStrategyFactory.create_strategy(model_info["tool"])
+        except (ValueError, KeyError):
+            return model_info.get("tool", "unknown"), None
+
+        return strategy.source_software, strategy.confidence_definition
+
     def _store_3d_estimation_nwb(
         self,
         key: dict,
@@ -2073,6 +2114,7 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         builder = self._get_nwb_builder_cls()()
 
         skeleton_edges = ctx["skeleton_edges"]
+        source_sw, confidence_def = self._tool_nwb_metadata(ctx["model_info"])
 
         analysis_abs_path = nwb_analysis_file.get_abs_path(analysis_file_name)
 
@@ -2089,6 +2131,8 @@ class PoseEstim(SpyglassMixin, dj.Computed):
                 unit="pixels",
                 name=f"PoseEstimation_cam{ci}",
                 skeleton_name=f"skeleton_{key['model_id']}_cam{ci}",
+                source_software=source_sw,
+                confidence_definition=confidence_def,
             )
             builder.store_to_nwb(cam_pe, cam_skel, analysis_abs_path)
 
@@ -2161,18 +2205,7 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         vid_timestamps = ctx["vid_timestamps"]
         builder = self._get_nwb_builder_cls()()
 
-        # Derive canonical software name from the active tool strategy so
-        # ndx-pose NWB metadata reflects the actual tool used (e.g.
-        # "DeepLabCut" for DLC, not the internal abbreviation).
-        from spyglass.position.utils.tool_strategies import ToolStrategyFactory
-
-        try:
-            active_strategy = ToolStrategyFactory.create_strategy(
-                model_info["tool"]
-            )
-            source_sw = active_strategy.source_software
-        except (ValueError, KeyError):
-            source_sw = model_info.get("tool", "unknown")
+        source_sw, confidence_def = self._tool_nwb_metadata(model_info)
 
         if meters_per_pixel is not None:
             coord_unit = "cm"
@@ -2195,6 +2228,7 @@ class PoseEstim(SpyglassMixin, dj.Computed):
             timestamps=vid_timestamps,
             source_software=source_sw,
             unit=coord_unit,
+            confidence_definition=confidence_def,
         )
 
         # original_videos now set in builder, no need to set again here
@@ -2645,65 +2679,168 @@ class PoseSelection(SpyglassMixin, dj.Manual):
         **kwargs
             Additional DataJoint insertion options
         """
-        # Validate centroid method against skeleton
-        self._validate_centroid_method(key)
+        skeleton_entry, params_info = self._skeleton_and_params(key)
 
-        # Proceed with normal insertion
+        # Refuse before populate: a parameter naming a body part the skeleton
+        # does not have reaches compute as a bare KeyError, hours later.
+        self._validate_param_bodyparts(key, skeleton_entry, params_info)
+        self._validate_centroid_method(key, skeleton_entry, params_info)
+
         super().insert1(key, **kwargs)
 
-    def _validate_centroid_method(self, key):
-        """Validate centroid method against associated skeleton.
+    def _skeleton_and_params(self, key) -> tuple:
+        """Resolve this key's skeleton and its pose parameters.
+
+        Walks ``PoseEstimSelection -> Model -> ModelSelection -> ModelParams``
+        for the ``skeleton_id``, which is nullable and NULL in both shipped
+        ``ModelParams`` defaults.
 
         Parameters
         ----------
         key : dict
-            Contains pose_estim_id and pose_params_id for validation
+            Primary key being inserted.
+
+        Returns
+        -------
+        tuple of (datajoint.Table or None, dict)
+            The ``Skeleton`` restriction, or ``None`` where the model names no
+            skeleton or the named one is absent, and the ``PoseParams`` row.
         """
-        # Get skeleton_id by joining through the pipeline:
-        # PoseEstim -> PoseEstimSelection -> Model -> ModelSelection ...
-        # -> ModelParams -> skeleton_id
-        # Use projection to avoid analysis_file_name conflicts
         pose_estim_key = {
             k: v
             for k, v in key.items()
             if k in PoseEstimSelection.heading.names
         }
+        model_id = (PoseEstimSelection & pose_estim_key).fetch1("model_id")
 
-        # First get the model_id from PoseEstimSelection
-        selection_info = (PoseEstimSelection & pose_estim_key).fetch1()
-        model_id = selection_info["model_id"]
-
-        # Then get skeleton_id from Model -> ModelSelection -> ModelParams
         model_info = (Model & {"model_id": model_id}).fetch1()
         model_selection_key = {
             k: v
             for k, v in model_info.items()
             if k in ModelSelection.heading.names
         }
-
-        # Get skeleton_id from ModelParams via ModelSelection
-        params_info = (
+        skeleton_id = (
             ModelParams & (ModelSelection & model_selection_key)
+        ).fetch1("skeleton_id")
+
+        params_info = (
+            PoseParams & {"pose_params_id": key["pose_params_id"]}
         ).fetch1()
-        skeleton_id = params_info["skeleton_id"]
 
-        # Get centroid params from PoseParams
-        pose_params_key = {
-            k: v for k, v in key.items() if k in ["pose_params_id"]
-        }
-        params_info = (PoseParams & pose_params_key).fetch1()
-        centroid_params = params_info["centroid"]
+        if not skeleton_id:
+            return None, params_info
 
-        if not centroid_params:
-            return  # No centroid params to validate
-
-        # Check if skeleton exists and get suggestion
         skeleton_entry = Skeleton & {"skeleton_id": skeleton_id}
         if len(skeleton_entry) == 0:
             self._warn_msg(
                 f"Skeleton '{skeleton_id}' not found. Skipping validation."
             )
+            return None, params_info
+
+        return skeleton_entry, params_info
+
+    @staticmethod
+    def _param_bodyparts(params_info: dict) -> set:
+        """Body-part names the pose parameters refer to.
+
+        Parameters
+        ----------
+        params_info : dict
+            A ``PoseParams`` row.
+
+        Returns
+        -------
+        set of str
+            Names from ``orient`` (two-point or bisector) and the values of
+            ``centroid['points']``.
+        """
+        named = set()
+
+        orient = params_info.get("orient") or {}
+        for field in ("bodypart1", "bodypart2", "led1", "led2", "led3"):
+            if orient.get(field):
+                named.add(orient[field])
+
+        centroid = params_info.get("centroid") or {}
+        for point in (centroid.get("points") or {}).values():
+            if point:
+                named.add(point)
+
+        return named
+
+    def _validate_param_bodyparts(self, key, skeleton_entry, params_info):
+        """Refuse parameters naming a body part the skeleton does not have.
+
+        Every shipped ``PoseParams`` default names Frank Lab LEDs, so a
+        SLEAP skeleton built from other nodes passes the centroid check and
+        then fails in compute with a bare ``KeyError``.
+
+        Comparison is on normalized labels: ``compute_pose_outputs`` resolves
+        parameter names against the frame's actual columns, so a variant
+        spelling of a part the skeleton does have is not a failure.
+
+        Parameters
+        ----------
+        key : dict
+            Primary key being inserted.
+        skeleton_entry : datajoint.Table or None
+            From :meth:`_skeleton_and_params`. ``None`` skips the check.
+        params_info : dict
+            A ``PoseParams`` row.
+
+        Raises
+        ------
+        ValueError
+            If a named body part has no counterpart in the skeleton.
+        """
+        if skeleton_entry is None:
             return
+
+        named = self._param_bodyparts(params_info)
+        if not named:
+            return
+
+        from spyglass.position.v2.utils.skeleton import normalize_label
+
+        available = {
+            normalize_label(bp) for bp in skeleton_entry.get_bodyparts()
+        }
+        missing = sorted(
+            bp for bp in named if normalize_label(bp) not in available
+        )
+        if not missing:
+            return
+
+        skeleton_id = skeleton_entry.fetch1("skeleton_id")
+        raise ValueError(
+            f"Pose parameters '{key['pose_params_id']}' name body part(s) "
+            f"{missing}, which skeleton '{skeleton_id}' does not have: "
+            f"{sorted(skeleton_entry.get_bodyparts())}. Populate would read "
+            "these as DataFrame columns and fail. Choose a PoseParams entry "
+            "matching this skeleton, or insert one naming its body parts."
+        )
+
+    def _validate_centroid_method(self, key, skeleton_entry, params_info):
+        """Warn when the centroid method does not suit the skeleton.
+
+        Parameters
+        ----------
+        key : dict
+            Primary key being inserted.
+        skeleton_entry : datajoint.Table or None
+            From :meth:`_skeleton_and_params`. ``None`` skips the check.
+        params_info : dict
+            A ``PoseParams`` row.
+        """
+        if skeleton_entry is None:
+            return
+
+        centroid_params = params_info["centroid"]
+        if not centroid_params:
+            return
+
+        skeleton_id = skeleton_entry.fetch1("skeleton_id")
+        pose_params_key = {"pose_params_id": key["pose_params_id"]}
 
         suggested_method = skeleton_entry.get_centroid_method()
         actual_method = centroid_params.get("method")
