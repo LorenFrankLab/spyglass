@@ -708,6 +708,111 @@ def multicam_group(multicam_session, VidFileGroup):
 
 
 @pytest.fixture
+def calibrated_multicam_group(position_v2, multicam_group):
+    """``multicam_group`` with a Calibration linked, making it 3-D.
+
+    ``_is_3d_mode`` asks two things: at least two distinct camera indices, and
+    a ``VidFileGroup.Calibration`` link. ``multicam_group`` supplies only the
+    first, so on its own it reads as 2-D.
+
+    Yields
+    ------
+    str
+        The ``vid_group_id``, now 3-D.
+    """
+    from spyglass.common.common_device import CameraDevice
+
+    CameraRig = position_v2.video.CameraRig
+    Calibration = position_v2.video.Calibration
+    VidFileGroup = position_v2.video.VidFileGroup
+
+    rig_id = "rig_pv2_multicam"
+    cal_id = "cal_pv2_multicam"
+    cam_names = [f"pv2_multicam_cam{ci}" for ci in range(3)]
+
+    CameraRig.insert1(
+        {
+            "camera_rig_id": rig_id,
+            "description": "three-camera rig for the 3-D queue test",
+            "n_cameras": 3,
+        },
+        skip_duplicates=True,
+    )
+    Calibration.insert1(
+        {
+            "camera_rig_id": rig_id,
+            "calibration_id": cal_id,
+            "calibration_date": "2026-01-01",
+        },
+        skip_duplicates=True,
+    )
+    for ci, cam_name in enumerate(cam_names):
+        CameraDevice.insert1(
+            {"camera_name": cam_name, "meters_per_pixel": 0.001},
+            skip_duplicates=True,
+        )
+        CameraRig.Camera.insert1(
+            {
+                "camera_rig_id": rig_id,
+                "camera_index": ci,
+                "camera_name": cam_name,
+            },
+            skip_duplicates=True,
+        )
+        Calibration.Camera.insert1(
+            {
+                "camera_rig_id": rig_id,
+                "calibration_id": cal_id,
+                "camera_index": ci,
+                "intrinsics": {
+                    "fx": 500.0,
+                    "fy": 500.0,
+                    "cx": 320.0,
+                    "cy": 240.0,
+                    "dist_coeffs": [0.0, 0.0, 0.0, 0.0],
+                },
+                "extrinsics": {
+                    "R": np.eye(3).tolist(),
+                    "t": [float(ci), 0.0, 0.0],
+                },
+                "image_size": [640, 480],
+            },
+            skip_duplicates=True,
+        )
+
+    VidFileGroup.Calibration.insert1(
+        {
+            "vid_group_id": multicam_group,
+            "camera_rig_id": rig_id,
+            "calibration_id": cal_id,
+        },
+        skip_duplicates=True,
+    )
+
+    yield multicam_group
+
+    # Nothing may outlive the test: the database is shared, and the container
+    # vol dir outlives the container, so a leftover rig or device would greet
+    # the next run on that name.
+    #
+    # `force_parts` is required. Deleting the Calibration cascades into
+    # `VidFileGroup.Calibration`, which is a part of *VidFileGroup*, not of
+    # Calibration, so DataJoint's issue-#151 guard refuses it and cancels the
+    # whole transaction -- rolling back the deletes and skipping the two
+    # below. The group master goes moments later, with `multicam_group`.
+    cal_key = {"camera_rig_id": rig_id, "calibration_id": cal_id}
+    (Calibration & cal_key).super_delete(
+        warn=False, safemode=False, force_parts=True
+    )
+    (CameraRig & {"camera_rig_id": rig_id}).super_delete(
+        warn=False, safemode=False
+    )
+    (CameraDevice & [{"camera_name": n} for n in cam_names]).super_delete(
+        warn=False, safemode=False
+    )
+
+
+@pytest.fixture
 def training_group(two_sessions, pv2_video):
     """A ``VidFileGroup`` spanning both sessions; backs ``stub_model``.
 
@@ -874,12 +979,17 @@ def pose_v2_row(pv2_estim, stub_model, single_session_group, two_sessions):
 
 @pytest.fixture
 def multicam_pose_v2_row(
-    pv2_estim, stub_model, multicam_group, multicam_session
+    pv2_estim, stub_model, calibrated_multicam_group, multicam_session
 ):
     """One ``PoseV2`` entry backed by a three-camera group in one session.
 
     Exercises the fan-out ``fetch_by_epoch`` must collapse: three
     ``VidFileGroup.File`` rows all matching the same epoch restriction.
+
+    Takes the *calibrated* group. Three cameras with no Calibration read as
+    2-D, and `PoseEstimSelection.insert` refuses a 2-D group holding more than
+    one video, so the plain `multicam_group` cannot back a pose chain. That
+    group stays uncalibrated on purpose: `test_estim.py` asserts the refusal.
 
     Returns
     -------
@@ -889,7 +999,7 @@ def multicam_pose_v2_row(
     key, sel = _make_pose_chain(
         pv2_estim,
         stub_model["model_id"],
-        multicam_group,
+        calibrated_multicam_group,
         multicam_session["name"],
     )
     yield key

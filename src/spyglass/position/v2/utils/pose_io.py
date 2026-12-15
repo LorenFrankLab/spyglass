@@ -2,7 +2,8 @@
 
 Tool-agnostic utilities that reconcile tool-native body-part names with the
 curated ``BodyPart`` namespace and build the shared 3-level column MultiIndex
-``(scorer, bodyparts, coords)`` used across the pipeline.
+``(scorer, bodyparts, coords)`` used across the pipeline, plus the recast to
+the two-level layout the merge table hands back.
 """
 
 from difflib import get_close_matches
@@ -128,3 +129,48 @@ def pose_estimation_to_dataframe(pose_estimation, scorer, is_3d, canon_map):
     first_series = list(pose_estimation.pose_estimation_series.values())[0]
     df.index = pd.Index(first_series.timestamps[:], name="time")
     return df
+
+
+def to_merge_pose_layout(df):
+    """Recast a pose frame into the layout the merge table promises.
+
+    ``PositionOutput.fetch_pose_dataframe`` is pipeline-agnostic: its caller
+    holds a ``merge_id`` and cannot know which pipeline produced the entry, so
+    every part table must answer in one shape. That shape is
+    ``DLCPoseEstimation.BodyPart``'s -- two column levels, body part first,
+    and a ``video_frame_ind`` column beside ``x``, ``y`` and ``likelihood``
+    (``v1/position_dlc_pose_estimation.py``). Consumers read level 0 as the
+    body-part list (``behavior/v1/core.py``, ``behavior/v1/moseq.py``).
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        Pose data with 3-level columns ``(scorer, bodyparts, coords)``, as
+        :func:`pose_estimation_to_dataframe` builds.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Two column levels, ``(bodyparts, coords)``, each body part carrying
+        ``video_frame_ind`` first. The index is carried over unchanged.
+
+    Notes
+    -----
+    ``video_frame_ind`` has no stored counterpart in V2 and is the row number:
+    ``PoseEstim`` writes one pose row per NWB video timestamp, so row order is
+    frame order.
+
+    A 3-D entry carries ``z`` after ``y``.
+    """
+    flat = df.droplevel("scorer", axis=1)
+    frame_inds = pd.RangeIndex(len(flat))
+
+    parts = {}
+    for bodypart in flat.columns.get_level_values(0).unique():
+        part = flat[bodypart].copy()
+        part.insert(0, "video_frame_ind", frame_inds)
+        parts[bodypart] = part
+
+    out = pd.concat(parts, axis=1)
+    out.columns.names = ["bodyparts", "coords"]
+    return out

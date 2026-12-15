@@ -73,6 +73,7 @@ from spyglass.position.v2.utils.plotting import _plot_trajectory
 from spyglass.position.v2.utils.pose_io import (
     canonicalize_pose_columns,
     pose_estimation_to_dataframe,
+    to_merge_pose_layout,
 )
 from spyglass.position.v2.video import VidFileGroup
 from spyglass.settings import pose_output_dir
@@ -906,8 +907,11 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         Returns
         -------
         pd.DataFrame
-            Pose data with MultiIndex columns [bodypart, coords] where coords
-            are [x, y, likelihood].  x and y units are **centimetres**
+            Pose data with MultiIndex columns ``(scorer, bodyparts,
+            coords)`` where coords are [x, y, likelihood], or [x, y, z,
+            likelihood] for a 3-D entry. ``PoseV2.fetch_pose_dataframe``
+            drops the scorer level, which is what the merge table hands
+            back. x and y units are **centimetres**
             (converted from pixels using the camera's meters_per_pixel
             calibration during ``make()``).  Likelihood is dimensionless.
 
@@ -2954,12 +2958,22 @@ class PoseV2(SpyglassMixin, dj.Computed):
         Returns
         -------
         pd.DataFrame
-            MultiIndex DataFrame with (scorer, bodypart, coord) columns,
-            as produced by PoseEstim.fetch1_dataframe().
+            MultiIndex DataFrame with ``(bodyparts, coords)`` columns, each
+            body part carrying ``video_frame_ind``, ``x``, ``y`` and
+            ``likelihood``, or ``z`` after ``y`` for a 3-D entry.
+
+        Notes
+        -----
+        This is the layout ``PositionOutput.fetch_pose_dataframe`` promises for
+        every pipeline, not ``PoseEstim.fetch1_dataframe``'s own: a caller
+        holding a ``merge_id`` cannot know which pipeline wrote the entry.
+        :func:`~spyglass.position.v2.utils.pose_io.to_merge_pose_layout` does
+        the recast.
         """
         _ = self.ensure_single_entry()
         key = self.fetch1("KEY")
-        return (PoseEstim & key).fetch1_dataframe()
+        df = (PoseEstim & key).fetch1_dataframe()
+        return to_merge_pose_layout(df)
 
     def fetch_video_paths(self) -> list:
         """Return all valid video paths in the VidFileGroup.

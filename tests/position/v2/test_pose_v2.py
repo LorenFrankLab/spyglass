@@ -525,29 +525,204 @@ class TestPoseV2Integration:
         assert np.allclose(speed[3:9], np.sqrt(2.0))
 
 
+class TestMergeLayout:
+    """``fetch_pose_dataframe`` answers in the layout the merge table promises.
+
+    ``PositionOutput.fetch_pose_dataframe`` is pipeline-agnostic: the caller
+    holds a ``merge_id`` and cannot know which pipeline wrote the entry, so
+    every part must answer in one shape. ``DLCPosV1`` sets it -- two column
+    levels, body part first, ``video_frame_ind`` beside ``x``/``y``/
+    ``likelihood``. ``PoseV2`` returned ``PoseEstim``'s three levels with the
+    scorer first, so ``behavior/v1/core.py`` read the scorer name as the whole
+    body-part list.
+    """
+
+    @staticmethod
+    def _nwb_with_two_bodyparts(n=4):
+        """A real ndx-pose NWB, so the frame comes out of the read path."""
+        from datetime import datetime, timezone
+
+        import ndx_pose
+        from pynwb import NWBFile, ProcessingModule
+
+        timestamps = 1687474800.0 + np.arange(n) / 30.0
+        series = [
+            ndx_pose.PoseEstimationSeries(
+                name=f"{bodypart}_pose",
+                data=np.column_stack(
+                    [np.full(n, x_val), np.full(n, x_val + 1.0)]
+                ),
+                timestamps=timestamps,
+                confidence=np.full(n, 0.9),
+                unit="cm",
+                reference_frame="image",
+            )
+            for bodypart, x_val in (("greenLED", 10.0), ("redLED_C", 20.0))
+        ]
+        pose_est = ndx_pose.PoseEstimation(
+            name="PoseEstimation",
+            pose_estimation_series=series,
+            description="merge-layout test",
+            source_software="DLC",
+        )
+        behavior = ProcessingModule(name="behavior", description="test")
+        behavior.add(pose_est)
+        nwbf = NWBFile(
+            session_description="test",
+            identifier="merge-layout",
+            session_start_time=datetime.now(timezone.utc),
+        )
+        nwbf.add_processing_module(behavior)
+        return nwbf, timestamps
+
+    def _fetch(self, PoseV2, pose_v2_row, n=4):
+        """Run the real accessor against the real stored row.
+
+        Only the HDF5 read is stood in for, and the stand-in is a genuine
+        ``NWBFile`` holding genuine ``ndx_pose`` objects -- the row, the
+        restriction onto ``PoseEstim``, ``fetch1_dataframe`` and the recast
+        are all the production path.
+        """
+        nwbf, timestamps = self._nwb_with_two_bodyparts(n)
+        key = {k: pose_v2_row[k] for k in PoseV2.primary_key}
+        with patch(
+            "spyglass.position.v2.estim.get_nwb_file", return_value=nwbf
+        ):
+            df = (PoseV2() & key).fetch_pose_dataframe()
+        return df, timestamps
+
+    def test_the_bodypart_comes_first(self, PoseV2, pose_v2_row):
+        """Two levels, body part first -- what consumers read as level 0."""
+        df, _ = self._fetch(PoseV2, pose_v2_row)
+
+        assert df.columns.nlevels == 2
+        assert list(df.columns.get_level_values(0).unique()) == [
+            "greenLED",
+            "redLED_C",
+        ]
+
+    def test_each_bodypart_carries_the_v1_columns(self, PoseV2, pose_v2_row):
+        """``DLCPoseEstimation.BodyPart``'s COLUMNS, in its order."""
+        df, _ = self._fetch(PoseV2, pose_v2_row)
+
+        for bodypart in ("greenLED", "redLED_C"):
+            assert list(df[bodypart].columns) == [
+                "video_frame_ind",
+                "x",
+                "y",
+                "likelihood",
+            ]
+
+    def test_a_bodypart_list_selects(self, PoseV2, pose_v2_row):
+        """``behavior/v1/core.py`` raised ``KeyError`` on this line."""
+        df, _ = self._fetch(PoseV2, pose_v2_row)
+
+        selected = df[["greenLED", "redLED_C"]]
+
+        assert list(selected.columns.get_level_values(0).unique()) == [
+            "greenLED",
+            "redLED_C",
+        ]
+        np.testing.assert_array_equal(
+            selected["greenLED"]["x"].to_numpy(), np.full(4, 10.0)
+        )
+
+    def test_the_coordinates_survive_the_recast(self, PoseV2, pose_v2_row):
+        """Reshaping columns must not move the data under them."""
+        df, timestamps = self._fetch(PoseV2, pose_v2_row)
+
+        np.testing.assert_array_equal(
+            df["redLED_C"]["x"].to_numpy(), np.full(4, 20.0)
+        )
+        np.testing.assert_array_equal(
+            df["redLED_C"]["y"].to_numpy(), np.full(4, 21.0)
+        )
+        np.testing.assert_array_equal(
+            df["greenLED"]["likelihood"].to_numpy(), np.full(4, 0.9)
+        )
+        np.testing.assert_array_equal(df.index.to_numpy(), timestamps)
+        assert df.index.name == "time"
+
+    def test_video_frame_ind_is_the_row_number(self, PoseV2, pose_v2_row):
+        """V2 stores no frame index; one pose row per video timestamp."""
+        df, _ = self._fetch(PoseV2, pose_v2_row, n=6)
+
+        np.testing.assert_array_equal(
+            df["greenLED"]["video_frame_ind"].to_numpy(), np.arange(6)
+        )
+
+    def test_a_3d_entry_keeps_its_z(self, PoseV2, pose_v2_row):
+        """A 3-D entry carries ``z``; ``["x", "y"]`` still selects."""
+        from datetime import datetime, timezone
+
+        import ndx_pose
+        from pynwb import NWBFile, ProcessingModule
+
+        n = 4
+        series = ndx_pose.PoseEstimationSeries(
+            name="greenLED_pose",
+            data=np.column_stack(
+                [np.full(n, 1.0), np.full(n, 2.0), np.full(n, 3.0)]
+            ),
+            timestamps=1687474800.0 + np.arange(n) / 30.0,
+            confidence=np.full(n, 0.9),
+            unit="cm",
+            reference_frame="image",
+        )
+        behavior = ProcessingModule(name="behavior", description="test")
+        behavior.add(
+            ndx_pose.PoseEstimation(
+                name="PoseEstimation_3d",
+                pose_estimation_series=[series],
+                description="3-D merge-layout test",
+                source_software="DLC",
+            )
+        )
+        nwbf = NWBFile(
+            session_description="test",
+            identifier="merge-layout-3d",
+            session_start_time=datetime.now(timezone.utc),
+        )
+        nwbf.add_processing_module(behavior)
+
+        key = {k: pose_v2_row[k] for k in PoseV2.primary_key}
+        with patch(
+            "spyglass.position.v2.estim.get_nwb_file", return_value=nwbf
+        ):
+            df = (PoseV2() & key).fetch_pose_dataframe()
+
+        assert list(df["greenLED"].columns) == [
+            "video_frame_ind",
+            "x",
+            "y",
+            "z",
+            "likelihood",
+        ]
+        np.testing.assert_array_equal(
+            df["greenLED"][["x", "y"]].to_numpy(),
+            np.column_stack([np.full(n, 1.0), np.full(n, 2.0)]),
+        )
+        np.testing.assert_array_equal(
+            df["greenLED"]["z"].to_numpy(), np.full(n, 3.0)
+        )
+
+    def test_the_formatter_reads_x_y_and_likelihood(self, PoseV2, pose_v2_row):
+        """``format_dataset_for_moseq`` indexes each part this way."""
+        df, _ = self._fetch(PoseV2, pose_v2_row)
+
+        part = df["greenLED"]
+
+        np.testing.assert_array_equal(
+            part[["x", "y"]].to_numpy(),
+            np.column_stack([np.full(4, 10.0), np.full(4, 11.0)]),
+        )
+        np.testing.assert_array_equal(
+            part["likelihood"].to_numpy(), np.full(4, 0.9)
+        )
+
+
 class TestFetchMethods:
     """Test PoseV2's fetch_pose_dataframe and video-path accessors."""
-
-    def test_fetch_pose_dataframe_delegates_to_pose_estim(
-        self, pose_v2_instance
-    ):
-        """fetch_pose_dataframe() returns PoseEstim.fetch1_dataframe() result."""
-        key = {"model_id": "m1", "vid_group_id": "g1"}
-        mock_df = pd.DataFrame({"x": [1.0, 2.0]})
-
-        with (
-            patch.object(pose_v2_instance, "ensure_single_entry"),
-            patch.object(pose_v2_instance, "fetch1", return_value=key),
-            patch("spyglass.position.v2.estim.PoseEstim") as mock_pe,
-        ):
-            mock_restricted = MagicMock()
-            mock_restricted.fetch1_dataframe.return_value = mock_df
-            mock_pe.__and__.return_value = mock_restricted
-
-            result = pose_v2_instance.fetch_pose_dataframe()
-
-        assert result is mock_df
-        mock_restricted.fetch1_dataframe.assert_called_once()
 
     def test_fetch_video_paths_returns_all_valid(
         self, pose_v2_instance, tmp_path
