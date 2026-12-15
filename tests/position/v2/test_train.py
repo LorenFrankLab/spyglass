@@ -270,9 +270,9 @@ class TestModelParams:
                 with patch("spyglass.position.v2.train.super") as mock_super:
                     mock_super.return_value.insert1 = MagicMock()
 
-                    # Mock key_hash for consistent results
                     with patch(
-                        "datajoint.hash.key_hash", return_value="test_hash"
+                        "spyglass.position.v2.train.hash_params",
+                        return_value="test_hash",
                     ):
                         # Mock the strategy pattern to verify it's called
                         with patch(

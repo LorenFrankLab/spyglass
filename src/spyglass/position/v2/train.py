@@ -21,7 +21,11 @@ from spyglass.position.utils.path_helpers import (
     resolve_model_path,
     to_stored_path,
 )
-from spyglass.position.utils.protocols import ModelMetadata, default_pk_name
+from spyglass.position.utils.protocols import (
+    ModelMetadata,
+    default_pk_name,
+    hash_params,
+)
 from spyglass.position.utils.tool_strategies import ToolStrategyFactory
 from spyglass.position.utils.yaml_io import load_yaml
 from spyglass.position.v2.utils import model as mdl
@@ -747,7 +751,7 @@ class ModelParams(SpyglassMixin, dj.Lookup):
         str
             Hash over both.
         """
-        return dj.hash.key_hash({"params": params, "skeleton_id": skeleton_id})
+        return hash_params({"params": params, "skeleton_id": skeleton_id})
 
     # A loop, not a comprehension: a comprehension body runs in its own scope
     # and cannot see `get_params_hash`, which is called here at class-creation

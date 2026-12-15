@@ -12,6 +12,30 @@ from pathlib import Path
 from typing import Dict, List, Optional, Union
 
 
+def hash_params(params: dict = None) -> str:
+    """Hash a parameter dict over its keys as well as its values.
+
+    Parameters
+    ----------
+    params : dict, optional
+        Parameters to hash. Defaults to ``{}``. Nested dicts are included.
+
+    Returns
+    -------
+    str
+        32-character hex digest, stable across key insertion order.
+
+    Notes
+    -----
+    ``datajoint.hash.key_hash`` digests only ``str(value)``, so
+    ``{"batch_size": 8}`` and ``{"gpu_count": 8}`` share a digest while
+    ``{"a": 1, "b": 2}`` and ``{"b": 2, "a": 1}`` do not. Both matter where
+    a digest backs a ``unique index`` on a parameter set.
+    """
+    raw = json.dumps(params or {}, sort_keys=True, default=str)
+    return hashlib.md5(raw.encode()).hexdigest()
+
+
 def default_pk_name(
     prefix: str,
     params: dict = None,
@@ -35,10 +59,7 @@ def default_pk_name(
         Append the hash component when True (default).
     """
     when = datetime.now(timezone.utc)
-    h = ""
-    if include_hash:
-        raw = json.dumps(params or {}, sort_keys=True, default=str)
-        h = "-" + hashlib.md5(raw.encode()).hexdigest()[:8]
+    h = "-" + hash_params(params)[:8] if include_hash else ""
     return f"{prefix}-{when:%Y%m%d}{h}"[:limit]
 
 

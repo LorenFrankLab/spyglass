@@ -464,7 +464,6 @@ class TestPoseEstimParams:
         with (
             patch.object(PoseEstimParams, "insert1"),
             patch.object(PoseEstimParams, "_info_msg"),
-            patch("datajoint.hash.key_hash", return_value="testhash123"),
             patch.object(
                 PoseEstimParams.__class__,
                 "__and__",
@@ -487,7 +486,6 @@ class TestPoseEstimParams:
         with (
             patch.object(PoseEstimParams, "insert1"),
             patch.object(PoseEstimParams, "_info_msg"),
-            patch("datajoint.hash.key_hash", return_value="testhash123"),
             patch.object(
                 PoseEstimParams.__class__,
                 "__and__",
@@ -515,7 +513,6 @@ class TestPoseEstimParams:
         existing_mock.fetch1.return_value = existing_key
 
         with (
-            patch("datajoint.hash.key_hash", return_value="existinghash"),
             patch.object(
                 PoseEstimParams, "__call__", return_value=PoseEstimParams()
             ),
@@ -529,6 +526,42 @@ class TestPoseEstimParams:
 
             # Should return existing key without insertion
             assert result == existing_key
+
+    def test_params_differing_only_in_key_name_both_insert(
+        self, PoseEstimParams
+    ):
+        """Param sets differing only in key name get different hashes."""
+        ids = ["pep-key-a", "pep-key-b"]
+        try:
+            first = PoseEstimParams.insert_params(
+                {"batch_size": 8}, params_id=ids[0]
+            )
+            second = PoseEstimParams.insert_params(
+                {"gpu_count": 8}, params_id=ids[1]
+            )
+            assert first["pose_estim_params_id"] == ids[0]
+            assert second["pose_estim_params_id"] == ids[1]
+        finally:
+            (
+                PoseEstimParams() & [{"pose_estim_params_id": i} for i in ids]
+            ).super_delete(warn=False, safemode=False)
+
+    def test_params_dedup_ignores_nested_key_order(self, PoseEstimParams):
+        """Equal params differing in nested key order resolve to one entry."""
+        ids = ["pep-ord-a", "pep-ord-b"]
+        try:
+            first = PoseEstimParams.insert_params(
+                {"orient": {"alpha": 1, "beta": 2}}, params_id=ids[0]
+            )
+            second = PoseEstimParams.insert_params(
+                {"orient": {"beta": 2, "alpha": 1}}, params_id=ids[1]
+            )
+            assert second == first
+            assert not (PoseEstimParams() & {"pose_estim_params_id": ids[1]})
+        finally:
+            (
+                PoseEstimParams() & [{"pose_estim_params_id": i} for i in ids]
+            ).super_delete(warn=False, safemode=False)
 
 
 class TestCanonicalizePoseColumns:

@@ -46,7 +46,10 @@ from spyglass.position.utils.validation import (
     validate_smoothing_params,
 )
 from spyglass.position.utils.path_helpers import resolve_model_path
-from spyglass.position.utils.protocols import default_pk_name
+from spyglass.position.utils.protocols import (
+    default_pk_name,
+    hash_params,
+)
 from spyglass.position.v2.train import (
     BodyPart,
     Model,
@@ -120,7 +123,7 @@ class PoseEstimParams(SpyglassMixin, dj.Lookup):
         (
             "default",
             default_params,
-            dj.hash.key_hash(default_params),
+            hash_params(default_params),
         ),
     ]
 
@@ -150,7 +153,7 @@ class PoseEstimParams(SpyglassMixin, dj.Lookup):
         dict
             Key with pose_estim_params_id
         """
-        params_hash = dj.hash.key_hash(params)
+        params_hash = hash_params(params)
 
         # Check if params already exist by hash
         existing = cls() & {"params_hash": params_hash}
