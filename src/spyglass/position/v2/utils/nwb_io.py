@@ -324,8 +324,8 @@ class PoseInferenceRunner(BaseMixin):
             ToolStrategyFactory,
         )
 
-        aliases = ToolStrategyFactory.create_strategy("DLC")
-        kwargs = aliases.append_aliases(kwargs)
+        strategy = ToolStrategyFactory.create_strategy("DLC")
+        kwargs = strategy.append_aliases(kwargs)
 
         dlc_params = [
             "videotype",
@@ -338,7 +338,7 @@ class PoseInferenceRunner(BaseMixin):
             "cropping",
         ]
         known = set(dlc_params) | {"gputouse"}
-        for primary, spellings in aliases.get_parameter_aliases().items():
+        for primary, spellings in strategy.get_parameter_aliases().items():
             if primary in known:
                 known.update(spellings)
         unknown = sorted(set(kwargs) - known)
@@ -382,7 +382,8 @@ class PoseInferenceRunner(BaseMixin):
                 suppress_print_from_package(),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
-                analyze_videos(**analyze_params)
+                # The return value is the scorer naming this run's output
+                scorer = analyze_videos(**analyze_params)
         except (
             RuntimeError,
             OSError,
@@ -411,7 +412,9 @@ class PoseInferenceRunner(BaseMixin):
         for vid_path in videos:
             vid_path = Path(vid_path)
             output_dir = output_folder if output_folder else vid_path.parent
-            output_files = list(output_dir.glob(f"{vid_path.stem}DLC_*.h5"))
+            output_files = strategy.resolve_analyzed_file(
+                output_dir, vid_path.stem, scorer
+            )
             if output_files:
                 latest_output = max(
                     output_files, key=lambda p: p.stat().st_mtime

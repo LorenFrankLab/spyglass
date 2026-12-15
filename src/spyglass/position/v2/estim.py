@@ -1172,7 +1172,11 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         output_files = [
             f
             for f in self._find_output_files(
-                tool, video_paths, output_dir, output_file_info
+                tool,
+                video_paths,
+                output_dir,
+                output_file_info,
+                fetched["model_info"],
             )
             if f is not None
         ]
@@ -1283,6 +1287,7 @@ class PoseEstim(SpyglassMixin, dj.Computed):
         video_paths: list,
         output_dir: str,
         output_file_info: Union[str, list, None] = None,
+        model_info: dict = None,
     ) -> list:
         """Find output files using tool-specific strategy pattern.
 
@@ -1296,6 +1301,9 @@ class PoseEstim(SpyglassMixin, dj.Computed):
             User-specified output directory (may be empty)
         output_file_info : Union[str, list, None]
             Output from run_inference (actual paths created)
+        model_info : dict, optional
+            ``Model`` row folded with its ``ModelParams`` fields, which names
+            the scorer a load-mode lookup matches on.
 
         Returns
         -------
@@ -1320,6 +1328,7 @@ class PoseEstim(SpyglassMixin, dj.Computed):
             video_paths=video_paths,
             output_dir=output_dir,
             output_file_info=output_file_info,
+            model_info=model_info,
         )
 
     def _load_pose_data(
@@ -1835,6 +1844,7 @@ class PoseEstim(SpyglassMixin, dj.Computed):
                     [cam_video_path] if cam_video_path else [],
                     output_dir,
                     cam_output_info,
+                    model_info,
                 )
                 if f is not None
             ]

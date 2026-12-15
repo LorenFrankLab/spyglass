@@ -169,6 +169,7 @@ class PoseToolStrategy(ABC):
         video_paths: list,
         output_dir: str = "",
         output_file_info: Any = None,
+        model_info: dict = None,
     ) -> list:
         """Find tool output files using tool-specific naming patterns.
 
@@ -180,6 +181,9 @@ class PoseToolStrategy(ABC):
             User-specified output directory (may be empty)
         output_file_info : Any, optional
             Direct output from inference run (paths or metadata)
+        model_info : dict, optional
+            ``Model`` row of the model that wrote the outputs, for a tool
+            that names its files after the network.
 
         Returns
         -------

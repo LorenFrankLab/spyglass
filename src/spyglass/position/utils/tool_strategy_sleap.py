@@ -775,6 +775,7 @@ class SLEAPStrategy(PoseToolStrategy):
         video_paths: list,
         output_dir: str = "",
         output_file_info: Any = None,
+        model_info: dict = None,
     ) -> list:
         """Find SLEAP output files in output_dir.
 
@@ -783,6 +784,8 @@ class SLEAPStrategy(PoseToolStrategy):
         Mirrors the structure of DLCStrategy.find_output_files().
 
         Returns one entry per video, ``None`` where a video has no output.
+        SLEAP names its output after the video alone, so *model_info* is
+        unused here.
         """
         if output_file_info:
             if isinstance(output_file_info, str):

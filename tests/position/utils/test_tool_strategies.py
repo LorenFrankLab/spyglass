@@ -251,7 +251,7 @@ class TestToolStrategyFactory:
         assert strategy.supports_training is True
         assert strategy.get_output_file_patterns() == {
             "primary": "{video_stem}DLC_*.h5",
-            "fallback": "*.h5",
+            "fallback": "{video_stem}*.h5",
         }
 
     def test_get_sleap_strategy(self, factory, SLEAPStrategy):
@@ -512,10 +512,9 @@ class TestOutputPositionalAlignment:
         assert found == [None]
 
     def test_dlc_gap_is_a_none_placeholder(self, DLCStrategy, tmp_path):
+        """A video without output holds a place; a sibling's file is not it."""
         out = tmp_path / "out"
         out.mkdir()
-        # The DLC fallback pattern is "*.h5", so an unrelated h5 in the
-        # directory would fill a gap. Keep only vid1's own output.
         self._write(out, ["vid1DLC_resnet50.h5"])
         videos = [str(tmp_path / f"vid{i}.mp4") for i in (1, 2)]
 
@@ -523,10 +522,7 @@ class TestOutputPositionalAlignment:
 
         assert len(found) == len(videos)
         assert Path(found[0]).name == "vid1DLC_resnet50.h5"
-        # vid2 has no own output, but the "*.h5" fallback finds vid1's file.
-        # That is pre-existing fallback behaviour; the point here is that the
-        # entry exists at index 1 rather than the list being length 1.
-        assert found[1] is not None
+        assert found[1] is None
 
     def test_dlc_empty_dir_is_none(self, DLCStrategy, tmp_path):
         out = tmp_path / "out"
@@ -536,6 +532,184 @@ class TestOutputPositionalAlignment:
         found = DLCStrategy().find_output_files(videos, output_dir=str(out))
 
         assert found == [None, None]
+
+
+class TestDlcOutputResolution:
+    """DLC names each output file after the model that wrote it."""
+
+    SCORER = "DLC_resnet50_thisrunNov1shuffle1_200"
+    FOREIGN = "DLC_resnet50_othermodelNov1shuffle3_200"
+
+    @pytest.fixture
+    def strategy(self, DLCStrategy):
+        return DLCStrategy()
+
+    @staticmethod
+    def _plant(out_dir, names):
+        """Create `vid<name>.h5` files in mtime order, oldest first."""
+        import os
+
+        for i, name in enumerate(names):
+            f = out_dir / f"vid{name}.h5"
+            f.write_text("x")
+            os.utime(f, (1_600_000_000 + i, 1_600_000_000 + i))
+
+    def test_scorer_wins_over_a_newer_foreign_output(
+        self, strategy, tmp_path, skip_if_no_dlc
+    ):
+        """The scorer's own file is returned, not the newest one."""
+        self._plant(tmp_path, [self.SCORER, self.FOREIGN])
+
+        got = strategy.resolve_analyzed_file(tmp_path, "vid", self.SCORER)
+
+        assert [f.name for f in got] == [f"vid{self.SCORER}.h5"]
+
+    def test_a_skeleton_file_is_not_pose_output(
+        self, strategy, tmp_path, skip_if_no_dlc
+    ):
+        """`_skeleton.h5` holds bone lengths, so it is not a candidate."""
+        self._plant(tmp_path, [f"{self.SCORER}_skeleton"])
+
+        got = strategy.resolve_analyzed_file(tmp_path, "vid", self.SCORER)
+
+        assert got == []
+
+    def test_a_filtered_file_stays_a_candidate(
+        self, strategy, tmp_path, skip_if_no_dlc
+    ):
+        """Filtered output holds the same table, so it still resolves."""
+        self._plant(tmp_path, [f"{self.SCORER}_filtered"])
+
+        got = strategy.resolve_analyzed_file(tmp_path, "vid", self.SCORER)
+
+        assert [f.name for f in got] == [f"vid{self.SCORER}_filtered.h5"]
+
+    def test_a_tracklet_file_is_not_pose_output(
+        self, strategy, tmp_path, skip_if_no_dlc
+    ):
+        """A multi-animal tracker file is a different product."""
+        self._plant(tmp_path, [f"{self.SCORER}_el"])
+
+        got = strategy.resolve_analyzed_file(tmp_path, "vid", self.SCORER)
+
+        assert got == []
+
+    def test_legacy_deepcut_naming_resolves(
+        self, strategy, tmp_path, skip_if_no_dlc
+    ):
+        """A pre-2.1 project writes `DeepCut` where 3.x writes `DLC`."""
+        legacy = self.SCORER.replace("DLC", "DeepCut")
+        self._plant(tmp_path, [legacy])
+
+        got = strategy.resolve_analyzed_file(tmp_path, "vid", self.SCORER)
+
+        assert [f.name for f in got] == [f"vid{legacy}.h5"]
+
+    def test_without_a_scorer_every_dlc_output_is_a_candidate(
+        self, strategy, tmp_path
+    ):
+        """With no scorer to match, the caller chooses among all of them."""
+        self._plant(tmp_path, [self.SCORER, self.FOREIGN])
+
+        got = strategy.resolve_analyzed_file(tmp_path, "vid", None)
+
+        assert {f.name for f in got} == {
+            f"vid{self.SCORER}.h5",
+            f"vid{self.FOREIGN}.h5",
+        }
+
+    def test_absent_scorer_warns_before_falling_back(
+        self, strategy, tmp_path, caplog, skip_if_no_dlc
+    ):
+        """A scorer with no file of its own warns, naming the scorer."""
+        self._plant(tmp_path, [self.FOREIGN])
+
+        with caplog.at_level("WARNING", logger="spyglass"):
+            got = strategy.resolve_analyzed_file(tmp_path, "vid", self.SCORER)
+
+        assert [f.name for f in got] == [f"vid{self.FOREIGN}.h5"]
+        assert self.SCORER in caplog.text
+        assert "another model" in caplog.text
+
+    def test_empty_directory_yields_no_candidates(self, strategy, tmp_path):
+        self._plant(tmp_path, [])
+
+        assert (
+            strategy.resolve_analyzed_file(tmp_path, "vid", self.SCORER) == []
+        )
+
+    def test_load_mode_narrows_to_the_models_scorer(
+        self, strategy, tmp_path, monkeypatch, skip_if_no_dlc
+    ):
+        """In load mode the Model row names the scorer."""
+        out = tmp_path / "out"
+        out.mkdir()
+        self._plant(out, [self.SCORER, self.FOREIGN])
+        scorer = self.SCORER
+        monkeypatch.setattr(
+            type(strategy),
+            "scorer_for_model",
+            lambda _self, _info: scorer,
+        )
+
+        found = strategy.find_output_files(
+            [str(tmp_path / "vid.mp4")],
+            output_dir=str(out),
+            model_info={"model_path": "unused", "shuffle": 1},
+        )
+
+        assert [Path(f).name for f in found] == [f"vid{self.SCORER}.h5"]
+
+    def test_a_lone_unnamed_file_is_accepted(self, strategy, tmp_path, caplog):
+        """A hand-renamed export is unambiguous when it stands alone."""
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / "hand_renamed.h5").write_text("x")
+
+        with caplog.at_level("WARNING", logger="spyglass"):
+            found = strategy.find_output_files(
+                [str(tmp_path / "vid.mp4")], output_dir=str(out)
+            )
+
+        assert [Path(f).name for f in found] == ["hand_renamed.h5"]
+        assert "the only analysis file" in caplog.text
+
+    def test_two_unnamed_files_are_ambiguous(self, strategy, tmp_path):
+        """Nothing names either file, so neither is this video's output."""
+        out = tmp_path / "out"
+        out.mkdir()
+        for name in ("one.h5", "two.h5"):
+            (out / name).write_text("x")
+
+        found = strategy.find_output_files(
+            [str(tmp_path / "vid.mp4")], output_dir=str(out)
+        )
+
+        assert found == [None]
+
+    def test_a_skeleton_file_is_not_a_lone_output(self, strategy, tmp_path):
+        """The last resort excludes what the named lookups exclude."""
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / f"vid{self.SCORER}_skeleton.h5").write_text("x")
+
+        found = strategy.find_output_files(
+            [str(tmp_path / "vid.mp4")], output_dir=str(out)
+        )
+
+        assert found == [None]
+
+    def test_zoo_model_names_no_scorer(self, strategy):
+        """A zoo checkpoint has no project, so no scorer can be derived."""
+        assert (
+            strategy.scorer_for_model(
+                {"superanimal_name": "superanimal_topviewmouse"}
+            )
+            is None
+        )
+
+    def test_no_model_info_names_no_scorer(self, strategy):
+        assert strategy.scorer_for_model(None) is None
 
 
 class TestSleapEpochBudget:

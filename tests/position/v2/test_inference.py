@@ -1068,3 +1068,104 @@ class TestNetworkIdentifiersComeFromModel:
             snapshotindex=4,
         )
         assert capture_analyze["snapshot_index"] == 4
+
+
+class TestOutputFileBelongsToThisRun:
+    """`analyze_videos` names its output with the scorer it returns."""
+
+    SCORER = "DLC_resnet50_thisrunNov1shuffle1_200"
+    FOREIGN = "DLC_resnet50_othermodelNov1shuffle3_200"
+
+    @pytest.fixture
+    def runner(self, pv2_estim):
+        from spyglass.position.v2.utils.nwb_io import PoseInferenceRunner
+
+        return PoseInferenceRunner()
+
+    def _analyze_writing(self, monkeypatch, scorers, returns):
+        """Patch `analyze_videos` to write *scorers*, newest last."""
+        import os
+        import time
+
+        import deeplabcut
+
+        seen = {}
+
+        def _fake(**kwargs):
+            seen.update(kwargs)
+            video = Path(kwargs["videos"][0])
+            dest = Path(kwargs.get("destfolder") or video.parent)
+            for i, scorer in enumerate(scorers):
+                f = dest / f"{video.stem}{scorer}.h5"
+                f.write_text("mock")
+                os.utime(f, (time.time() + i, time.time() + i))
+            return returns
+
+        monkeypatch.setattr(deeplabcut, "analyze_videos", _fake)
+        return seen
+
+    def _model_info(self, dlc_project_config):
+        return {
+            "model_id": "mdl-test",
+            "model_path": str(dlc_project_config),
+            "shuffle": 1,
+            "trainingsetindex": 0,
+            "model_prefix": "",
+        }
+
+    def test_scorer_wins_over_a_newer_foreign_output(
+        self,
+        runner,
+        monkeypatch,
+        dlc_project_config,
+        mock_video_file,
+        tmp_path,
+        skip_if_no_dlc,
+    ):
+        """A newer file from another model does not displace this run's."""
+        seen = self._analyze_writing(
+            monkeypatch, (self.SCORER, self.FOREIGN), self.SCORER
+        )
+
+        out = runner.run_dlc_inference(
+            self._model_info(dlc_project_config),
+            str(mock_video_file),
+            destfolder=str(tmp_path),
+        )
+
+        stem = Path(seen["videos"][0]).stem
+        assert Path(out).name == f"{stem}{self.SCORER}.h5"
+
+    def test_output_resolves_when_no_scorer_is_returned(
+        self,
+        runner,
+        monkeypatch,
+        dlc_project_config,
+        mock_video_file,
+        tmp_path,
+        skip_if_no_dlc,
+    ):
+        """A DLC that names no scorer still yields the run's own output."""
+        seen = self._analyze_writing(monkeypatch, (self.SCORER,), None)
+
+        out = runner.run_dlc_inference(
+            self._model_info(dlc_project_config),
+            str(mock_video_file),
+            destfolder=str(tmp_path),
+        )
+
+        stem = Path(seen["videos"][0]).stem
+        assert Path(out).name == f"{stem}{self.SCORER}.h5"
+
+    def test_project_without_a_snapshot_names_no_scorer(
+        self, dlc_project_config, skip_if_no_dlc
+    ):
+        """`scorer_for_model` yields None where DLC finds no snapshot."""
+        from spyglass.position.utils.tool_strategies import ToolStrategyFactory
+
+        strategy = ToolStrategyFactory.create_strategy("DLC")
+
+        assert (
+            strategy.scorer_for_model(self._model_info(dlc_project_config))
+            is None
+        )
