@@ -911,6 +911,125 @@ class TestInsertFromVideoFile:
         }
 
 
+class TestRequeuingAnExistingTask:
+    """A second queue of one task either matches the stored row or diverges.
+
+    A divergence goes to ``accept_divergence``, which declines without
+    prompting in test mode, so these assert the declined path.
+    """
+
+    PK = ("model_id", "vid_group_id", "pose_estim_params_id")
+
+    def _queue(self, tbl, model_id, vid_group_id, **kwargs):
+        return tbl.insert_estimation_task(
+            {
+                "model_id": model_id,
+                "vid_group_id": vid_group_id,
+                "pose_estim_params_id": "default",
+            },
+            **kwargs,
+        )
+
+    def test_the_returned_key_is_the_primary_key_alone(
+        self, PoseEstimSelection, stub_model, single_session_group
+    ):
+        """``task_mode`` is a secondary attribute and does not ride the key."""
+        tbl = PoseEstimSelection()
+        key = self._queue(
+            tbl,
+            stub_model["model_id"],
+            single_session_group,
+            task_mode="load",
+            output_dir="",
+        )
+
+        assert set(key) == set(self.PK)
+        (tbl & key).super_delete(warn=False, safemode=False)
+
+    def test_a_differing_mode_raises_instead_of_being_dropped(
+        self, PoseEstimSelection, stub_model, single_session_group
+    ):
+        """Re-queuing as ``trigger`` over a stored ``load`` row is refused.
+
+        Refused because ``accept_divergence`` declines without prompting under
+        test mode. Interactively the user may instead accept the stored
+        ``load``, which is the branch no test covers.
+        """
+        tbl = PoseEstimSelection()
+        key = self._queue(
+            tbl,
+            stub_model["model_id"],
+            single_session_group,
+            task_mode="load",
+            output_dir="",
+        )
+
+        with pytest.raises(ValueError) as exc:
+            self._queue(
+                tbl,
+                stub_model["model_id"],
+                single_session_group,
+                task_mode="trigger",
+                output_dir="",
+            )
+
+        msg = str(exc.value)
+        assert "its task_mode is 'load', not the requested 'trigger'" in msg
+        assert "Delete the row" in msg
+        # The stored row is untouched, which is the point of raising.
+        assert (tbl & key).fetch1("task_mode") == "load"
+
+        (tbl & key).super_delete(warn=False, safemode=False)
+
+    def test_a_differing_output_dir_raises(
+        self, PoseEstimSelection, stub_model, single_session_group, tmp_path
+    ):
+        """``output_dir`` is compared too, not only ``task_mode``."""
+        tbl = PoseEstimSelection()
+        key = self._queue(
+            tbl,
+            stub_model["model_id"],
+            single_session_group,
+            task_mode="load",
+            output_dir=str(tmp_path / "first"),
+        )
+
+        with pytest.raises(ValueError, match="output_dir is"):
+            self._queue(
+                tbl,
+                stub_model["model_id"],
+                single_session_group,
+                task_mode="load",
+                output_dir=str(tmp_path / "second"),
+            )
+
+        (tbl & key).super_delete(warn=False, safemode=False)
+
+    def test_an_identical_request_is_accepted(
+        self, PoseEstimSelection, stub_model, single_session_group
+    ):
+        """Queuing the same task twice stays idempotent."""
+        tbl = PoseEstimSelection()
+        first = self._queue(
+            tbl,
+            stub_model["model_id"],
+            single_session_group,
+            task_mode="load",
+            output_dir="",
+        )
+        second = self._queue(
+            tbl,
+            stub_model["model_id"],
+            single_session_group,
+            task_mode="load",
+            output_dir="",
+        )
+
+        assert first == second
+        assert len(tbl & first) == 1
+        (tbl & first).super_delete(warn=False, safemode=False)
+
+
 class TestPoseEstimMakeValidation:
     """Tests for PoseEstim.make() fail-fast validation."""
 

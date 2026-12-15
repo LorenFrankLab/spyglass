@@ -79,6 +79,7 @@ from spyglass.position.v2.utils.pose_io import (
 from spyglass.position.v2.video import VidFileGroup
 from spyglass.settings import pose_output_dir
 from spyglass.utils import SpyglassMixin, logger
+from spyglass.utils.dj_helper_fn import accept_divergence
 from spyglass.utils.nwb_helper_fn import get_nwb_file
 
 # ----------------------------- Optional imports ------------------------------
@@ -320,12 +321,31 @@ class PoseEstimSelection(SpyglassMixin, dj.Manual):
         output_dir : str, optional
             Output directory. If None, inferred from model and video info
         skip_duplicates : bool, optional
-            Skip if entry already exists, by default True
+            Keep an existing row that already matches the request, by default
+            True. A row that *differs* prompts either way.
 
         Returns
         -------
         dict
-            The full key (for chaining into populate)
+            The primary key: ``model_id``, ``vid_group_id`` and
+            ``pose_estim_params_id``. ``task_mode`` is deliberately absent --
+            it is a secondary attribute, and returning it let a caller read
+            back a mode the stored row does not hold.
+
+        Raises
+        ------
+        ValueError
+            If a row for this key already exists with a different
+            ``task_mode`` or ``output_dir`` and the prompt to keep the stored
+            value is declined. In test mode ``accept_divergence`` declines
+            without prompting.
+
+        Notes
+        -----
+        A differing row goes through ``accept_divergence``, as a divergent
+        device or subject does, so keeping the stored row is a choice at the
+        prompt rather than a delete. Accepting leaves the row untouched: the
+        request is dropped, and populate runs what is stored.
         """
         # Resolve params to a PoseEstimParams entry
         if "pose_estim_params_id" not in key:
@@ -352,17 +372,42 @@ class PoseEstimSelection(SpyglassMixin, dj.Manual):
                 "VidFileGroup.create_from_files()."
             )
 
-        self.insert1(
-            {
-                **key,
-                "task_mode": task_mode,
-                "output_dir": str(output_dir),
-            },
-            skip_duplicates=skip_duplicates,
-        )
+        row = {
+            **key,
+            "task_mode": task_mode,
+            "output_dir": str(output_dir),
+        }
+        pk = {k: key[k] for k in self.primary_key}
+
+        existing = self & pk
+        if existing:
+            stored = existing.fetch1()
+            for field in ("task_mode", "output_dir"):
+                if stored[field] == row[field]:
+                    continue
+                if not accept_divergence(
+                    field,
+                    row[field],
+                    stored[field],
+                    self._test_mode,
+                    self.camel_name,
+                ):
+                    raise ValueError(
+                        f"A pose estimation task already exists for {pk} and "
+                        f"its {field} is {stored[field]!r}, not the requested "
+                        f"{row[field]!r}. The stored row is what populate "
+                        "would run, so the request would be lost. Delete the "
+                        "row and queue it again to change it."
+                    )
+            self._info_msg(
+                "Pose estimation task already queued; nothing to insert."
+            )
+            return pk
+
+        self.insert1(row, skip_duplicates=skip_duplicates)
 
         self._info_msg("Inserted entry into PoseEstimSelection")
-        return {**key, "task_mode": task_mode}
+        return pk
 
     def insert_from_videofile(
         self,
@@ -2929,15 +2974,33 @@ class PoseV2(SpyglassMixin, dj.Computed):
         Raises
         ------
         ValueError
-            If no valid video paths are found for this VidFileGroup.
+            If a ``VideoFile`` row in the group records no path, or if no
+            path in the group exists on disk.
+
+        Notes
+        -----
+        A row with no path is an unfinished registration, not a video the
+        group does not have. Dropping it silently shrinks the group, and the
+        count is what :meth:`fetch_video_path` reads to decide whether one
+        video answers for the entry.
         """
         _ = self.ensure_single_entry()
         vid_group_id = self.fetch1("vid_group_id")
         video_rows = (
             VidFileGroup.File & {"vid_group_id": vid_group_id}
         ) * VideoFile
-        paths = video_rows.fetch("path")
-        valid_paths = [p for p in paths if p and Path(p).exists()]
+        paths = list(video_rows.fetch("path"))
+
+        if any(not p for p in paths):
+            raise ValueError(
+                f"{sum(1 for p in paths if not p)} of {len(paths)} VideoFile "
+                f"rows in vid_group_id='{vid_group_id}' record no path. "
+                "Register the video files before using this entry; a row "
+                "with no path is an incomplete registration, and skipping it "
+                "would make the group look smaller than it is."
+            )
+
+        valid_paths = [p for p in paths if Path(p).exists()]
         if not valid_paths:
             raise ValueError(
                 f"No valid video paths found for vid_group_id='{vid_group_id}'."
@@ -2961,17 +3024,25 @@ class PoseV2(SpyglassMixin, dj.Computed):
         Raises
         ------
         ValueError
-            If the group holds no valid video path, or more than one.
+            If the group holds no valid video path, or holds more than one
+            video.
+
+        Notes
+        -----
+        The count is the group's ``VideoFile`` rows, taken before the
+        on-disk filter. Counting what survives that filter let a three-camera
+        group with one file on disk answer as though it held one video.
         """
-        valid_paths = self.fetch_video_paths()
-        if len(valid_paths) > 1:
-            vid_group_id = self.fetch1("vid_group_id")
+        vid_group_id = self.fetch1("vid_group_id")
+        n_videos = len(VidFileGroup.File & {"vid_group_id": vid_group_id})
+        if n_videos > 1:
             raise ValueError(
-                f"vid_group_id='{vid_group_id}' holds {len(valid_paths)} "
-                "videos, so there is no single video path to return. Call "
+                f"vid_group_id='{vid_group_id}' holds {n_videos} videos, so "
+                "there is no single video path to return. Call "
                 "fetch_video_paths() for a multi-camera group."
             )
-        return valid_paths[0]
+
+        return self.fetch_video_paths()[0]
 
     def make_video(
         self,

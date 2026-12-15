@@ -605,7 +605,9 @@ class TestFetchMethods:
         ):
             mock_rows = MagicMock()
             mock_rows.fetch.return_value = [str(vid)]
-            mock_vfg.File.__and__.return_value.__mul__.return_value = mock_rows
+            restricted = mock_vfg.File.__and__.return_value
+            restricted.__mul__.return_value = mock_rows
+            restricted.__len__.return_value = 1
 
             result = pose_v2_instance.fetch_video_path()
 
@@ -629,7 +631,9 @@ class TestFetchMethods:
         ):
             mock_rows = MagicMock()
             mock_rows.fetch.return_value = [str(vid1), str(vid2)]
-            mock_vfg.File.__and__.return_value.__mul__.return_value = mock_rows
+            restricted = mock_vfg.File.__and__.return_value
+            restricted.__mul__.return_value = mock_rows
+            restricted.__len__.return_value = 2
 
             with pytest.raises(ValueError) as excinfo:
                 pose_v2_instance.fetch_video_path()
@@ -638,6 +642,66 @@ class TestFetchMethods:
         assert "two_group" in message
         assert "2" in message
         assert "fetch_video_paths" in message
+
+    def test_a_camera_absent_from_disk_still_counts(
+        self, pose_v2_instance, tmp_path
+    ):
+        """Three registered videos, one on disk, is not a one-video group.
+
+        The count comes from the group's ``VideoFile`` rows. Counting the
+        paths that survive the on-disk filter let this group answer with
+        whichever camera happened to be present.
+        """
+        present = tmp_path / "cam0.mp4"
+        present.touch()
+        paths = [
+            str(present),
+            str(tmp_path / "cam1.mp4"),
+            str(tmp_path / "cam2.mp4"),
+        ]
+
+        with (
+            patch.object(pose_v2_instance, "ensure_single_entry"),
+            patch.object(pose_v2_instance, "fetch1", return_value="cam_group"),
+            patch("spyglass.position.v2.estim.VidFileGroup") as mock_vfg,
+            patch("spyglass.position.v2.estim.VideoFile"),
+        ):
+            mock_rows = MagicMock()
+            mock_rows.fetch.return_value = paths
+            restricted = mock_vfg.File.__and__.return_value
+            restricted.__mul__.return_value = mock_rows
+            restricted.__len__.return_value = 3
+
+            with pytest.raises(ValueError) as excinfo:
+                pose_v2_instance.fetch_video_path()
+
+        message = str(excinfo.value)
+        assert "holds 3 videos" in message
+        assert str(present) not in message  # not answered with the one found
+
+    def test_a_row_with_no_path_is_refused(self, pose_v2_instance, tmp_path):
+        """An unregistered video is a refusal, not a smaller group."""
+        present = tmp_path / "cam0.mp4"
+        present.touch()
+
+        with (
+            patch.object(pose_v2_instance, "ensure_single_entry"),
+            patch.object(pose_v2_instance, "fetch1", return_value="part_group"),
+            patch("spyglass.position.v2.estim.VidFileGroup") as mock_vfg,
+            patch("spyglass.position.v2.estim.VideoFile"),
+        ):
+            mock_rows = MagicMock()
+            mock_rows.fetch.return_value = [str(present), None, ""]
+            restricted = mock_vfg.File.__and__.return_value
+            restricted.__mul__.return_value = mock_rows
+            restricted.__len__.return_value = 3
+
+            with pytest.raises(ValueError) as excinfo:
+                pose_v2_instance.fetch_video_paths()
+
+        message = str(excinfo.value)
+        assert "2 of 3" in message
+        assert "part_group" in message
 
 
 class TestPositionOutputInsert:
