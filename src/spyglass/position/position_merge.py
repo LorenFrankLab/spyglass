@@ -13,8 +13,8 @@ Typical usage
 -------------
 ::
 
-    # After populating any upstream table, fetch position::
-    (PositionOutput & {"nwb_file_name": ..., "epoch": 1}).fetch1_dataframe()
+    # After populating any upstream table, fetch position
+    (PositionOutput & {"merge_id": merge_id}).fetch1_dataframe()
 """
 
 import datajoint as dj
