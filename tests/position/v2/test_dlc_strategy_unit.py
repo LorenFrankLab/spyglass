@@ -524,55 +524,32 @@ def test_two_pt_orientation_antiparallel():
     ), f"Expected π-radian difference between swapped orientations; got {diff}"
 
 
-def test_pose_params_default_orientation_convention():
-    """PoseParams.insert_default should use rear marker as bodypart1 (V1 convention)."""
-    from spyglass.position.v2.estim import PoseParams
-
-    # Call insert_default and capture the dict it would validate.
-    # dj.Table.insert1 is patched, which avoids needing a live DB.
-    captured = {}
-
-    def fake_insert1(self, key, **kwargs):
-        captured.update(key)
-
-    with patch("datajoint.Table.insert1", fake_insert1):
-        PoseParams().insert_default(skip_duplicates=True)
-
-    orient = captured.get("orient", {})
-    bp1 = orient.get("bodypart1", "")
-    bp2 = orient.get("bodypart2", "")
-
-    # V1 convention: bodypart1 is the rear/red marker, bodypart2 is the front/green marker.
-    assert (
-        "red" in bp1.lower()
-    ), f"PoseParams default bodypart1 should be the rear (red) marker; got '{bp1}'"
-    assert (
-        "green" in bp2.lower()
-    ), f"PoseParams default bodypart2 should be the front (green) marker; got '{bp2}'"
-
-
-def test_pose_params_no_smoothing_orientation_convention():
-    """PoseParams.insert_no_smoothing should also use rear-first (V1) convention."""
+@pytest.mark.parametrize(
+    "insert_name", ["insert_default", "insert_no_smoothing"]
+)
+def test_pose_params_orientation_matches_v1_default(insert_name):
+    """The 2-LED presets use the same body-part order as the V1 default."""
+    from spyglass.position.v1.position_dlc_orient import DLCOrientationParams
     from spyglass.position.v2.estim import PoseParams
 
     captured = {}
 
     def fake_insert1(self, key, **kwargs):
-        captured.update(key)
+        # V2 nests orientation under "orient"; V1 stores it as "params"
+        captured.update(key.get("params") or key)
 
     with patch("datajoint.Table.insert1", fake_insert1):
-        PoseParams().insert_no_smoothing(skip_duplicates=True)
+        getattr(PoseParams(), insert_name)(skip_duplicates=True)
+        v2_orient = dict(captured["orient"])
+        captured.clear()
+        DLCOrientationParams.insert_default(skip_duplicates=True)
+        v1_orient = dict(captured)
 
-    orient = captured.get("orient", {})
-    bp1 = orient.get("bodypart1", "")
-    bp2 = orient.get("bodypart2", "")
-
-    assert (
-        "red" in bp1.lower()
-    ), f"no_smoothing bodypart1 should be the rear (red) marker; got '{bp1}'"
-    assert (
-        "green" in bp2.lower()
-    ), f"no_smoothing bodypart2 should be the front (green) marker; got '{bp2}'"
+    for name in ("bodypart1", "bodypart2"):
+        assert v2_orient[name] == v1_orient[name], (
+            f"{insert_name} {name} is {v2_orient[name]!r}; "
+            f"the V1 default uses {v1_orient[name]!r}"
+        )
 
 
 def test_pose_params_default_has_velocity_smoothing():

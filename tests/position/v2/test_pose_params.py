@@ -17,8 +17,8 @@ class TestPoseParamsDefaults:
 
         # Check orientation params
         assert params["orient"]["method"] == "two_pt"
-        assert params["orient"]["bodypart1"] == "redLED_C"  # rear marker
-        assert params["orient"]["bodypart2"] == "greenLED"  # front marker
+        assert params["orient"]["bodypart1"] == "greenLED"  # front marker
+        assert params["orient"]["bodypart2"] == "redLED_C"  # rear marker
         assert params["orient"]["interpolate"] is True
         assert params["orient"]["smooth"] is True
 

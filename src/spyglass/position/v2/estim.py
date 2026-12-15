@@ -2094,21 +2094,21 @@ class PoseParams(SpyglassMixin, dj.Lookup):
         """Insert default parameter set for 2-LED tracking (green + red).
 
         This is the standard Frank Lab configuration with:
-        - Two-point orientation (redLED_C → greenLED)
+        - Two-point orientation (points from redLED_C to greenLED)
         - Two-point centroid (average of red and green)
         - Moving average smoothing with interpolation
 
-        bodypart1 is the rear (red) marker; bodypart2 is the front (green)
+        bodypart1 is the front (green) marker; bodypart2 is the rear (red)
         marker.  ``two_pt_orientation`` returns the angle of the vector from
-        point2 toward point1, so the resulting orientation points
-        front to back, matching V1's ``red_green_LED`` parameter set.
+        bodypart2 to bodypart1, so the orientation points from rear to front,
+        the same as the V1 ``DLCOrientationParams`` default.
         """
         default_params = {
             "pose_params_id": "default",
             "orient": {
                 "method": "two_pt",
-                "bodypart1": "redLED_C",
-                "bodypart2": "greenLED",
+                "bodypart1": "greenLED",
+                "bodypart2": "redLED_C",
                 "interpolate": True,
                 "smooth": True,
                 "smoothing_params": {
@@ -2136,6 +2136,10 @@ class PoseParams(SpyglassMixin, dj.Lookup):
                 },
                 "likelihood_thresh": 0.95,
                 "velocity_smoothing_std_dev": 0.1,  # 100ms
+                # Mask jumps and short valid islands, as V1's
+                # DLCSmoothInterpParams default does
+                "max_cm_between_pts": 20,
+                "num_inds_to_span": 20,
             },
         }
         cls.insert1(default_params, **kwargs)
@@ -2238,8 +2242,8 @@ class PoseParams(SpyglassMixin, dj.Lookup):
             "pose_params_id": "no_smoothing",
             "orient": {
                 "method": "two_pt",
-                "bodypart1": "redLED_C",
-                "bodypart2": "greenLED",
+                "bodypart1": "greenLED",
+                "bodypart2": "redLED_C",
                 "interpolate": False,
                 "smooth": False,
             },
