@@ -43,6 +43,16 @@ class PoseToolStrategy(ABC):
         return self.tool_name
 
     @property
+    def confidence_definition(self) -> str:
+        """What this tool's confidence numbers mean, for ndx-pose.
+
+        Written to each ``PoseEstimationSeries.confidence_definition``, which
+        is the only record of how to read the numbers beside it. Override
+        where the tool's scores are not a DLC-style likelihood.
+        """
+        return f"{self.source_software} confidence score"
+
+    @property
     @abstractmethod
     def supports_training(self) -> bool:
         """Whether this tool supports model training.
@@ -169,6 +179,7 @@ class PoseToolStrategy(ABC):
         video_paths: list,
         output_dir: str = "",
         output_file_info: Any = None,
+        model_info: dict = None,
     ) -> list:
         """Find tool output files using tool-specific naming patterns.
 
@@ -180,6 +191,9 @@ class PoseToolStrategy(ABC):
             User-specified output directory (may be empty)
         output_file_info : Any, optional
             Direct output from inference run (paths or metadata)
+        model_info : dict, optional
+            ``Model`` row of the model that wrote the outputs, for a tool
+            that names its files after the network.
 
         Returns
         -------

@@ -28,6 +28,18 @@ class SLEAPStrategy(PoseToolStrategy):
         return "SLEAP"
 
     @property
+    def confidence_definition(self) -> str:
+        """SLEAP scores are confidence-map peaks, not bounded by 1.
+
+        The ``real_robot`` fixture reaches 1.12, so a threshold written for
+        DLC likelihoods does not carry over unchanged.
+        """
+        return (
+            "SLEAP point confidence score (confidence-map peak value, "
+            "not bounded by 1)"
+        )
+
+    @property
     def supports_training(self) -> bool:
         """True. SLEAP trains, evaluates and verifies through this strategy."""
         return True
@@ -770,11 +782,81 @@ class SLEAPStrategy(PoseToolStrategy):
 
         return results
 
+    #: Where sleap-nn has kept ``run_inference``, newest layout first. A
+    #: release that moves it again is one more entry here, not a version pin
+    #: in ``pyproject.toml``: an upper bound on an extra propagates to
+    #: everyone who installs it, and blocks the release before anyone has
+    #: checked whether it needs blocking.
+    RUN_INFERENCE_PATHS = (
+        ("sleap_nn.legacy_predict", "run_inference"),  # >= 0.3
+        ("sleap_nn.predict", "run_inference"),  # 0.2
+    )
+
+    @classmethod
+    def resolve_run_inference(cls):
+        """Return sleap-nn's ``run_inference``, whichever module holds it.
+
+        Returns
+        -------
+        callable
+            The first of :attr:`RUN_INFERENCE_PATHS` the installed sleap-nn
+            provides.
+
+        Raises
+        ------
+        ImportError
+            If no candidate resolves, naming every path tried and the
+            installed version.
+
+        Notes
+        -----
+        The function moved between the versions the ``sleap`` extra resolves
+        to, and importing only 0.2's path made an installed 0.3.5 report as a
+        missing package.
+
+        0.3.5 marks ``legacy_predict.run_inference`` deprecated and slated for
+        removal, naming ``sleap_nn.inference.Predictor`` as its replacement.
+        ``Predictor`` is a class with its own calling convention, so it cannot
+        join the table above as another path -- supporting it means an
+        adapter at the call site.
+
+        TODO: add a ``Predictor`` adapter before sleap-nn drops
+        ``legacy_predict``. Held as H51: the adapter is deferred until
+        sleap-nn's ``Predictor`` surface settles, since writing it against a
+        moving API repeats the mistake of importing one fixed module path.
+        """
+        import importlib
+
+        for module_name, attr in cls.RUN_INFERENCE_PATHS:
+            try:
+                return getattr(importlib.import_module(module_name), attr)
+            except (ImportError, AttributeError):
+                continue
+
+        try:
+            from importlib.metadata import version
+
+            installed = version("sleap-nn")
+        except Exception:  # noqa: BLE001 - absent or unreadable metadata
+            installed = "unknown"
+
+        tried = ", ".join(
+            f"{module}.{attr}" for module, attr in cls.RUN_INFERENCE_PATHS
+        )
+        raise ImportError(
+            f"sleap-nn {installed} provides run_inference at none of: "
+            f"{tried}. If this is a newer release that moved it again, add "
+            "the new path to SLEAPStrategy.RUN_INFERENCE_PATHS; if it dropped "
+            "the function for sleap_nn.inference.Predictor, that needs an "
+            "adapter at the inference call site."
+        )
+
     def find_output_files(
         self,
         video_paths: list,
         output_dir: str = "",
         output_file_info: Any = None,
+        model_info: dict = None,
     ) -> list:
         """Find SLEAP output files in output_dir.
 
@@ -783,6 +865,8 @@ class SLEAPStrategy(PoseToolStrategy):
         Mirrors the structure of DLCStrategy.find_output_files().
 
         Returns one entry per video, ``None`` where a video has no output.
+        SLEAP names its output after the video alone, so *model_info* is
+        unused here.
         """
         if output_file_info:
             if isinstance(output_file_info, str):

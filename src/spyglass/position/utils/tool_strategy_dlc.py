@@ -50,6 +50,11 @@ class DLCStrategy(PoseToolStrategy):
         return "DeepLabCut"
 
     @property
+    def confidence_definition(self) -> str:
+        """DLC likelihoods lie in [0, 1]."""
+        return "DLC likelihood score"
+
+    @property
     def supports_training(self) -> bool:
         """True. DLC trains, evaluates and verifies through this strategy."""
         return True
@@ -191,20 +196,23 @@ class DLCStrategy(PoseToolStrategy):
         }
 
     def get_parameter_aliases(self) -> Dict[str, list]:
-        """Alternative spellings accepted for four DLC parameters.
+        """Alternative spellings accepted for five DLC parameters.
 
         Returns
         -------
         Dict[str, list]
             Canonical name to the names that also resolve to it. ``net_type``
             resolves to ``backbone``, so a SLEAP-style parameter set names the
-            architecture the same way.
+            architecture the same way. ``snapshot_index`` is DLC's API name
+            and ``snapshotindex`` its ``config.yaml`` key; V2 stores the
+            former and keeps writing the latter into the project file.
         """
         return {
             "model_type": ["approach"],
             "backbone": ["backbone_type", "net_type"],
             "shuffle": ["shuffle_idx"],
             "maxiters": ["max_iters", "training_iterations"],
+            "snapshot_index": ["snapshotindex"],
         }
 
     def validate_params(self, params: dict) -> None:
@@ -797,7 +805,8 @@ class DLCStrategy(PoseToolStrategy):
         Parameters
         ----------
         model_entry : dict
-            Model table entry (unused; kept for API consistency)
+            Model table entry. Its ``snapshot_path`` is the snapshot
+            evaluated, so the stored score describes the stored snapshot.
         params_entry : dict
             ModelParams entry
         model_instance
@@ -858,15 +867,22 @@ class DLCStrategy(PoseToolStrategy):
             f"Running DLC evaluation on shuffles: {shuffle}"
         )
 
+        # Evaluate the snapshot the row stores. Left to DLC, the selection
+        # comes from `config.yaml` and can name a different file.
+        stored = (model_entry or {}).get("snapshot_path")
+        pinned = self.resolve_stored_path(stored).stem if stored else None
+        eval_kwargs = {"snapshots_to_evaluate": [pinned]} if pinned else {}
+
         # Run DLC evaluation
         try:
             with suppress_print_from_package():
                 evaluate_network(
                     str(config_path),
-                    Shuffles=shuffle,
+                    shuffles=shuffle,
                     trainingsetindex=trainingsetindex,
                     plotting=plotting,
                     show_errors=show_errors,
+                    **eval_kwargs,
                 )
         except Exception as e:
             model_instance._err_msg(f"DLC evaluation failed: {e}")
@@ -878,6 +894,15 @@ class DLCStrategy(PoseToolStrategy):
         results = self._parse_dlc_evaluation_results(
             project_path, shuffle[0], trainingsetindex
         )
+
+        want = self._snapshot_iteration(pinned)
+        got = results.get("training_iterations")
+        if want is not None and got is not None and want != int(got):
+            model_instance._warn_msg(
+                f"Evaluation reports {int(got)} training iterations while "
+                f"snapshot {pinned} names {want}. The score may describe "
+                "another snapshot."
+            )
 
         if show_errors and results:
             model_instance._info_msg(
@@ -934,11 +959,321 @@ class DLCStrategy(PoseToolStrategy):
             "results_path": raw.get("results_path"),
         }
 
+    @staticmethod
+    def _non_pose_suffixes() -> tuple:
+        """Stem endings DLC gives files that hold no pose table.
+
+        Returns
+        -------
+        tuple
+            ``_skeleton`` (bone lengths and angles) and DLC's multi-animal
+            tracker suffixes.
+
+        Notes
+        -----
+        ``_filtered`` is absent: it holds the same table as the raw output.
+        ``find_analyzed_data`` applies its own ``filtered=False`` rule, so a
+        filtered file is a candidate only where no raw one resolves.
+        """
+        trackers = ("_bx", "_ctd", "_sk", "_el", "_tr")
+        try:
+            from deeplabcut.utils.auxiliaryfunctions import TRACK_METHODS
+
+            trackers = tuple(TRACK_METHODS.values())
+        except ImportError:
+            pass
+        return ("_skeleton",) + trackers
+
+    def _pose_files(self, folder: Path, pattern: str) -> list:
+        """Files matching *pattern* in *folder*, minus DLC's other products.
+
+        Parameters
+        ----------
+        folder : Path
+            Directory to search.
+        pattern : str
+            Glob, relative to *folder*.
+
+        Returns
+        -------
+        list
+            Sorted paths holding raw pose output.
+        """
+        skip = self._non_pose_suffixes()
+        return sorted(
+            f
+            for f in (Path(g) for g in self._fs.glob(str(folder / pattern)))
+            if not f.stem.endswith(skip)
+        )
+
+    def resolve_analyzed_file(
+        self,
+        folder: Union[str, Path],
+        video_stem: str,
+        scorer: Union[str, None] = None,
+    ) -> list:
+        """Find the analysis files one video carries in *folder*.
+
+        Parameters
+        ----------
+        folder : str or Path
+            Directory DLC wrote to.
+        video_stem : str
+            Video file name without its suffix.
+        scorer : str or None, optional
+            Scorer naming the wanted output, from ``analyze_videos``' return
+            value or from :meth:`scorer_for_model`.
+
+        Returns
+        -------
+        list
+            Matching paths, narrowed to *scorer* where one resolves.
+
+        Notes
+        -----
+        ``deeplabcut.utils.auxiliaryfunctions.find_analyzed_data`` holds DLC's
+        own naming rules: the pre-2.1 ``DeepCut`` prefix, and the
+        ``_filtered``, ``_skeleton`` and tracker-suffixed files that share a
+        scorer with the raw pose output. The glob below keeps a filtered file,
+        which carries the same table.
+
+        With DeepLabCut absent that import fails. A *scorer* is then matched
+        against the file name, which DLC writes as
+        ``{video_stem}{scorer}.h5``. The pre-2.1 prefix is the one rule the
+        glob cannot reproduce, since it looks for ``DLC_``.
+        """
+        folder = Path(folder)
+
+        if scorer:
+            try:
+                from deeplabcut.utils.auxiliaryfunctions import (
+                    find_analyzed_data,
+                )
+
+                with suppress_print_from_package():
+                    found, _, _ = find_analyzed_data(
+                        str(folder), video_stem, scorer
+                    )
+                return [Path(found)]
+            except (ImportError, FileNotFoundError):
+                pass
+
+        pattern = self.get_output_file_patterns()["primary"].format(
+            video_stem=video_stem
+        )
+        candidates = self._pose_files(folder, pattern)
+
+        if scorer:
+            # DLC writes ``{video_stem}{scorer}.h5``, so the scorer is in
+            # the file name and narrowing it needs no DLC install.
+            named = [p for p in candidates if scorer in p.name]
+            if named:
+                return named
+            if candidates:
+                logger.warning(
+                    f"No DLC output named for scorer {scorer!r} in {folder}; "
+                    f"using the newest of {[p.name for p in candidates]}, "
+                    "which may belong to another model."
+                )
+
+        return candidates
+
+    @staticmethod
+    def _pose_snapshots(train_dir: Path, index: Union[int, str] = "all"):
+        """DLC's own pose snapshots in *train_dir*.
+
+        Parameters
+        ----------
+        train_dir : Path
+            A shuffle's ``train`` directory.
+        index : int or str, optional
+            ``snapshotindex`` as DLC reads it: a position, ``"best"`` or
+            ``"all"`` (default).
+
+        Returns
+        -------
+        list
+            ``Snapshot`` objects, ordered by training epochs with a ``best``
+            snapshot last.
+
+        Notes
+        -----
+        ``get_model_snapshots`` separates a detector's series from the pose
+        series by filename prefix, which ``Task.BOTTOM_UP`` and
+        ``Task.TOP_DOWN`` share.
+        """
+        from deeplabcut.pose_estimation_pytorch.apis.utils import (
+            get_model_snapshots,
+        )
+        from deeplabcut.pose_estimation_pytorch.task import Task
+
+        return get_model_snapshots(index, Path(train_dir), Task.BOTTOM_UP)
+
+    @staticmethod
+    def _snapshot_iteration(
+        snapshot: Union[str, Path, None],
+    ) -> Union[int, None]:
+        """The iteration or epoch count a snapshot's name carries.
+
+        Parameters
+        ----------
+        snapshot : str or Path or None
+            A snapshot file, or its stem.
+
+        Returns
+        -------
+        int or None
+            The first run of digits in the stem, or ``None`` where the name
+            holds none and for a *snapshot* of ``None``.
+        """
+        import re
+
+        if snapshot is None:
+            return None
+        match = re.search(r"(\d+)", Path(snapshot).stem)
+        return int(match.group(1)) if match else None
+
+    def _newest_snapshot_on_disk(
+        self, train_dir: Union[str, Path]
+    ) -> Union[Path, None]:
+        """The most recently written snapshot file in *train_dir*.
+
+        Parameters
+        ----------
+        train_dir : str or Path
+            A shuffle's ``train`` directory.
+
+        Returns
+        -------
+        Path or None
+            The newest snapshot by modification time, or ``None`` where the
+            directory holds none.
+
+        Notes
+        -----
+        For a project ``select_snapshot`` cannot read. PyTorch writes
+        ``snapshot-*.pt``; TensorFlow writes a ``*index*`` triple.
+        """
+        train_dir = Path(train_dir)
+        snapshots = list(train_dir.glob("snapshot-*.pt")) or list(
+            train_dir.glob("*index*")
+        )
+        if not snapshots:
+            return None
+
+        return max(snapshots, key=self._fs.getmtime)
+
+    def select_snapshot(
+        self, train_dir: Union[str, Path], index: Union[int, str] = -1
+    ) -> tuple:
+        """The pose snapshot DLC selects in *train_dir*, and its position.
+
+        Parameters
+        ----------
+        train_dir : str or Path
+            A shuffle's ``train`` directory.
+        index : int or str, optional
+            ``snapshotindex`` as DLC reads it. Defaults to -1, DLC's own
+            default.
+
+        Returns
+        -------
+        tuple of (Path or None, int)
+            The snapshot file and its position among the pose snapshots;
+            ``(None, 0)`` where none resolves.
+
+        Notes
+        -----
+        ``snapshotindex: -1`` means the ``best`` snapshot where training saved
+        one, which need not be the one with the most epochs or the newest
+        mtime. ``"all"`` is read as -1, since a ``Model`` row names one
+        snapshot.
+        """
+        if isinstance(index, str) and index.lower() == "all":
+            index = -1
+
+        try:
+            every = [s.path for s in self._pose_snapshots(train_dir)]
+            chosen = self._pose_snapshots(train_dir, index)[0].path
+            return chosen, every.index(chosen)
+        except Exception as e:  # engine, prefix or index mismatch
+            logger.debug(f"No DLC snapshot selection in {train_dir}: {e}")
+            return None, 0
+
+    def snapshot_position(
+        self, snapshot_path: Union[str, Path]
+    ) -> Union[int, None]:
+        """Where *snapshot_path* sits in DLC's ordering of its siblings.
+
+        Parameters
+        ----------
+        snapshot_path : str or Path
+            A snapshot file inside a shuffle's ``train`` directory.
+
+        Returns
+        -------
+        int or None
+            The position ``snapshot_index`` takes to name this file, or None
+            where DLC does not list it.
+        """
+        snapshot_path = Path(snapshot_path)
+        try:
+            every = [s.path for s in self._pose_snapshots(snapshot_path.parent)]
+            return every.index(snapshot_path)
+        except Exception as e:  # absent, or outside the pose series
+            logger.debug(f"No DLC position for {snapshot_path}: {e}")
+            return None
+
+    def scorer_for_model(self, model_info: dict) -> Union[str, None]:
+        """The scorer DLC names this model's output with.
+
+        Parameters
+        ----------
+        model_info : dict
+            ``Model`` row folded with its ``ModelParams`` fields by
+            ``PoseEstim._model_info_with_params``.
+
+        Returns
+        -------
+        str or None
+            The scorer, or None where the project names none: a zoo
+            checkpoint, an unreadable config, or a snapshot DLC cannot find.
+
+        Notes
+        -----
+        The scorer carries the snapshot's iteration count, so this names the
+        snapshot the project currently selects.
+        """
+        if not model_info or model_info.get("superanimal_name"):
+            return None
+
+        try:
+            from deeplabcut.utils.auxiliaryfunctions import (
+                get_scorer_name,
+                read_config,
+            )
+
+            config_path = self.resolve_stored_path(model_info["model_path"])
+            cfg = read_config(str(config_path))
+            index = int(model_info.get("trainingsetindex", 0))
+            with suppress_print_from_package():
+                scorer, _ = get_scorer_name(
+                    cfg,
+                    shuffle=int(model_info.get("shuffle", 1)),
+                    trainFraction=cfg["TrainingFraction"][index],
+                    modelprefix=model_info.get("model_prefix") or "",
+                )
+            return scorer
+        except Exception as e:  # config parsing, metadata, snapshot search
+            logger.debug(f"No DLC scorer for model_info: {e}")
+            return None
+
     def find_output_files(
         self,
         video_paths: list,
         output_dir: str = "",
         output_file_info: Any = None,
+        model_info: dict = None,
     ) -> list:
         """Find DLC output files using DLC naming conventions.
 
@@ -953,9 +1288,10 @@ class DLCStrategy(PoseToolStrategy):
                 return [output_file_info]
             return output_file_info
 
-        from pathlib import Path
-
+        scorer = self.scorer_for_model(model_info)
+        fallback = self.get_output_file_patterns()["fallback"]
         output_files = []
+        search_dirs = []
 
         for video_path in video_paths:
             video_path = Path(video_path)
@@ -964,43 +1300,73 @@ class DLCStrategy(PoseToolStrategy):
             search_dir = Path(
                 self.get_default_output_location(str(video_path), output_dir)
             )
+            search_dirs.append(search_dir)
 
             if not self._fs.exists(search_dir):
                 output_files.append(None)
                 continue
 
-            # Look for DLC output files for this video
-            patterns = self.get_output_file_patterns()
-            dlc_pattern = patterns["primary"].format(video_stem=video_path.stem)
-            # Convert to full path pattern for filesystem glob
-            full_pattern = str(search_dir / dlc_pattern)
-            matching_files = [Path(p) for p in self._fs.glob(full_pattern)]
+            matching = self.resolve_analyzed_file(
+                search_dir, video_path.stem, scorer
+            )
 
-            if matching_files:
-                # Use most recent if multiple files
-                latest_file = max(
-                    matching_files, key=lambda p: p.stat().st_mtime
-                )
-                output_files.append(str(latest_file))
-                continue
+            if not matching:
+                pattern = fallback.format(video_stem=video_path.stem)
+                matching = self._pose_files(search_dir, pattern)
 
-            # Fallback: look for any h5 files
-            fallback_pattern = patterns["fallback"]
-            full_fallback_pattern = str(search_dir / fallback_pattern)
-            h5_files = [Path(p) for p in self._fs.glob(full_fallback_pattern)]
-            if h5_files:
-                latest_h5 = max(h5_files, key=lambda p: p.stat().st_mtime)
-                output_files.append(str(latest_h5))
+            if matching:
+                latest = max(matching, key=lambda p: p.stat().st_mtime)
+                output_files.append(str(latest))
             else:
                 output_files.append(None)
 
+        if not any(output_files) and len(video_paths) == 1:
+            lone = self._lone_output(Path(video_paths[0]), search_dirs[0])
+            if lone:
+                return [lone]
+
         return output_files
+
+    def _lone_output(
+        self, video_path: Path, search_dir: Path
+    ) -> Union[str, None]:
+        """The single analysis file in *search_dir*, whatever its name.
+
+        Parameters
+        ----------
+        video_path : Path
+            The video no file was named after.
+        search_dir : Path
+            Directory searched for *video_path*'s output.
+
+        Returns
+        -------
+        str or None
+            The file, where the directory holds exactly one; None otherwise.
+
+        Notes
+        -----
+        A load-mode directory can hold a hand-renamed export, which no DLC
+        naming rule reaches.
+        """
+        if not self._fs.exists(search_dir):
+            return None
+
+        found = self._pose_files(search_dir, "*.h5")
+        if len(found) != 1:
+            return None
+
+        logger.warning(
+            f"No DLC output named for {video_path.stem} in {search_dir}; "
+            f"using {found[0].name}, the only analysis file there."
+        )
+        return str(found[0])
 
     def get_output_file_patterns(self) -> Dict[str, str]:
         """Get DLC-specific output file naming patterns."""
         return {
             "primary": "{video_stem}DLC_*.h5",  # Standard DLC output pattern
-            "fallback": "*.h5",  # Any H5 file as last resort
+            "fallback": "{video_stem}*.h5",  # This video's other H5 files
         }
 
     def load(self, model_path: Path, model_instance, **kwargs) -> dict:
@@ -2116,31 +2482,20 @@ class DLCStrategy(PoseToolStrategy):
                 f"Training directory not found under: {project_path}"
             )
 
-        # Find latest snapshot: PyTorch uses *.pt, TF uses *index*.
-        snapshots = list(train_dir.glob("snapshot-*.pt")) or list(
-            train_dir.glob("*index*")
+        # DLC's own selection, which excludes a detector's snapshots and
+        # reads `snapshotindex` the way evaluation and inference read it.
+        snapshot_path, _ = self.select_snapshot(
+            train_dir, config.get("snapshotindex", -1)
         )
 
-        if not snapshots:
-            # In test mode or if training failed, there may be no snapshots
-            model_instance._warn_msg("No snapshot files found after training")
-            latest_snapshot = 0
-            snapshot_path = None
-        else:
-            # Find most recently modified snapshot
-            latest_snapshot = 0
-            snapshot_path = None
-            max_modified_time = 0
-            for snapshot in snapshots:
-                modified_time = self._fs.getmtime(snapshot)
-                if modified_time > max_modified_time:
-                    # Extract snapshot number from filename (e.g. "snapshot-010")
-                    import re as _re
+        if snapshot_path is None:  # a TF project, or one DLC cannot read
+            snapshot_path = self._newest_snapshot_on_disk(train_dir)
 
-                    _m = _re.search(r"(\d+)", snapshot.stem)
-                    latest_snapshot = int(_m.group(1)) if _m else 0
-                    snapshot_path = snapshot
-                    max_modified_time = modified_time
+        if snapshot_path is None:
+            # In test mode or if training failed, there may be none
+            model_instance._warn_msg("No snapshot files found after training")
+
+        latest_snapshot = self._snapshot_iteration(snapshot_path) or 0
 
         # Generate model ID. ``default_pk_name`` supplies the date segment,
         # so the prefix must stay date-free to avoid a doubled date. Hashing

@@ -10,8 +10,8 @@
 #      conda activate spyglass-dlc3
 #      mamba env config vars set LD_LIBRARY_PATH=~/path/to/mambaforge/envs/spyglass-dlc/lib/
 #
-# Note: SLEAP cannot share this environment due to conflicts with DLC 3.X
-#       For SLEAP, use the separate environments/environment_sleap.yml
+# Note: SLEAP and DLC 3 can share one environment ('.[dlc,sleap]' resolves
+#       on Python 3.11). This file installs the DLC backend alone.
 #
 # MIGRATING FROM POSITION V1: create a FRESH environment from this file — do
 #       NOT reuse, clone, or `env update` onto a Position-V1 environment.

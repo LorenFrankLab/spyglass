@@ -42,6 +42,8 @@ class VideoGroupParams:
     recursive: bool = False
 
 
+# TODO: Rename to a shared prefix before release; "cbroz_" is a
+# developer namespace and "v3" does not match the pipeline's name.
 schema = dj.schema("cbroz_position_v3_video")
 
 
