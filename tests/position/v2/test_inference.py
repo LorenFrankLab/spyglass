@@ -1355,6 +1355,16 @@ class TestNetworkIdentifiersInCI:
 class TestNetworkIdentifiersComeFromModel:
     """`shuffle`, `trainingsetindex` and `model_prefix` belong to the model."""
 
+    @pytest.fixture(autouse=True)
+    def _require_dlc(self, skip_if_no_dlc):
+        """`capture_analyze` imports DeepLabCut to patch `analyze_videos`.
+
+        Autouse, so it is set up before the fixtures a test lists. A
+        `skip_if_no_dlc` named after `capture_analyze` in a signature is too
+        late: pytest sets up a test's fixtures in signature order, so the
+        import raises before the gate can skip.
+        """
+
     @pytest.fixture
     def runner(self, pv2_estim):
         from spyglass.position.v2.utils.nwb_io import PoseInferenceRunner
@@ -1570,6 +1580,10 @@ class TestOutputFileBelongsToThisRun:
 
 class TestInferenceReadsTheEvaluatedSnapshot:
     """The model row's snapshot is the one inference loads."""
+
+    @pytest.fixture(autouse=True)
+    def _require_dlc(self, skip_if_no_dlc):
+        """`capture_analyze` imports DeepLabCut to patch `analyze_videos`."""
 
     @pytest.fixture
     def runner(self, pv2_estim):
