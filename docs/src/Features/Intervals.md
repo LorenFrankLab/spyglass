@@ -11,7 +11,7 @@ in seconds that mark regions of interest. The `Interval` class is the primary
 tool for creating, combining, and querying these regions.
 
 ```python
-from spyglass.common.common_interval import Interval
+from spyglass.utils.interval import Interval
 ```
 
 ______________________________________________________________________
@@ -177,7 +177,7 @@ written as a single expression. Call `.times` only at the final step when you
 need the raw array:
 
 ```python
-from spyglass.common.common_interval import Interval
+from spyglass.utils.interval import Interval
 
 clean = (
     Interval(raw_valid_times)
