@@ -298,16 +298,13 @@ def fetch_nwb(*attrs, **kwargs):
 
 
 def get_child_references(table):
-    """Get each child projected to its key plus the parent's key attributes.
+    """Get each child projected to its foreign key, named as in the parent.
 
     Use the result to find orphans: ``table - get_child_references(table)``
-    is the rows of ``table`` that have no matching row in any child table.
-    Attributes secondary in both tables are dropped because DataJoint refuses
-    to join on them.
-
-    Rows are matched by attribute name, not by foreign key. A child that
-    renames a foreign key attribute is matched on the other shared attributes,
-    so it also matches parent rows that it does not reference.
+    is the rows of ``table`` that no child row references. Renamed foreign
+    keys are mapped back to the parent's names, and the child's other key
+    attributes are renamed out of the way, so each child matches only on its
+    foreign key.
 
     Parameters
     ----------
@@ -317,17 +314,20 @@ def get_child_references(table):
     Returns
     -------
     list of QueryExpression
-        One projection per child table.
+        One projection per foreign key from a child table.
     """
     table = instance_table(table)
     references = []
-    for child in table.children(as_objects=True):
-        parent_key_attrs = [
-            name
-            for name in child.heading.secondary_attributes
-            if name in table.primary_key
-        ]
-        references.append(child.proj(*parent_key_attrs))
+    for child, fk in table.children(as_objects=True, foreign_key_info=True):
+        attr_map = fk["attr_map"]  # child attribute -> parent attribute
+        hidden = {
+            f"_ref_{name}": name
+            for name in child.primary_key
+            if name not in attr_map
+        }
+        renamed = {p: c for c, p in attr_map.items() if c != p}
+        same = [c for c, p in attr_map.items() if c == p]
+        references.append(child.proj(*same, **hidden, **renamed))
     return references
 
 
