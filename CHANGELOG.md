@@ -194,6 +194,9 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     - Rename `calculate_isi_violation`'s `isi_threshold_s` to `isi_threshold_ms`,
         since the value is in milliseconds. The old name is logged in
         `ActivityLog` and scheduled for removal in 0.7.0 #1711
+    - Import `kachery_cloud` only inside the v0/v1 FigURL functions that use
+        it, so spike sorting, decoding and MUA import without the
+        `kachery-legacy` extra #1719
 
 ## [0.6.0] (Sep 1st 2026)
 
