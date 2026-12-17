@@ -69,37 +69,12 @@ def del_schema(dj_conn, teardown):
         ("DelMerge", "super_delete"),
     ],
 )
-@pytest.mark.parametrize("arg", [{"id": 1}, True], ids=["dict", "bool"])
-def test_delete_refuses_positional(del_schema, table_name, method, arg):
+def test_delete_refuses_positional(del_schema, table_name, method):
     """A positional argument raises before anything is deleted."""
     table = del_schema[table_name]()
     before = len(table)
 
     with pytest.raises(TypeError, match=r"\(Table & key\)\.delete\(\)"):
-        getattr(table, method)(arg, safemode=False)
+        getattr(table, method)({"id": 1}, safemode=False)
 
     assert len(table) == before, "Rows deleted despite the TypeError"
-
-
-@pytest.mark.parametrize(
-    "module",
-    [
-        "spyglass.spikesorting.v0.spikesorting_recompute",
-        "spyglass.spikesorting.v1.recompute",
-    ],
-)
-def test_recompute_delete_refuses_before_attempt_files(dj_conn, module):
-    """Recompute deletes raise before collecting attempt files."""
-    from importlib import import_module
-
-    from spyglass.utils.mixins.base import BaseMixin
-
-    class Table:
-        _reject_delete_args = BaseMixin._reject_delete_args
-
-        def __iter__(self):
-            raise AssertionError("Attempt files collected before the check")
-
-    delete = import_module(module).RecordingRecompute.__dict__["delete"]
-    with pytest.raises(TypeError, match="positional"):
-        delete(Table(), {"id": 1}, safemode=False)

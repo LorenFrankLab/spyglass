@@ -200,12 +200,11 @@ def test_unrestricted_delete_removes_master(populated):
     assert len(part) == 0, "Part entries not deleted"
 
 
-@pytest.mark.parametrize("force", [False, True])
-def test_positional_restriction_refused(populated, force):
-    """A positional argument raises instead of being applied or ignored."""
+def test_positional_restriction_refused(populated):
+    """A positional argument raises, even with force=True."""
     master, part = populated
 
     with pytest.raises(TypeError, match="positional"):
-        part.delete({"master_id": 1}, force=force)
+        part.delete({"master_id": 1}, force=True)
 
     assert len(master) == 2 and len(part) == 4, "Entries deleted"

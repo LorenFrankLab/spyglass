@@ -165,9 +165,6 @@ Table().super_delete(warn=False, safemode=False)
     original dataset in place when the dtype conversion fails #1711
 - Ingest the test NWB file only for tests that request it, and start the test
     database on first connection #1731
-- Refuse positional arguments to `delete`, `cautious_delete` and
-    `super_delete` on Spyglass and merge tables, instead of reading them as
-    `force_permission` or `warn` #1718
 - Return the dry-run summary from `delete(dry_run=True)`, as `cautious_delete`
     does #1718
 
