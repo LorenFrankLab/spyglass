@@ -207,6 +207,31 @@ def test_mixin_del_orphans(dj_conn, Mixin, MixinChild):
     assert post_del == 0, "Delete orphans not working."
 
 
+@pytest.mark.parametrize(
+    "table, orphan_keys",
+    [
+        # IntermediateNode references it below the --- line
+        ("ParentNode", [(0,), (9,)]),
+        # DoubleRefNode references it twice, once renamed, and its own key
+        # has an other_attr that is not a reference
+        ("OtherParentNode", [(6,), (7,), (8,)]),
+        # BranchNode shares the secondary attribute parent_id
+        ("IntermediateNode", [(3,)]),
+        # PkAliasNode renames pk_id in its primary key
+        ("PkNode", [(3, 4)]),
+        # SkAliasNode renames sk_id below the --- line, and shares the
+        # secondary attribute intermediate_id
+        ("SkNode", [(0,), (1,)]),
+    ],
+)
+def test_orphans_match_on_foreign_key(graph_tables, table, orphan_keys):
+    """Orphans are the rows no child references through its foreign key."""
+    orphans = graph_tables[table]().delete_orphans(dry_run=True)
+    assert sorted(tuple(k.values()) for k in orphans.fetch("KEY")) == (
+        orphan_keys
+    ), f"Wrong orphans for {table}."
+
+
 def test_test_mode_property_uses_settings(schema_test, Mixin):
     """Test that _test_mode property uses spyglass.settings.config.
 

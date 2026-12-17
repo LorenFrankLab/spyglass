@@ -146,6 +146,12 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     original dataset in place when the dtype conversion fails #1711
 - Ingest the test NWB file only for tests that request it, and start the test
     database on first connection #1731
+- Orphan checks (`delete_orphans`, `AnalysisNwbfile.get_orphans` and `cleanup`,
+    `IntervalList.cleanup`) match each child on its foreign key: they no longer
+    raise when a child shares a secondary attribute with the parent, and they
+    find orphans that a child with a renamed foreign key does not reference.
+    `dj_helper_fn.get_child_tables` is now `get_child_references`, which
+    returns a projection per foreign key #1712
 
 ### Pipelines
 

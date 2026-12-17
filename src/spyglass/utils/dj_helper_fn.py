@@ -1,6 +1,5 @@
 """Helper functions for manipulating information from DataJoint fetch calls."""
 
-import inspect
 import math
 import multiprocessing.pool
 import os
@@ -298,20 +297,38 @@ def fetch_nwb(*attrs, **kwargs):
     )
 
 
-def get_child_tables(table):
-    """Get all child tables of a given table."""
-    table = table() if inspect.isclass(table) else table
-    return [
-        dj.FreeTable(
-            table.connection,
-            (
-                s
-                if not s.isdigit()
-                else next(iter(table.connection.dependencies.children(s)))
-            ),
-        )
-        for s in table.children()
-    ]
+def get_child_references(table):
+    """Get each child projected to its foreign key, named as in the parent.
+
+    Use the result to find orphans: ``table - get_child_references(table)``
+    is the rows of ``table`` that no child row references. Renamed foreign
+    keys are mapped back to the parent's names, and the child's other key
+    attributes are renamed out of the way, so each child matches only on its
+    foreign key.
+
+    Parameters
+    ----------
+    table : dj.Table or type
+        Parent table, as an instance or class.
+
+    Returns
+    -------
+    list of QueryExpression
+        One projection per foreign key from a child table.
+    """
+    table = instance_table(table)
+    references = []
+    for child, fk in table.children(as_objects=True, foreign_key_info=True):
+        attr_map = fk["attr_map"]  # child attribute -> parent attribute
+        hidden = {
+            f"_ref_{name}": name
+            for name in child.primary_key
+            if name not in attr_map
+        }
+        renamed = {p: c for c, p in attr_map.items() if c != p}
+        same = [c for c, p in attr_map.items() if c == p]
+        references.append(child.proj(*same, **hidden, **renamed))
+    return references
 
 
 def _write_external_checksum(filepath, external_table, key):
