@@ -1,5 +1,5 @@
 import uuid
-from typing import Union
+from typing import List, Tuple, Union
 
 import datajoint as dj
 import numpy as np
@@ -163,7 +163,7 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
         self.insert1(key)
 
     @staticmethod
-    def _sort_interval(key: dict) -> tuple:
+    def _sort_interval(key: dict) -> Tuple[str, Interval]:
         """Return the NWB file name and sort interval of a selection."""
         nwb_file_name, interval_list_name = (
             SpikeSortingRecordingSelection * ArtifactDetectionSelection & key
@@ -195,8 +195,13 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
         )
         return artifact_removed_valid_times
 
-    def check_1730(self, restriction=True) -> list:
-        """Find rows that keep artifact time the #1730 subtract fix removes.
+    def check_1692(
+        self,
+        restriction: Union[
+            dict, str, bool, dj.expression.QueryExpression
+        ] = True,
+    ) -> List[dict]:
+        """Find rows that keep artifact time the #1692 subtract fix removes.
 
         An artifact running across a gap in the sort interval was removed
         before the gap only. Rows whose stored times end before a gap but keep
@@ -214,45 +219,60 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
         -------
         list of dict
             One per row that keeps time the new detection removes: its key,
-            ``nwb_file_name`` and ``seconds_kept``, that time in seconds.
+            ``nwb_file_name`` and ``seconds_kept``, that time in seconds. Rows
+            whose recording cannot be read are logged and left out.
         """
         rows = (
             self * ArtifactDetectionSelection * SpikeSortingRecordingSelection
             & restriction
-        )
-        keys = rows.fetch("artifact_id", as_dict=True)
-        if not keys:
-            logger.warning("check_1730: the restriction matches no rows.")
-        n_detected = 0
-        changed = []
-        for key in keys:
-            nwb_file_name, sort_interval_valid_times = self._sort_interval(key)
-            stored = (
-                IntervalList
-                & {
-                    "nwb_file_name": nwb_file_name,
-                    "interval_list_name": str(key["artifact_id"]),
-                }
-            ).fetch_interval()
-            if not _may_cross_gap(
-                sort_interval_valid_times.times, stored.times
-            ):
-                continue
-            n_detected += 1
-            detected = self._detect(key, sort_interval_valid_times)
-            kept = stored.subtract(detected).times
-            seconds_kept = float(np.diff(kept).sum())
-            if seconds_kept > 0:
-                changed.append(
-                    dict(
-                        key,
-                        nwb_file_name=nwb_file_name,
-                        seconds_kept=seconds_kept,
-                    )
+        ).proj("nwb_file_name", "interval_list_name")
+        sort_times = dict(
+            zip(
+                *(IntervalList.proj("valid_times") * rows).fetch(
+                    "artifact_id", "valid_times"
                 )
+            )
+        )
+        rows = rows.fetch("artifact_id", "nwb_file_name", as_dict=True)
+        if not rows:
+            logger.warning("check_1692: the restriction matches no rows.")
+        stored_names = [
+            {
+                "nwb_file_name": row["nwb_file_name"],
+                "interval_list_name": str(row["artifact_id"]),
+            }
+            for row in rows
+        ]
+        stored_times = dict(
+            zip(
+                *(IntervalList & stored_names).fetch(
+                    "interval_list_name", "valid_times"
+                )
+            )
+        )
+
+        n_detected = 0
+        changed, unreadable = [], []
+        for row in rows:
+            sort_interval = Interval(sort_times[row["artifact_id"]])
+            stored = Interval(stored_times[str(row["artifact_id"])])
+            if not _may_cross_gap(sort_interval.times, stored.times):
+                continue
+            key = {"artifact_id": row["artifact_id"]}
+            n_detected += 1
+            try:
+                detected = self._detect(key, sort_interval)
+            except Exception as err:  # one unreadable file shouldn't end it
+                logger.warning(f"check_1692: cannot detect {key}: {err}")
+                unreadable.append(key)
+                continue
+            seconds_kept = float(np.diff(stored.subtract(detected).times).sum())
+            if seconds_kept > 0:
+                changed.append(dict(row, seconds_kept=seconds_kept))
         logger.info(
-            f"check_1730: checked {len(keys)} rows, detected {n_detected} "
-            + f"again, {len(changed)} keep artifact time."
+            f"check_1692: checked {len(rows)} rows, detected {n_detected} "
+            + f"again, {len(changed)} keep artifact time, "
+            + f"{len(unreadable)} could not be read."
         )
         return changed
 

@@ -84,36 +84,39 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 
 #### v1 Artifact Detection Removes Artifacts Across Gaps (#1730)
 
-When an artifact ran across a gap in the sort interval, v1 `ArtifactDetection`
-removed it before the gap only. A stored row can keep the rest of that artifact
-as valid time, usually milliseconds, sometimes seconds, so detecting again can
-give different valid times. v0 is unaffected.
+Since #1293 (merged May 2025, released in 0.5.5), an artifact running
+across a gap in the sort interval was removed before the gap only (#1692). A
+v1 `ArtifactDetection` row made then can keep the rest of that artifact as
+valid time, usually milliseconds, sometimes seconds. The fix restores the
+earlier behavior, so rows made before 0.5.5 are unaffected, as is v0.
 
-**Migration guide**: `check_1730` lists the rows that change. It detects
+**Migration guide**: `check_1692` lists the rows that change. It detects
 artifacts again for rows that may be affected, so it reads their recordings,
-and it writes nothing. Refreshing a row is optional: deleting its valid times
-also deletes the sortings made with them and everything downstream
-(curations, merge entries, decoding).
+and it writes nothing. Refreshing a row is optional.
 
 ```python
 from spyglass.common import IntervalList
 from spyglass.spikesorting.v1 import ArtifactDetection
 
-changed = ArtifactDetection().check_1730({"nwb_file_name": "my_session_.nwb"})
+changed = ArtifactDetection().check_1692({"nwb_file_name": "my_session_.nwb"})
 # [{"artifact_id": ..., "nwb_file_name": ..., "seconds_kept": 0.05}, ...]
 
-# To refresh, delete the stored valid times (and the sortings, curations and
-# merge entries made with them), then detect again
-for row in changed:
-    (
-        IntervalList
-        & {
+# To refresh, delete the stored valid times too: populate inserts them with
+# skip_duplicates=True, so it would keep the old ones. This also deletes the
+# sortings, curations and merge entries made with them.
+keys = [{"artifact_id": row["artifact_id"]} for row in changed]
+(
+    IntervalList
+    & [
+        {
             "nwb_file_name": row["nwb_file_name"],
             "interval_list_name": str(row["artifact_id"]),
         }
-    ).delete()
-    (ArtifactDetection & {"artifact_id": row["artifact_id"]}).delete()
-ArtifactDetection().populate([{"artifact_id": r["artifact_id"]} for r in changed])
+        for row in changed
+    ]
+).delete()
+(ArtifactDetection & keys).delete()
+ArtifactDetection().populate(keys)
 ```
 
 ### Documentation

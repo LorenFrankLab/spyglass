@@ -71,8 +71,8 @@ def test_may_cross_gap(spike_v1, valid_times, expected):
     assert not _may_cross_gap(sort_times[:1], np.array(valid_times))
 
 
-def _subtract_before_1730(base, removals):
-    """`Interval.subtract` before #1730, which moved one pointer across rows."""
+def _subtract_before_1692(base, removals):
+    """`Interval.subtract` with the #1692 bug: one pointer across rows."""
     result = []
     j = 0
     for start1, end1 in base:
@@ -102,7 +102,7 @@ def test_may_cross_gap_flags_every_change(spike_v1):
             return times
         return np.reshape(Interval(times).union_consolidate().times, (-1, 2))
 
-    rng = np.random.default_rng(1730)
+    rng = np.random.default_rng(1692)
     n_changed = 0
     for _ in range(3000):
         # Sorted, separate rows on a half-second grid, sometimes touching
@@ -115,7 +115,7 @@ def test_may_cross_gap_flags_every_change(spike_v1):
         if len(base) < 2 or not len(removals):
             continue
 
-        before = v1_result(_subtract_before_1730(base, removals))
+        before = v1_result(_subtract_before_1692(base, removals))
         after = v1_result(Interval(base).subtract(removals, min_length=1).times)
         if before.shape == after.shape and np.allclose(before, after):
             continue
@@ -126,7 +126,7 @@ def test_may_cross_gap_flags_every_change(spike_v1):
 
 
 @pytest.mark.parametrize("trim", [0, 0.25])
-def test_check_1730(spike_v1, pop_art, art_interval, monkeypatch, trim):
+def test_check_1692(spike_v1, pop_art, art_interval, monkeypatch, trim):
     """Report a row only when detection removes time the stored row keeps.
 
     With no trim the row is detected again for real.
@@ -148,7 +148,7 @@ def test_check_1730(spike_v1, pop_art, art_interval, monkeypatch, trim):
         * spike_v1.SpikeSortingRecordingSelection
         & pop_art
     ).fetch1("nwb_file_name")
-    changed = spike_v1.ArtifactDetection().check_1730(
+    changed = spike_v1.ArtifactDetection().check_1692(
         {"nwb_file_name": nwb_file_name}
     )
 
@@ -158,24 +158,30 @@ def test_check_1730(spike_v1, pop_art, art_interval, monkeypatch, trim):
 
 
 @pytest.mark.parametrize(
-    "restriction, may_cross",
+    "restriction, may_cross, n_detected",
     [
-        ({"nwb_file_name": "not_a_session_.nwb"}, True),  # matches no row
-        (True, False),  # not flagged by the stored times
+        ({"nwb_file_name": "not_a_session_.nwb"}, True, 0),  # matches no row
+        (None, False, 0),  # not flagged by the stored times
+        (None, True, 1),  # flagged, but the recording cannot be read
     ],
 )
-def test_check_1730_skips_detection(
-    spike_v1, pop_art, monkeypatch, restriction, may_cross
+def test_check_1692_unread_rows(
+    spike_v1, pop_art, monkeypatch, restriction, may_cross, n_detected
 ):
-    """Rows outside the restriction or not flagged are not detected again."""
+    """Rows not detected again, or not readable, are not reported."""
     from spyglass.spikesorting.v1 import artifact
 
-    def detect(*_):
-        raise AssertionError("Detected again")
+    restriction = pop_art if restriction is None else restriction
+    calls = []
+
+    def detect(*args):
+        calls.append(args)
+        raise OSError("recording not found")
 
     monkeypatch.setattr(artifact, "_may_cross_gap", lambda *_: may_cross)
     monkeypatch.setattr(
         artifact.ArtifactDetection, "_detect", staticmethod(detect)
     )
 
-    assert spike_v1.ArtifactDetection().check_1730(restriction) == []
+    assert spike_v1.ArtifactDetection().check_1692(restriction) == []
+    assert len(calls) == n_detected
