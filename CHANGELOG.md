@@ -85,13 +85,9 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 #### v1 Artifact Detection Removes Artifacts Across Gaps (#1730)
 
 When an artifact ran across a gap in the sort interval, v1 `ArtifactDetection`
-removed it before the gap only and kept the rest as valid time. Running v1
-artifact detection again can now give different valid times than a stored row.
-v0 is unaffected.
-
-**Impact**: an affected row keeps part of one artifact as valid time at each
-such gap, usually milliseconds, sometimes seconds. Sortings made with it
-include that time.
+removed it before the gap only. A stored row can keep the rest of that artifact
+as valid time, usually milliseconds, sometimes seconds, so detecting again can
+give different valid times. v0 is unaffected.
 
 **Migration guide**: `check_1730` lists the rows that change. It detects
 artifacts again for rows that may be affected, so it reads their recordings,

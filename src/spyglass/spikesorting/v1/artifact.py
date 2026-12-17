@@ -220,7 +220,7 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
             self * ArtifactDetectionSelection * SpikeSortingRecordingSelection
             & restriction
         )
-        keys = (self & rows.proj()).fetch("KEY")
+        keys = rows.fetch("artifact_id", as_dict=True)
         if not keys:
             logger.warning("check_1730: the restriction matches no rows.")
         n_detected = 0
@@ -240,8 +240,8 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
                 continue
             n_detected += 1
             detected = self._detect(key, sort_interval_valid_times)
-            kept = stored.subtract(np.reshape(detected, (-1, 2))).times
-            seconds_kept = float(np.sum(np.diff(np.reshape(kept, (-1, 2)))))
+            kept = stored.subtract(detected).times
+            seconds_kept = float(np.diff(kept).sum())
             if seconds_kept > 0:
                 changed.append(
                     dict(
@@ -267,23 +267,16 @@ def _may_cross_gap(sort_times: np.ndarray, valid_times: np.ndarray) -> bool:
     Parameters
     ----------
     sort_times : np.ndarray, shape (n_rows, 2)
-        Sort interval rows, in seconds.
+        Sort interval rows sorted by start, in seconds.
     valid_times : np.ndarray, shape (n_valid, 2)
         Stored artifact-removed valid times, in seconds.
     """
-    sort_times = np.reshape(sort_times, (-1, 2))
-    sort_times = sort_times[np.argsort(sort_times[:, 0])]
-    valid_times = np.reshape(valid_times, (-1, 2))
-    for (_, end), (start, _) in zip(sort_times[:-1], sort_times[1:]):
-        end_kept = np.any(
-            (valid_times[:, 0] < end) & (valid_times[:, 1] >= end)
-        )
-        start_kept = np.any(
-            (valid_times[:, 0] <= start) & (valid_times[:, 1] > start)
-        )
-        if start_kept and not end_kept:
-            return True
-    return False
+    ends, starts = sort_times[:-1, 1], sort_times[1:, 0]
+    valid_times = np.reshape(valid_times, (-1, 2))  # an empty list is 1-D
+    valid_start, valid_end = valid_times[:, :1], valid_times[:, 1:]
+    end_kept = ((valid_start < ends) & (valid_end >= ends)).any(axis=0)
+    start_kept = ((valid_start <= starts) & (valid_end > starts)).any(axis=0)
+    return bool(np.any(start_kept & ~end_kept))
 
 
 def _get_artifact_times(

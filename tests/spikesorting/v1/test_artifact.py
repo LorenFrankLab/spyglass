@@ -96,8 +96,8 @@ def test_may_cross_gap_flags_every_change(spike_v1):
     from spyglass.spikesorting.v1.artifact import _may_cross_gap
 
     def v1_result(times):
-        times = np.reshape(np.asarray(times, dtype=float), (-1, 2))
-        times = times[np.diff(times, axis=1).ravel() > 1]  # min_length=1
+        """Apply v1's min_length=1, then union_consolidate."""
+        times = Interval._by_length(np.reshape(times, (-1, 2)), min_length=1)
         if not len(times):
             return times
         return np.reshape(Interval(times).union_consolidate().times, (-1, 2))
@@ -116,7 +116,7 @@ def test_may_cross_gap_flags_every_change(spike_v1):
             continue
 
         before = v1_result(_subtract_before_1730(base, removals))
-        after = v1_result(Interval(base).subtract(removals).times)
+        after = v1_result(Interval(base).subtract(removals, min_length=1).times)
         if before.shape == after.shape and np.allclose(before, after):
             continue
         n_changed += 1
@@ -152,11 +152,9 @@ def test_check_1730(spike_v1, pop_art, art_interval, monkeypatch, trim):
         {"nwb_file_name": nwb_file_name}
     )
 
-    if not trim:
-        assert changed == []
-        return
-    assert [row["artifact_id"] for row in changed] == [pop_art["artifact_id"]]
-    assert changed[0]["seconds_kept"] == pytest.approx(trim * len(stored))
+    expected = {pop_art["artifact_id"]: trim * len(stored)} if trim else {}
+    found = {row["artifact_id"]: row["seconds_kept"] for row in changed}
+    assert found == pytest.approx(expected)
 
 
 @pytest.mark.parametrize(
