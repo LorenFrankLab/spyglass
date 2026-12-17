@@ -428,7 +428,9 @@ class DockerMySQLManager:
                 logline = f"Container {self.container_name} (exited)"
 
             if remove:
-                self.container.remove()
+                # v=True removes the image's declared volume, not the
+                # vol_dir bind mount, which is cleared below.
+                self.container.remove(v=True)
                 logline += " and removed"
 
             print(f"{logline}.")
