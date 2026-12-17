@@ -91,8 +91,9 @@ valid time, usually milliseconds, sometimes seconds. The fix restores the
 earlier behavior, so rows made before 0.5.5 are unaffected, as is v0.
 
 **Migration guide**: `check_1692` lists the rows that change. It detects
-artifacts again for rows that may be affected, so it reads their recordings,
-and it writes nothing. Refreshing a row is optional.
+artifacts again for rows that may be affected, reading each one's whole
+recording as `populate` does, and it writes nothing. Refreshing a row is
+optional.
 
 ```python
 from spyglass.common import IntervalList
