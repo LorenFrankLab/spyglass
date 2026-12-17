@@ -82,6 +82,51 @@ info = (
 rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 ```
 
+#### v1 Artifact Detection Removes Artifacts Across Gaps (#1730)
+
+When an artifact ran across a gap in the sort interval, v1 `ArtifactDetection`
+removed it before the gap only and kept the rest as valid time. Running v1
+artifact detection again can now give different valid times than a stored row.
+v0 is unaffected.
+
+**Impact**: an affected row keeps part of one artifact as valid time at each
+such gap, usually milliseconds, sometimes seconds. Sortings made with it
+include that time.
+
+**Migration guide**: `check_1730` lists the rows that change. It detects
+artifacts again for rows that may be affected, so it reads their recordings,
+and it writes nothing. Refreshing a row is optional: deleting its valid times
+also deletes the sortings made with them.
+
+```python
+from spyglass.common import IntervalList
+from spyglass.spikesorting.v1 import (
+    ArtifactDetection,
+    ArtifactDetectionSelection,
+    SpikeSortingRecordingSelection,
+)
+
+mine = (
+    ArtifactDetectionSelection * SpikeSortingRecordingSelection
+    & {"nwb_file_name": "my_session_.nwb"}
+)
+changed = ArtifactDetection().check_1730(mine.proj())
+# [{"artifact_id": ..., "nwb_file_name": ..., "seconds_kept": 0.05}, ...]
+
+# To refresh, delete the stored valid times (and sortings made with them),
+# then detect again
+for row in changed:
+    (
+        IntervalList
+        & {
+            "nwb_file_name": row["nwb_file_name"],
+            "interval_list_name": str(row["artifact_id"]),
+        }
+    ).delete()
+    (ArtifactDetection & {"artifact_id": row["artifact_id"]}).delete()
+ArtifactDetection().populate([{"artifact_id": r["artifact_id"]} for r in changed])
+```
+
 ### Documentation
 
 - Add LFP artifact detection to the LFP notebook #1641
@@ -149,9 +194,7 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     - Run `UserEnvironment` pip freeze via the active interpreter #1678
     - Fix `Interval.subtract` applying an interval that spans several base
         intervals to the first one only, and missing intervals passed out of
-        order. `IntervalList` rows with `pipeline="spikesorting_artifact_v1"` made
-        before this fix can keep artifact time where an artifact crossed a gap in
-        the sort interval #1730
+        order #1730
 
 - Decoding
 

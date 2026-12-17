@@ -146,61 +146,129 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
         4. Insert result into IntervalList with `artifact_id` as
             `interval_list_name`
         """
-        # FETCH:
-        # - artifact parameters
-        # - recording analysis nwb file
-        artifact_params, recording_analysis_nwb_file = (
-            ArtifactDetectionParameters
-            * SpikeSortingRecording
-            * ArtifactDetectionSelection
-            & key
-        ).fetch1("artifact_params", "analysis_file_name")
-        sort_interval_valid_times = (
-            IntervalList
-            & {
-                "nwb_file_name": (
-                    SpikeSortingRecordingSelection * ArtifactDetectionSelection
-                    & key
-                ).fetch1("nwb_file_name"),
-                "interval_list_name": (
-                    SpikeSortingRecordingSelection * ArtifactDetectionSelection
-                    & key
-                ).fetch1("interval_list_name"),
-            }
-        ).fetch_interval()
-
-        # DO:
-        # - load recording
-        recording_analysis_nwb_file_abs_path = AnalysisNwbfile.get_abs_path(
-            recording_analysis_nwb_file
-        )
-        recording = se.read_nwb_recording(
-            recording_analysis_nwb_file_abs_path, load_time_vector=True
+        nwb_file_name, sort_interval_valid_times = self._sort_interval(key)
+        artifact_removed_valid_times = self._detect(
+            key, sort_interval_valid_times
         )
 
-        # - detect artifacts
-        artifact_removed_valid_times, _ = _get_artifact_times(
-            recording,
-            sort_interval_valid_times,
-            **artifact_params,
-        )
-
-        # INSERT
-        # - into IntervalList
         IntervalList.insert1(
             dict(
-                nwb_file_name=(
-                    SpikeSortingRecordingSelection * ArtifactDetectionSelection
-                    & key
-                ).fetch1("nwb_file_name"),
+                nwb_file_name=nwb_file_name,
                 interval_list_name=str(key["artifact_id"]),
                 valid_times=artifact_removed_valid_times,
                 pipeline="spikesorting_artifact_v1",
             ),
             skip_duplicates=True,
         )
-        # - into ArtifactRemovedInterval
         self.insert1(key)
+
+    @staticmethod
+    def _sort_interval(key: dict) -> tuple:
+        """Return the NWB file name and sort interval of a selection."""
+        nwb_file_name, interval_list_name = (
+            SpikeSortingRecordingSelection * ArtifactDetectionSelection & key
+        ).fetch1("nwb_file_name", "interval_list_name")
+        sort_interval_valid_times = (
+            IntervalList
+            & {
+                "nwb_file_name": nwb_file_name,
+                "interval_list_name": interval_list_name,
+            }
+        ).fetch_interval()
+        return nwb_file_name, sort_interval_valid_times
+
+    @staticmethod
+    def _detect(key: dict, sort_interval_valid_times: Interval) -> np.ndarray:
+        """Detect artifacts for a selection and return the valid times."""
+        artifact_params, recording_analysis_nwb_file = (
+            ArtifactDetectionParameters
+            * SpikeSortingRecording
+            * ArtifactDetectionSelection
+            & key
+        ).fetch1("artifact_params", "analysis_file_name")
+        recording = se.read_nwb_recording(
+            AnalysisNwbfile.get_abs_path(recording_analysis_nwb_file),
+            load_time_vector=True,
+        )
+        artifact_removed_valid_times, _ = _get_artifact_times(
+            recording, sort_interval_valid_times, **artifact_params
+        )
+        return artifact_removed_valid_times
+
+    def check_1730(self, restriction: Union[dict, bool] = True) -> list:
+        """Find rows that the #1730 `Interval.subtract` fix changes.
+
+        Before the fix, an artifact that ran across a gap in the sort interval
+        was removed before the gap only. Rows that may have such a gap are
+        detected again, without writing anything, and compared with the
+        stored valid times.
+
+        Parameters
+        ----------
+        restriction : dict or bool, optional
+            Restriction on this table. Default True checks every row.
+
+        Returns
+        -------
+        list of dict
+            One per row whose times change: its key, ``nwb_file_name`` and
+            ``seconds_kept``, the artifact time the stored row keeps as valid.
+        """
+        changed = []
+        for key in (self & restriction).fetch("KEY"):
+            nwb_file_name, sort_interval_valid_times = self._sort_interval(key)
+            stored = (
+                IntervalList
+                & {
+                    "nwb_file_name": nwb_file_name,
+                    "interval_list_name": str(key["artifact_id"]),
+                }
+            ).fetch_interval()
+            if not _may_cross_gap(
+                sort_interval_valid_times.times, stored.times
+            ):
+                continue
+            detected = self._detect(key, sort_interval_valid_times)
+            kept = stored.subtract(np.reshape(detected, (-1, 2))).times
+            seconds_kept = float(np.sum(np.diff(np.reshape(kept, (-1, 2)))))
+            if seconds_kept > 0:
+                changed.append(
+                    dict(
+                        key,
+                        nwb_file_name=nwb_file_name,
+                        seconds_kept=seconds_kept,
+                    )
+                )
+        return changed
+
+
+def _may_cross_gap(sort_times: np.ndarray, valid_times: np.ndarray) -> bool:
+    """Return whether stored valid times may hide an artifact across a gap.
+
+    Before #1730, an artifact crossing a gap removed the end of the earlier
+    sort interval row and left the start of the next one. Other causes give
+    the same pattern, so a match only marks the row to check.
+
+    Parameters
+    ----------
+    sort_times : np.ndarray, shape (n_rows, 2)
+        Sort interval rows, in seconds.
+    valid_times : np.ndarray, shape (n_valid, 2)
+        Stored artifact-removed valid times, in seconds.
+    """
+    sort_times = np.reshape(sort_times, (-1, 2))
+    sort_times = sort_times[np.argsort(sort_times[:, 0])]
+    valid_times = np.reshape(valid_times, (-1, 2))
+    for (_, end), (start, _) in zip(sort_times[:-1], sort_times[1:]):
+        end_kept = np.any(
+            (valid_times[:, 0] < end) & (valid_times[:, 1] >= end)
+        )
+        start_kept = np.any(
+            (valid_times[:, 0] <= start) & (valid_times[:, 1] > start)
+        )
+        if start_kept and not end_kept:
+            return True
+    return False
 
 
 def _get_artifact_times(
