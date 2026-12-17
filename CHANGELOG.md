@@ -98,13 +98,16 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 `SortedSpikesGroup.fetch_spike_data(return_unit_ids=True)` and `UnitAnnotation`
 numbered units by their position in the NWB units table, but `CurationV1` and
 its labels use the NWB units-table id. These differ for most sortings:
-MountainSort 4 numbers units from 1, and a curation that applies merges has
-sparse ids. An annotation on unit 3 returned the spikes of the unit at position
+MountainSort 4 numbers units from 1, and a v0 curation that drops units or a v1
+curation that applies merges leaves gaps. An annotation on unit 3 returned the spikes of the unit at position
 3, which is NWB unit 4 in a MountainSort 4 sorting. `unit_id` is now the NWB
 units-table id.
 
-**Impact**: nothing changes for sortings whose ids are `0..n-1`. For others, the
-returned `unit_id`s change, and stored `UnitAnnotation` rows hold positions.
+**Impact**: spike times, their order and which units are kept do not change, so
+decoding, firing rates and MUA get the same input. For sortings whose ids are
+not `0..n-1`, the returned `unit_id`s change: code that zips them with spike
+times is unaffected, code that indexes spike times by them is not. Stored
+`UnitAnnotation` rows hold positions.
 Read with this version, those rows return the next unit's spikes, or raise when
 the position is not a unit id. Separately, `include_labels` on a curation with
 no labels now returns none of its units, with a warning naming the merge id; it
