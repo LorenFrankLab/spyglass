@@ -164,6 +164,7 @@ others first with `migrate_positional_unit_ids(dry_run=False, merge_ids=[...])`.
 - Stop calling `populate()` on deprecated `make`s in tests #1678
 - Repair a stale raw external checksum when a container is reused #1678
 - Force the v1 recompute selection attempt in its test fixture #1678
+- Remove the test MySQL container's data volume with the container #1732
 - Monitor open NWBs, and close under RAM or file-descriptior pressure. Adds
     `close_nwb()` (and implements for `fetch_dataframe` and similar),
     `custom.nwb_cache` config, and a `psutil` dependency #1606
@@ -189,6 +190,10 @@ others first with `migrate_positional_unit_ids(dry_run=False, merge_ids=[...])`.
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
+- `convert_dataset_type` keeps a chunked dataset's `maxshape` and leaves the
+    original dataset in place when the dtype conversion fails #1711
+- Ingest the test NWB file only for tests that request it, and start the test
+    database on first connection #1731
 
 ### Pipelines
 
@@ -201,6 +206,12 @@ others first with `migrate_positional_unit_ids(dry_run=False, merge_ids=[...])`.
     - Pair waveform-feature units with spike times by label, not position #1678
     - `UnitWaveformFeatures.fetch_data` returns two empty lists for a feature set
         with no units #1716
+    - `_get_peak_amplitude` reads amplitudes at the waveform extractor's
+        `nbefore`, not the window midpoint, when `estimate_peak_time=False`. v1
+        `UnitWaveformFeatures` amplitude features change for
+        `waveform_extraction_params` whose `ms_before` and `ms_after` differ.
+        Existing rows keep the old values; delete and repopulate them to update
+        #1711
 
 - Position
 
@@ -239,6 +250,14 @@ others first with `migrate_positional_unit_ids(dry_run=False, merge_ids=[...])`.
     - Unit criteria exclude missing values in nullable (`pd.NA`) columns #1716
     - `firing_rate_from_spike_indicator` returns a `(n_time, 0)` rate for zero
         units #1716
+    - `plot_burst_pair_peaks` handles a single pair and units with more than four
+        channels #1711
+    - Rename `calculate_isi_violation`'s `isi_threshold_s` to `isi_threshold_ms`,
+        since the value is in milliseconds. The old name is logged in
+        `ActivityLog` and scheduled for removal in 0.7.0 #1711
+    - Import `kachery_cloud` only inside the v0/v1 FigURL functions that use
+        it, so spike sorting, decoding and MUA import without the
+        `kachery-legacy` extra #1719
 
 ## [0.6.0] (Sep 1st 2026)
 
