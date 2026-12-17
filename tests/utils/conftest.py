@@ -203,6 +203,16 @@ def graph_schema(SpyglassMixin, _Merge):
             )
         ]
 
+    class DoubleRefNode(SpyglassMixin, dj.Lookup):
+        definition = """
+        -> OtherParentNode
+        other_attr: int  # shares a name with the parent, not a reference
+        ---
+        -> OtherParentNode.proj(ref_other_id='other_id')
+        """
+        # References other_id 4 directly and 5 through ref_other_id
+        contents = [(4, 0, 5)]
+
     class MergeOutput(_Merge, SpyglassMixin):
         definition = """
         merge_id: uuid
@@ -235,6 +245,7 @@ def graph_schema(SpyglassMixin, _Merge):
         "PkSkNode": PkSkNode,
         "PkAliasNode": PkAliasNode,
         "SkAliasNode": SkAliasNode,
+        "DoubleRefNode": DoubleRefNode,
         "MergeOutput": MergeOutput,
         "MergeChild": MergeChild,
     }

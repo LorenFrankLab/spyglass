@@ -207,86 +207,29 @@ def test_mixin_del_orphans(dj_conn, Mixin, MixinChild):
     assert post_del == 0, "Delete orphans not working."
 
 
-def test_mixin_del_orphans_shared_secondary(schema_test, SpyglassMixin):
-    """A secondary attribute in both parent and child does not raise.
-
-    The child is matched on the other shared attributes.
-    """
-
-    class SharedParent(SpyglassMixin, dj.Lookup):
-        definition = """
-        id : int
-        ---
-        label : int
-        """
-        contents = [(0, 5), (1, 5)]
-
-    class SharedChild(SpyglassMixin, dj.Lookup):
-        definition = """
-        -> SharedParent
-        ---
-        label : int
-        """
-        contents = [(0, 7)]
-
-    schema_test(SharedParent)
-    schema_test(SharedChild)
-    orphans = SharedParent().delete_orphans(dry_run=True)
-    assert orphans.fetch("id").tolist() == [1], "Wrong orphans."
-
-
-def test_mixin_del_orphans_secondary_foreign_key(schema_test, SpyglassMixin):
-    """A foreign key below the --- line is matched on the parent key."""
-
-    class SecondaryParent(SpyglassMixin, dj.Lookup):
-        definition = """
-        id : int
-        ---
-        label : int
-        """
-        contents = [(0, 5), (1, 5), (2, 5)]
-
-    class SecondaryChild(SpyglassMixin, dj.Lookup):
-        definition = """
-        child_id : int
-        ---
-        -> SecondaryParent
-        label : int
-        """
-        contents = [(10, 0, 7), (11, 2, 5)]
-
-    schema_test(SecondaryParent)
-    schema_test(SecondaryChild)
-    orphans = SecondaryParent().delete_orphans(dry_run=True)
-    assert orphans.fetch("id").tolist() == [1], "Wrong orphans."
-
-
-def test_mixin_del_orphans_renamed_foreign_key(schema_test, SpyglassMixin):
-    """A renamed foreign key is matched on the other shared attributes.
-
-    The child references only (0, "x"). Row (0, "y") shares group_id with it,
-    so it is not an orphan although no child references it.
-    """
-
-    class RenamedParent(SpyglassMixin, dj.Lookup):
-        definition = """
-        group_id : int
-        name : varchar(8)
-        """
-        contents = [(0, "x"), (0, "y"), (1, "z")]
-
-    class RenamedChild(SpyglassMixin, dj.Lookup):
-        definition = """
-        -> RenamedParent.proj(other_name="name")
-        """
-        contents = [(0, "x")]
-
-    schema_test(RenamedParent)
-    schema_test(RenamedChild)
-    orphans = RenamedParent().delete_orphans(dry_run=True)
-    assert orphans.fetch(as_dict=True) == [
-        {"group_id": 1, "name": "z"}
-    ], "Wrong orphans."
+@pytest.mark.parametrize(
+    "table, orphan_keys",
+    [
+        # IntermediateNode references it below the --- line
+        ("ParentNode", [(0,), (9,)]),
+        # DoubleRefNode references it twice, once renamed, and its own key
+        # has an other_attr that is not a reference
+        ("OtherParentNode", [(6,), (7,), (8,)]),
+        # BranchNode shares the secondary attribute parent_id
+        ("IntermediateNode", [(3,)]),
+        # PkAliasNode renames pk_id in its primary key
+        ("PkNode", [(3, 4)]),
+        # SkAliasNode renames sk_id below the --- line, and shares the
+        # secondary attribute intermediate_id
+        ("SkNode", [(0,), (1,)]),
+    ],
+)
+def test_orphans_match_on_foreign_key(graph_tables, table, orphan_keys):
+    """Orphans are the rows no child references through its foreign key."""
+    orphans = graph_tables[table]().delete_orphans(dry_run=True)
+    assert sorted(tuple(k.values()) for k in orphans.fetch("KEY")) == (
+        orphan_keys
+    ), f"Wrong orphans for {table}."
 
 
 def test_test_mode_property_uses_settings(schema_test, Mixin):
