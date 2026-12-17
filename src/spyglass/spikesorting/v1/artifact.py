@@ -1,3 +1,4 @@
+import bisect
 import uuid
 from typing import List, Union
 
@@ -269,8 +270,8 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
             )
         )
 
-        changed, unreadable = [], []
-        n_read = 0
+        changed = []
+        n_read = n_unreadable = 0
         for row in rows:
             stored = Interval(stored_times[str(row["artifact_id"])]).times
             gaps = _flagged_gaps(
@@ -292,7 +293,7 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
                     )
             except Exception as err:  # one unreadable file shouldn't end it
                 logger.warning(f"check_1692: cannot read {path}: {err}")
-                unreadable.append(row["artifact_id"])
+                n_unreadable += 1
                 continue
             if seconds_kept > 0:
                 changed.append(
@@ -305,7 +306,7 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
         logger.info(
             f"check_1692: checked {len(rows)} rows, read {n_read} recordings, "
             + f"{len(changed)} keep artifact time, "
-            + f"{len(unreadable)} could not be read."
+            + f"{n_unreadable} could not be read."
         )
         return changed
 
@@ -341,78 +342,75 @@ def _flagged_gaps(
     return gaps[start_kept & ~end_kept]
 
 
-def _first_index_at_or_after(times, t: float) -> int:
-    """Bisect sorted times, reading one sample per step from a dataset."""
-    lo, hi = 0, len(times)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if times[mid] < t:
-            lo = mid + 1
-        else:
-            hi = mid
-    return lo
-
-
 def _crossing_removal(
-    data, times, gap: np.ndarray, artifact_params: dict, before: int = 256
+    data,
+    times,
+    gap: np.ndarray,
+    zscore_thresh: Union[float, None] = None,
+    amplitude_thresh_uV: Union[float, None] = None,
+    proportion_above_thresh: float = 1.0,
+    removal_window_ms: float = 1.0,
+    **_,
 ) -> Union[List[float], None]:
     """Return the removal interval running across a gap, or None.
 
     A sample's artifact status depends only on that sample, so detection runs
-    on the samples around the gap, reading further forward until the removal
-    ends where no later artifact window could reach it.
+    on the samples from just before the gap, reading forward in chunks until
+    no later artifact window could reach the last artifact found.
 
     Parameters
     ----------
     data : array-like, shape (n_samples, n_channels)
-        Raw traces; an h5py dataset is read one slice at a time.
+        Raw traces; an h5py dataset is read one chunk at a time.
     times : array-like, shape (n_samples,)
         Timestamps in seconds.
     gap : np.ndarray, shape (2,)
         End of the earlier sort interval row and start of the next.
-    artifact_params : dict
-        The row's ArtifactDetectionParameters.
+    zscore_thresh, amplitude_thresh_uV, proportion_above_thresh,
+    removal_window_ms
+        As for `_get_artifact_times`.
     """
-    amplitude_thresh, zscore_thresh, proportion_above_thresh = (
+    amplitude_thresh_uV, zscore_thresh, proportion_above_thresh = (
         _check_artifact_thresholds(
-            amplitude_thresh=artifact_params.get("amplitude_thresh_uV"),
-            zscore_thresh=artifact_params.get("zscore_thresh"),
-            proportion_above_thresh=artifact_params.get(
-                "proportion_above_thresh", 1.0
-            ),
+            amplitude_thresh=amplitude_thresh_uV,
+            zscore_thresh=zscore_thresh,
+            proportion_above_thresh=proportion_above_thresh,
         )
     )
-    removal_window_ms = artifact_params.get("removal_window_ms", 1.0)
-    half_win = removal_window_ms / 1000 * 0.5
+    window = removal_window_ms / 1000  # artifacts closer than this merge
     gap_end, gap_start = gap
-    i_after = _first_index_at_or_after(times, gap_start)
-    lo = max(i_after - before, 0)
-    after = 1024
-    while True:
-        hi = min(i_after + after, len(times))
-        local_times = np.asarray(times[lo:hi], dtype=float)
-        frames = _artifact_frames(
-            np.asarray(data[lo:hi]),
+    first = max(bisect.bisect_left(times, gap_start) - 256, 0)
+    frames, last_artifact = [], None
+    stop, step = first, 1024
+    while stop < len(times):
+        start, stop = stop, min(stop + step, len(times))
+        chunk_times = np.asarray(times[start:stop], dtype=float)
+        found = _artifact_frames(
+            np.asarray(data[start:stop]),
             zscore_thresh,
-            amplitude_thresh,
+            amplitude_thresh_uV,
             proportion_above_thresh,
         )
-        if not len(frames):
-            return None
-        removals = Interval(frames, from_inds=True).add_removal_window(
-            removal_window_ms, local_times
-        )
-        removals = np.reshape(removals.times, (-1, 2))
-        crossing = removals[
-            (removals[:, 0] <= gap_end) & (removals[:, 1] > gap_start)
-        ]
-        if not len(crossing):
-            return None
-        end = crossing[:, 1].max()
-        # Done once no later sample's window could reach back to `end`
-        if hi == len(times) or end + 2 * half_win < local_times[-1]:
-            return [float(crossing[:, 0].min()), float(end)]
-        after *= 4
+        if len(found):
+            frames.append(found + start - first)
+            last_artifact = chunk_times[found[-1]]
+        if last_artifact is None or chunk_times[-1] > last_artifact + window:
+            break
+        step = min(4 * step, 2**18)
+    if not frames:
+        return None
+    removals = Interval(
+        np.concatenate(frames), from_inds=True
+    ).add_removal_window(
+        removal_window_ms, np.asarray(times[first:stop], dtype=float)
+    )
+    removals = np.reshape(removals.times, (-1, 2))
+    crossing = removals[
+        (removals[:, 0] <= gap_end) & (removals[:, 1] > gap_start)
+    ]
+    if not len(crossing):
+        return None
+    return [float(crossing[:, 0].min()), float(crossing[:, 1].max())]
 
 
 def _seconds_kept(
@@ -434,7 +432,7 @@ def _seconds_kept(
     crossings = [
         removal
         for gap in gaps
-        if (removal := _crossing_removal(data, times, gap, artifact_params))
+        if (removal := _crossing_removal(data, times, gap, **artifact_params))
         is not None
     ]
     if not crossings:

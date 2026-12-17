@@ -147,7 +147,7 @@ def test_flagged_gaps_cover_every_change(spike_v1):
         ),
     ],
 )
-def test_seconds_kept_matches_detection(spike_v1, params, monkeypatch):
+def test_seconds_kept_matches_detection(spike_v1, params):
     """Reading around gaps gives the time full detection removes."""
     import spikeinterface as si
 
@@ -183,22 +183,15 @@ def test_seconds_kept_matches_detection(spike_v1, params, monkeypatch):
         starts = np.concatenate([[0], bounds[:-1]])
         sort_times = np.stack([times[starts], times[bounds - 1]], axis=1)
 
-        removals = []
-        subtract = Interval.subtract
-
-        def record_removals(self, other, *args, **kwargs):
-            removals.append(Interval(other).times)
-            return subtract(self, other, *args, **kwargs)
-
-        monkeypatch.setattr(Interval, "subtract", record_removals)
-        fixed, _ = artifact._get_artifact_times(
+        fixed, removals = artifact._get_artifact_times(
             recording, Interval(sort_times), n_jobs=1, **params
         )
-        monkeypatch.setattr(Interval, "subtract", subtract)
-        if not removals:
+        if not len(removals):
             continue  # nothing detected
         stored = _v1_finish(
-            _subtract_before_1692(sort_times, np.reshape(removals[0], (-1, 2)))
+            _subtract_before_1692(
+                sort_times, np.reshape(removals.times, (-1, 2))
+            )
         )
         expected = np.diff(stored).sum() - np.diff(fixed).sum()
         n_changed += expected > 1e-9
