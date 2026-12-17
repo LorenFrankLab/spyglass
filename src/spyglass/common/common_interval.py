@@ -319,4 +319,4 @@ class IntervalList(SpyglassIngestion, dj.Manual):
 
 
 # Re-exported so existing imports from this module keep working.
-from spyglass.utils.interval import Interval, IntervalLike, T  # noqa: F401
+from spyglass.utils.interval import Interval, IntervalLike  # noqa: F401
