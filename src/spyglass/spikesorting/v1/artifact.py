@@ -271,7 +271,7 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
         )
 
         changed = []
-        n_read = n_unreadable = 0
+        n_flagged = n_unreadable = 0
         for row in rows:
             stored = Interval(stored_times[str(row["artifact_id"])]).times
             gaps = _flagged_gaps(
@@ -279,7 +279,7 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
             )
             if not len(gaps):
                 continue
-            n_read += 1
+            n_flagged += 1
             path = AnalysisNwbfile.get_abs_path(row["analysis_file_name"])
             try:
                 with h5py.File(path, "r") as f:
@@ -304,9 +304,9 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
                     )
                 )
         logger.info(
-            f"check_1692: checked {len(rows)} rows, read {n_read} recordings, "
-            + f"{len(changed)} keep artifact time, "
-            + f"{n_unreadable} could not be read."
+            f"check_1692: checked {len(rows)} rows, {n_flagged} with flagged "
+            + f"gaps, {len(changed)} keep artifact time, {n_unreadable} "
+            + "recordings could not be read."
         )
         return changed
 
