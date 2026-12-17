@@ -31,6 +31,17 @@ from spyglass.common.common_user import UserEnvironment
 UserEnvironment().alter()
 ```
 
+```python
+# Remap UnitAnnotation rows made before #1716 from positions to NWB unit ids.
+# Run once, before anyone adds annotations with this version.
+from spyglass.spikesorting.analysis.v1.unit_annotation import UnitAnnotation
+
+audit = UnitAnnotation.audit_positional_unit_ids()  # merges to remap
+merge_ids = audit["spikesorting_merge_id"].tolist()
+UnitAnnotation.migrate_positional_unit_ids(merge_ids)  # dry run: {merge_id: {old: new}}
+UnitAnnotation.migrate_positional_unit_ids(merge_ids, dry_run=False)
+```
+
 ### Breaking Changes
 
 #### `LabMemberInfo` Takes Five Values (#1686)
@@ -81,6 +92,32 @@ info = (
 # ... or keep every electrode of the group
 rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 ```
+
+#### Sorted-Spikes Unit Ids Are NWB Unit Ids (#1716)
+
+`SortedSpikesGroup.fetch_spike_data(return_unit_ids=True)` and `UnitAnnotation`
+numbered units by their position in the NWB units table, but `CurationV1` and
+its labels use the NWB units-table id. These differ for most sortings:
+MountainSort 4 numbers units from 1, and a v0 curation that drops units or a v1
+curation that applies merges leaves gaps. An annotation on unit 3 returned the spikes of the unit at position
+3, which is NWB unit 4 in a MountainSort 4 sorting. `unit_id` is now the NWB
+units-table id.
+
+**Impact**: spike times, their order and which units are kept do not change, so
+decoding, firing rates and MUA get the same input. For sortings whose ids are
+not `0..n-1`, the returned `unit_id`s change: code that zips them with spike
+times is unaffected, code that indexes spike times by them is not. Stored
+`UnitAnnotation` rows hold positions.
+Read with this version, those rows return the next unit's spikes, or raise when
+the position is not a unit id. Separately, `include_labels` on a curation with
+no labels now returns none of its units, with a warning naming the merge id; it
+returned every unit.
+
+**Migration guide**: run the Release Notes snippet once, before anyone adds
+annotations with this version. The audit cannot tell positions from NWB ids, so
+it also lists merges annotated since; a second run would shift their ids again.
+If a stored id is not a valid position, the migration changes nothing and its
+error names every such merge: leave those out of `merge_ids`.
 
 ### Documentation
 
@@ -156,6 +193,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Decoding
 
     - Pair waveform-feature units with spike times by label, not position #1678
+    - `UnitWaveformFeatures.fetch_data` returns two empty lists for a feature set
+        with no units #1716
     - `_get_peak_amplitude` reads amplitudes at the waveform extractor's
         `nbefore`, not the window midpoint, when `estimate_peak_time=False`. v1
         `UnitWaveformFeatures` amplitude features change for
@@ -192,6 +231,14 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     - Split recording and artifact restrictions in merge-id lookup #1678
     - `SpikeSorting.get_sorting` returns a valid zero-unit sorting when no spikes
         #1678
+    - `SortedSpikesGroup.fetch_spike_data` and `UnitAnnotation` use NWB unit ids,
+        not positions. Add `UnitAnnotation.audit_positional_unit_ids` and
+        `migrate_positional_unit_ids` for stored annotations #1716
+    - `SortedSpikesGroup.fetch_spike_data` skips zero-unit sortings, and applies
+        label filters to curations with no label column #1716
+    - Unit criteria exclude missing values in nullable (`pd.NA`) columns #1716
+    - `firing_rate_from_spike_indicator` returns a `(n_time, 0)` rate for zero
+        units #1716
     - `plot_burst_pair_peaks` handles a single pair and units with more than four
         channels #1711
     - Rename `calculate_isi_violation`'s `isi_threshold_s` to `isi_threshold_ms`,
