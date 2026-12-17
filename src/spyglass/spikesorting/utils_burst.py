@@ -89,7 +89,7 @@ def plot_burst_xcorrel(
 def plot_burst_pair_peaks(
     pairs: List[Tuple[int, int]], peak_amps: Dict[int, np.ndarray]
 ):
-    """Plot peak amplitudes and timestamps for a list of unit pairs."""
+    """Plot per-channel peak amplitude histograms for a list of unit pairs."""
     n_cols = 4
     # squeeze=False keeps ``axes`` 2-D for a single pair.
     fig, axes = plt.subplots(
