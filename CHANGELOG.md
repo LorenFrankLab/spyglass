@@ -32,15 +32,14 @@ UserEnvironment().alter()
 ```
 
 ```python
-# Remap UnitAnnotation unit ids from positions to NWB unit ids (#1716). The
-# new UnitAnnotationPositionalIdMigration table is declared on import.
+# Remap UnitAnnotation rows made before #1716 from positions to NWB unit ids.
+# Run once, before anyone adds annotations with this version.
 from spyglass.spikesorting.analysis.v1.unit_annotation import UnitAnnotation
 
-UnitAnnotation.audit_positional_unit_ids()  # merges that need a decision
-UnitAnnotation.migrate_positional_unit_ids()  # dry run: {merge_id: {old: new}}
-# Before the next line, mark any merge whose stored ids already are NWB ids.
-# See "Sorted-Spikes Unit Ids Are NWB Unit Ids" under Breaking Changes.
-UnitAnnotation.migrate_positional_unit_ids(dry_run=False)
+audit = UnitAnnotation.audit_positional_unit_ids()  # merges to remap
+merge_ids = audit["spikesorting_merge_id"].tolist()
+UnitAnnotation.migrate_positional_unit_ids(merge_ids)  # dry run: {merge_id: {old: new}}
+UnitAnnotation.migrate_positional_unit_ids(merge_ids, dry_run=False)
 ```
 
 ### Breaking Changes
@@ -97,38 +96,25 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 #### Sorted-Spikes Unit Ids Are NWB Unit Ids (#1716)
 
 `SortedSpikesGroup.fetch_spike_data(return_unit_ids=True)` and `UnitAnnotation`
-numbered units by their position in the NWB units table. A curation that applies
-merges has sparse unit ids, so a position could name another unit, and an
-annotation could return another unit's spikes. `unit_id` is now the NWB
-units-table id, the same id `CurationV1` uses.
+numbered units by their position in the NWB units table, but `CurationV1` and
+its labels use the NWB units-table id. These differ for most sortings:
+MountainSort 4 numbers units from 1, and a curation that applies merges has
+sparse ids. An annotation on unit 3 returned the spikes of the unit at position
+3, which is NWB unit 4 in a MountainSort 4 sorting. `unit_id` is now the NWB
+units-table id.
 
 **Impact**: nothing changes for sortings whose ids are `0..n-1`. For others, the
-returned `unit_id`s change, and stored `UnitAnnotation` rows need migrating.
-Until a merge is migrated, `fetch_unit_spikes` and `add_annotation` raise on it.
-`UnitAnnotationPositionalIdMigration` records migrated merges. `add_annotation`
-now runs inside a caller's open transaction, so the caller must roll back if it
-fails. Separately, `include_labels` on a curation with no labels now returns
-none of its units, with a warning naming the merge id; it returned every unit.
+returned `unit_id`s change, and stored `UnitAnnotation` rows hold positions.
+Read with this version, those rows return the next unit's spikes, or raise when
+the position is not a unit id. Separately, `include_labels` on a curation with
+no labels now returns none of its units, with a warning naming the merge id; it
+returned every unit.
 
-**Migration guide**: run the Release Notes snippet. Everyone who writes
-`UnitAnnotation` rows must upgrade first: an older Spyglass still writes
-positions, with no check, into a merge that is already migrated. The migration
-treats each stored id as a position, so if the audit lists a merge whose
-`stored_unit_ids` already are NWB ids, mark it instead of remapping it:
-
-```python
-from spyglass.spikesorting.analysis.v1.unit_annotation import (
-    UnitAnnotationPositionalIdMigration,
-)
-
-UnitAnnotationPositionalIdMigration.insert1(
-    {"spikesorting_merge_id": merge_id, "migration_version": 1}
-)
-```
-
+**Migration guide**: run the Release Notes snippet once, before anyone adds
+annotations with this version. The audit cannot tell positions from NWB ids, so
+it also lists merges annotated since; a second run would shift their ids again.
 If a stored id is not a valid position, the migration changes nothing and its
-error names every such merge. Mark or correct those merges, or migrate the
-others first with `migrate_positional_unit_ids(dry_run=False, merge_ids=[...])`.
+error names every such merge: leave those out of `merge_ids`.
 
 ### Documentation
 
@@ -243,8 +229,8 @@ others first with `migrate_positional_unit_ids(dry_run=False, merge_ids=[...])`.
     - `SpikeSorting.get_sorting` returns a valid zero-unit sorting when no spikes
         #1678
     - `SortedSpikesGroup.fetch_spike_data` and `UnitAnnotation` use NWB unit ids,
-        not positions. Add `UnitAnnotation.migrate_positional_unit_ids` for stored
-        annotations #1716
+        not positions. Add `UnitAnnotation.audit_positional_unit_ids` and
+        `migrate_positional_unit_ids` for stored annotations #1716
     - `SortedSpikesGroup.fetch_spike_data` skips zero-unit sortings, and applies
         label filters to curations with no label column #1716
     - Unit criteria exclude missing values in nullable (`pd.NA`) columns #1716

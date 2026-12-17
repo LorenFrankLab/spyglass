@@ -1,7 +1,8 @@
-"""Database-backed tests for migrating positional UnitAnnotation ids."""
+"""Database-backed tests for UnitAnnotation unit ids and their remapping."""
 
 from uuid import uuid4
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -13,6 +14,17 @@ from tests.spikesorting._annotation_fixtures import (
 
 pytestmark = pytest.mark.integration
 
+SPARSE_IDS = [2, 3, 4, 10]
+DENSE_IDS = [0, 1, 2, 3]
+
+
+def _units(unit_ids):
+    """A units table whose spike times encode each unit's NWB id."""
+    return pd.DataFrame(
+        {"spike_times": [np.array([unit_id + 0.1]) for unit_id in unit_ids]},
+        index=pd.Index(unit_ids),
+    )
+
 
 @pytest.fixture
 def annotation_case(annotation_table, monkeypatch):
@@ -22,8 +34,8 @@ def annotation_case(annotation_table, monkeypatch):
     sparse_id = uuid4()
     dense_id = uuid4()
     payloads = {
-        sparse_id: {"object_id": pd.DataFrame(index=pd.Index([2, 3, 4, 10]))},
-        dense_id: {"object_id": pd.DataFrame(index=pd.Index([0, 1, 2, 3]))},
+        sparse_id: {"object_id": _units(SPARSE_IDS)},
+        dense_id: {"object_id": _units(DENSE_IDS)},
     }
     monkeypatch.setattr(
         module, "SpikeSortingOutput", FakeSpikeSortingOutput(payloads)
@@ -51,7 +63,6 @@ def annotation_case(annotation_table, monkeypatch):
 
     yield {
         "table": annotation_table,
-        "marker": annotation_table._positional_id_migration_table,
         "sparse_id": sparse_id,
         "dense_id": dense_id,
         "payloads": payloads,
@@ -68,22 +79,56 @@ def _fetch_rows(relation):
     )
 
 
+def _payload(table, merge_id):
+    """Annotation contents of one merge, without unit ids, sorted."""
+    return sorted(
+        (row["annotation"], row["label"], row["quantification"])
+        for row in (
+            table.Annotation & {"spikesorting_merge_id": merge_id}
+        ).fetch(as_dict=True)
+    )
+
+
+@pytest.mark.parametrize(
+    "merge, namespace", [("sparse_id", SPARSE_IDS), ("dense_id", DENSE_IDS)]
+)
+def test_fetch_selects_by_nwb_unit_id(annotation_case, merge, namespace):
+    """unit_id 3 returns NWB unit 3's spikes, whatever its position."""
+    case = annotation_case
+    merge_id = case[merge]
+    case["table"].insert1(
+        {"spikesorting_merge_id": merge_id, "unit_id": 3}, skip_duplicates=True
+    )
+
+    spikes, unit_ids = (
+        case["table"] & {"spikesorting_merge_id": merge_id, "unit_id": 3}
+    ).fetch_unit_spikes(return_unit_ids=True)
+
+    assert 3 in namespace
+    np.testing.assert_array_equal(spikes, [[3.1]])
+    assert unit_ids == [{"spikesorting_merge_id": merge_id, "unit_id": 3}]
+
+
+def test_fetch_refuses_id_missing_from_sorting(annotation_case):
+    """A positional id with no NWB unit raises instead of returning spikes."""
+    case = annotation_case
+    with pytest.raises(ValueError, match="audit_positional_unit_ids"):
+        (
+            case["table"]
+            & {"spikesorting_merge_id": case["sparse_id"], "unit_id": 0}
+        ).fetch_unit_spikes()
+
+
 def test_audit_lists_sparse_namespace_only(annotation_case):
     case = annotation_case
 
     audit = case["table"].audit_positional_unit_ids()
 
-    assert audit.columns.tolist() == [
-        "spikesorting_merge_id",
-        "n_units",
-        "true_unit_ids",
-        "stored_unit_ids",
-    ]
     assert audit.to_dict("records") == [
         {
             "spikesorting_merge_id": case["sparse_id"],
             "n_units": 4,
-            "true_unit_ids": [2, 3, 4, 10],
+            "true_unit_ids": SPARSE_IDS,
             "stored_unit_ids": [0, 1, 2, 3],
         }
     ]
@@ -95,7 +140,7 @@ def test_dry_run_returns_mapping_without_writes(annotation_case):
     masters_before = _fetch_rows(table)
     annotations_before = _fetch_rows(table.Annotation)
 
-    plan = table.migrate_positional_unit_ids()
+    plan = table.migrate_positional_unit_ids([case["sparse_id"]])
 
     assert plan == {case["sparse_id"]: {0: 2, 1: 3, 2: 4, 3: 10}}
     assert _fetch_rows(table) == masters_before
@@ -105,76 +150,29 @@ def test_dry_run_returns_mapping_without_writes(annotation_case):
 def test_apply_rewrites_ids_and_preserves_payload(annotation_case):
     case = annotation_case
     table = case["table"]
-    sparse_restriction = {"spikesorting_merge_id": case["sparse_id"]}
-    payload_before = sorted(
-        (
-            row["annotation"],
-            row["label"],
-            row["quantification"],
-        )
-        for row in (table.Annotation & sparse_restriction).fetch(as_dict=True)
-    )
+    payload_before = _payload(table, case["sparse_id"])
 
-    plan = table.migrate_positional_unit_ids(dry_run=False)
+    plan = table.migrate_positional_unit_ids(
+        [case["sparse_id"], case["dense_id"]], dry_run=False
+    )
 
     assert plan == {case["sparse_id"]: {0: 2, 1: 3, 2: 4, 3: 10}}
-    assert stored_unit_ids(table, case["sparse_id"]) == [2, 3, 4, 10]
-    assert stored_unit_ids(table, case["dense_id"]) == [0, 1, 2, 3]
-    payload_after = sorted(
-        (
-            row["annotation"],
-            row["label"],
-            row["quantification"],
-        )
-        for row in (table.Annotation & sparse_restriction).fetch(as_dict=True)
-    )
-    assert payload_after == payload_before
-
-    marker = case["marker"] & sparse_restriction
-    assert marker.fetch1("migration_version") == 1
-    assert table.audit_positional_unit_ids().empty
-
-    masters_after = _fetch_rows(table)
-    annotations_after = _fetch_rows(table.Annotation)
-    assert table.migrate_positional_unit_ids(dry_run=False) == {}
-    assert _fetch_rows(table) == masters_after
-    assert _fetch_rows(table.Annotation) == annotations_after
+    assert stored_unit_ids(table, case["sparse_id"]) == SPARSE_IDS
+    assert stored_unit_ids(table, case["dense_id"]) == DENSE_IDS
+    assert _payload(table, case["sparse_id"]) == payload_before
+    # Annotation "annotation-1" was on position 1, which is NWB unit 3.
+    sparse = {"spikesorting_merge_id": case["sparse_id"]}
+    unit_id = (
+        table.Annotation & sparse & {"annotation": "annotation-1"}
+    ).fetch1("unit_id")
+    spikes = (table & sparse & {"unit_id": unit_id}).fetch_unit_spikes()
+    np.testing.assert_array_equal(spikes, [[3.1]])
 
 
-def test_invalid_position_aborts_without_writes(annotation_case):
-    case = annotation_case
-    table = case["table"]
-    table.Annotation.delete_quick()
-    table.delete_quick()
-    table.insert(
-        [
-            {"spikesorting_merge_id": case["sparse_id"], "unit_id": 0},
-            {"spikesorting_merge_id": case["sparse_id"], "unit_id": 7},
-        ]
-    )
-    table.Annotation.insert1(
-        {
-            "spikesorting_merge_id": case["sparse_id"],
-            "unit_id": 7,
-            "annotation": "invalid-position",
-            "label": "preserve-me",
-            "quantification": 7.5,
-        }
-    )
-    masters_before = _fetch_rows(table)
-    annotations_before = _fetch_rows(table.Annotation)
-
-    with pytest.raises(ValueError, match="outside the positional range"):
-        table.migrate_positional_unit_ids(dry_run=False)
-
-    assert _fetch_rows(table) == masters_before
-    assert _fetch_rows(table.Annotation) == annotations_before
-
-
-def test_invalid_positions_named_together_and_merge_ids_skips_them(
+def test_invalid_positions_abort_and_are_named_together(
     annotation_case, monkeypatch
 ):
-    """One error names every invalid merge; merge_ids migrates the rest."""
+    """One error names every merge whose ids are not positions; no writes."""
     import spyglass.spikesorting.analysis.v1.unit_annotation as module
 
     case = annotation_case
@@ -182,10 +180,7 @@ def test_invalid_positions_named_together_and_merge_ids_skips_them(
     bad_ids = [uuid4(), uuid4()]
     payloads = {
         **case["payloads"],
-        **{
-            bad_id: {"object_id": pd.DataFrame(index=pd.Index([2, 5, 9]))}
-            for bad_id in bad_ids
-        },
+        **{bad_id: {"object_id": _units([2, 5, 9])} for bad_id in bad_ids},
     }
     monkeypatch.setattr(
         module, "SpikeSortingOutput", FakeSpikeSortingOutput(payloads)
@@ -194,29 +189,13 @@ def test_invalid_positions_named_together_and_merge_ids_skips_them(
         [{"spikesorting_merge_id": bad_id, "unit_id": 9} for bad_id in bad_ids]
     )
     masters_before = _fetch_rows(table)
+    annotations_before = _fetch_rows(table.Annotation)
 
-    with pytest.raises(ValueError) as excinfo:
-        table.migrate_positional_unit_ids(dry_run=False)
+    with pytest.raises(ValueError, match="not positions") as excinfo:
+        table.migrate_positional_unit_ids(
+            [case["sparse_id"], *bad_ids], dry_run=False
+        )
 
-    assert all(
-        str(bad_id) in str(excinfo.value) for bad_id in bad_ids
-    ), "Error does not name every merge with an invalid position"
-    assert _fetch_rows(table) == masters_before, "Rows changed on a failure"
-
-    plan = table.migrate_positional_unit_ids(
-        dry_run=False, merge_ids=[case["sparse_id"]]
-    )
-
-    assert plan == {
-        case["sparse_id"]: {0: 2, 1: 3, 2: 4, 3: 10}
-    }, "merge_ids did not migrate the valid merge"
-    assert sorted(
-        str(merge_id)
-        for merge_id in case["marker"].fetch("spikesorting_merge_id")
-    ) == [str(case["sparse_id"])], "A merge outside merge_ids was marked"
-    assert [
-        int(unit_id)
-        for unit_id in (
-            table & [{"spikesorting_merge_id": bad_id} for bad_id in bad_ids]
-        ).fetch("unit_id")
-    ] == [9, 9], "A merge outside merge_ids was rewritten"
+    assert all(str(bad_id) in str(excinfo.value) for bad_id in bad_ids)
+    assert _fetch_rows(table) == masters_before
+    assert _fetch_rows(table.Annotation) == annotations_before

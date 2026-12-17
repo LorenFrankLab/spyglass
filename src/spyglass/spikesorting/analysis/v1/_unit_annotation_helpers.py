@@ -6,10 +6,17 @@ so it is testable without a database.
 
 from __future__ import annotations
 
+from typing import Iterable
+from uuid import UUID
+
+import numpy as np
+
 
 def spikes_for_requested_units(
-    unit_id_to_spike_times: dict, requested_unit_ids, merge_id
-) -> list:
+    unit_id_to_spike_times: dict[int, np.ndarray],
+    requested_unit_ids: Iterable[int],
+    merge_id: UUID | str,
+) -> list[np.ndarray]:
     """Select spike-time arrays for ``requested_unit_ids`` by NWB unit id.
 
     ``UnitAnnotation.unit_id`` is the NWB units-table id, not a position.
@@ -21,7 +28,7 @@ def spikes_for_requested_units(
         Map from the NWB's true unit id to that unit's spike-times array.
     requested_unit_ids : iterable
         The annotated unit ids to select (``int`` or integer-like).
-    merge_id
+    merge_id : UUID or str
         The ``spikesorting_merge_id`` the map belongs to, named in the error.
 
     Returns
@@ -43,12 +50,8 @@ def spikes_for_requested_units(
                 f"UnitAnnotation.fetch_unit_spikes: unit_id {unit_id} is not a "
                 f"unit id of spikesorting_merge_id {merge_id} (valid unit ids: "
                 f"{valid}). UnitAnnotation.unit_id is the NWB units-table id, "
-                "not a positional index into the spike-times list; a row "
-                "written under the older positional contract can miss or "
-                "mis-resolve on a sparse or merge-applied curation. Run "
-                "UnitAnnotation.audit_positional_unit_ids() and "
-                "UnitAnnotation.migrate_positional_unit_ids(dry_run=False), "
-                "or replace the row with one that uses a valid unit id."
+                "not a position. A row made before this changed may hold a "
+                "position: see UnitAnnotation.audit_positional_unit_ids."
             )
         selected.append(unit_id_to_spike_times[key])
     return selected
