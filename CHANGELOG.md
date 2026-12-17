@@ -90,10 +90,10 @@ v1 `ArtifactDetection` row made then can keep the rest of that artifact as
 valid time, usually milliseconds, sometimes seconds. The fix restores the
 earlier behavior, so rows made before 0.5.5 are unaffected, as is v0.
 
-**Migration guide**: `check_1692` lists the rows that change. It detects
-artifacts again for rows that may be affected, reading each one's whole
-recording as `populate` does, and it writes nothing. Refreshing a row is
-optional.
+**Migration guide**: `check_1692` lists the rows that change and how much
+artifact time each keeps. For each gap where a stored row may hide such an
+artifact, it reads the recording around the gap only, and it writes nothing.
+Refreshing a row is optional.
 
 ```python
 from spyglass.common import IntervalList
