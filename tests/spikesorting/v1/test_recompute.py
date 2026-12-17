@@ -109,3 +109,18 @@ def test_recheck(recomp_tbl):
     key = recomp_tbl.fetch("KEY")[0]
     result = recomp_tbl.recheck(key)
     assert result, "Recheck failed"
+
+
+def test_delete_refuses_positional_before_attempt_files():
+    """A positional delete argument raises before attempt files are read."""
+    from spyglass.spikesorting.v1.recompute import RecordingRecompute
+    from spyglass.utils.mixins.base import BaseMixin
+
+    class Table:
+        _reject_delete_args = BaseMixin._reject_delete_args
+
+        def __iter__(self):
+            raise AssertionError("Attempt files collected before the check")
+
+    with pytest.raises(TypeError, match="positional"):
+        RecordingRecompute.delete(Table(), {"id": 1}, safemode=False)

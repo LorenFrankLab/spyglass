@@ -963,6 +963,7 @@ class RecordingRecompute(SpyglassMixin, dj.Computed):
             callers (tests, scripts, cron) are not left with an EOFError or
             a silent no-op.
         """
+        self._reject_delete_args(args)
         attempt_paths = []
         for key in self:
             _, new = self._get_paths(key)
@@ -980,7 +981,7 @@ class RecordingRecompute(SpyglassMixin, dj.Computed):
 
         for path in attempt_paths:
             path.unlink(missing_ok=True)
-        super().delete(*args, safemode=False, **kwargs)
+        super().delete(safemode=False, **kwargs)
 
     def update_secondary(self, restriction=True) -> None:
         """Update secondary attrs for existing entries.

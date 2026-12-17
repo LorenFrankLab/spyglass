@@ -193,7 +193,7 @@ class CautiousDeleteMixin(BaseMixin):
         return SpyglassVersions().is_up_to_date
 
     def cautious_delete(
-        self, force_permission: bool = False, dry_run=False, *args, **kwargs
+        self, *args, force_permission: bool = False, dry_run=False, **kwargs
     ):
         """Permission check, then delete potential orphans and table rows.
 
@@ -211,9 +211,15 @@ class CautiousDeleteMixin(BaseMixin):
             Default False. If True, return items to be deleted as
             Tuple[Upstream, Downstream, externals['raw'], externals['analysis']]
             If False, delete items.
-        *args, **kwargs : Any
+        **kwargs : Any
             Passed to datajoint.table.Table.delete.
+
+        Raises
+        ------
+        TypeError
+            If given positional arguments. Restrict the table first instead.
         """
+        self._reject_delete_args(args)
         if len(self) == 0:
             self._warn_msg("Table is empty. Nothing to delete.")
             return
@@ -233,7 +239,7 @@ class CautiousDeleteMixin(BaseMixin):
                 external["analysis"].unused(),
             )
 
-        super().delete(*args, **kwargs)  # Confirmation here
+        super().delete(**kwargs)  # Confirmation here
 
         for ext_type in ["raw", "analysis"]:
             external[ext_type].delete(
@@ -244,11 +250,12 @@ class CautiousDeleteMixin(BaseMixin):
 
     def delete(self, *args, **kwargs):
         """Alias for cautious_delete, overwrites datajoint.table.Table.delete"""
-        self.cautious_delete(*args, **kwargs)
+        return self.cautious_delete(*args, **kwargs)
 
-    def super_delete(self, warn=True, *args, **kwargs):
+    def super_delete(self, *args, warn=True, **kwargs):
         """Alias for datajoint.table.Table.delete."""
+        self._reject_delete_args(args)
         if warn:
             self._warn_msg("!! Bypassing cautious_delete !!")
             self._log_delete(start=time(), super_delete=True)
-        super().delete(*args, **kwargs)
+        super().delete(**kwargs)

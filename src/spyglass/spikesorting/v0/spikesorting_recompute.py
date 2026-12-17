@@ -845,6 +845,7 @@ class RecordingRecompute(SpyglassMixin, dj.Computed):
 
     def delete(self, *args, **kwargs) -> None:
         """Delete recompute attempts when deleting rows."""
+        self._reject_delete_args(args)
         attempt_dirs = []
         for key in self:
             _, new = self._get_paths(key)
@@ -856,7 +857,7 @@ class RecordingRecompute(SpyglassMixin, dj.Computed):
                 for dir in attempt_dirs:
                     shutil_rmtree(dir, ignore_errors=True)
 
-        super().delete(*args, **kwargs)
+        super().delete(**kwargs)
 
     def update_secondary(
         self, restriction: Optional[Union[str, dict]] = True

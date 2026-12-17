@@ -43,6 +43,19 @@ class BaseMixin:
         except Exception as exc:  # never block the caller's own write
             self._logger.debug(f"dirty env logging failed: {exc}")
 
+    def _reject_delete_args(self, args: tuple) -> None:
+        """Raise if a delete method got positional arguments.
+
+        DataJoint's ``delete`` takes no restriction, and positionals here were
+        read as flags such as ``force_permission``, deleting the whole table.
+        """
+        if args:
+            raise TypeError(
+                f"{type(self).__name__} delete methods take no positional "
+                + f"arguments, got {args!r}. Restrict the table first, as in "
+                + "(Table & key).delete(), and pass options by keyword."
+            )
+
     def restrict(self, restriction, *args, **kwargs):
         """Intercept no-op restrict calls to throw warning.
 

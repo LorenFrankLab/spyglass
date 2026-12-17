@@ -82,6 +82,25 @@ info = (
 rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 ```
 
+#### Delete Options Are Keyword-Only (#1718)
+
+`Table().delete(restriction)` read `restriction` as `force_permission`, so it
+skipped the permission check and deleted the whole table. `delete`,
+`cautious_delete` and `super_delete` now raise `TypeError` on any positional
+argument. Restrict the table first and pass options by keyword.
+
+```python
+# OLD
+Table().delete({"nwb_file_name": nwb_file_name})  # deleted every row
+Table().cautious_delete(True)
+Table().super_delete(False, safemode=False)
+
+# NEW
+(Table() & {"nwb_file_name": nwb_file_name}).delete()
+Table().cautious_delete(force_permission=True)
+Table().super_delete(warn=False, safemode=False)
+```
+
 ### Documentation
 
 - Add LFP artifact detection to the LFP notebook #1641
@@ -146,6 +165,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     original dataset in place when the dtype conversion fails #1711
 - Ingest the test NWB file only for tests that request it, and start the test
     database on first connection #1731
+- Return the dry-run summary from `delete(dry_run=True)`, as `cautious_delete`
+    does #1718
 
 ### Pipelines
 
