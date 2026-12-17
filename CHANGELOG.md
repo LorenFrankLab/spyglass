@@ -159,6 +159,7 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
         empty list no longer raises #1733
     - Fix `Interval(valid_times=x)`: its methods returned `x` unchanged, and an
         array raised #1733
+    - `IntervalList.fetch_interval` reads its row in one query, not three #1733
 
 - Decoding
 

@@ -95,9 +95,14 @@ class IntervalList(SpyglassIngestion, dj.Manual):
 
     def fetch_interval(self):
         """Fetch interval list object for a given key."""
-        if not len(self) == 1:
-            raise ValueError(f"Expected one row, got {len(self)}")
-        return Interval(self.fetch1())
+        rows = self.fetch(as_dict=True, limit=2)
+        if len(rows) != 1:
+            found = "more than one" if rows else "none"
+            raise ValueError(f"Expected one row, got {found}")
+        row = rows[0]
+        interval = Interval(row.pop("valid_times"))
+        interval.set_key(**row)
+        return interval
 
     def plot_intervals(
         self, start_time: float = 0, return_fig: bool = False

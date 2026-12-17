@@ -349,7 +349,11 @@ class Interval:
 
     @staticmethod
     def _merge_touching(rows: np.ndarray) -> np.ndarray:
-        """Merge start-sorted (n, 2) rows that overlap or touch."""
+        """Merge start-sorted (n, 2) rows that overlap or touch.
+
+        Same as `union` of the rows with themselves; `union` combines two
+        lists and filters by length.
+        """
         if not len(rows):
             return rows
         # A row opens a new interval only if it starts after every earlier stop
@@ -427,9 +431,8 @@ class Interval:
             np.all(interval_list[1:, 0] >= interval_list[:-1, 1])
         )
 
-    @staticmethod
     def _sweep_intersect(
-        interval_list1: np.ndarray, interval_list2: np.ndarray
+        self, interval_list1: np.ndarray, interval_list2: np.ndarray
     ) -> List[np.ndarray]:
         """Positive-length overlaps of two sorted, disjoint interval lists."""
         # NumPy scalars, so each overlap keeps its endpoints' dtype
@@ -437,11 +440,12 @@ class Interval:
         starts2, stops2 = map(list, interval_list2.reshape(-1, 2).T)
         intersection, i, j = [], 0, 0
         while i < len(starts1) and j < len(starts2):
-            row1 = (starts1[i], stops1[i])
-            row2 = (starts2[j], stops2[j])
-            # same argument orders as the pairwise path (int/float ties)
-            if Interval._set_intersect(row1, row2) is not None:
-                intersection.append(Interval._set_intersect(row2, row1))
+            # (row2, row1) as the pairwise path has it (int/float ties)
+            overlap = self._set_intersect(
+                (starts2[j], stops2[j]), (starts1[i], stops1[i])
+            )
+            if overlap is not None:
+                intersection.append(overlap)
             if stops1[i] < stops2[j]:
                 i += 1
             else:
