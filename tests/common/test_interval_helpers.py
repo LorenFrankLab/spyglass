@@ -451,35 +451,37 @@ def test_interval_from_inds(interval_obj, interval_list, expected_result):
 
 
 @pytest.mark.parametrize(
-    "rows, expected_result",
+    "rows, merge_touching, expected_result",
     [
-        ([[5, 9], [0, 2], [2, 3]], [[0, 3], [5, 9]]),  # touching rows merge
-        ([[0, 5], [3, 3], [4, 8]], [[0, 8]]),  # zero-length row inside
-        ([[0, 1], [4, 4]], [[0, 1], [4, 4]]),  # isolated zero-length row
-        ([[0, 10], [2, 3], [12, 13]], [[0, 10], [12, 13]]),  # row inside
+        ([[5, 9], [0, 2], [2, 3]], True, [[0, 3], [5, 9]]),  # touching merge
+        ([[0, 5], [3, 3], [4, 8]], True, [[0, 8]]),  # zero-length row inside
+        ([[0, 1], [4, 4]], True, [[0, 1], [4, 4]]),  # isolated zero-length
+        ([[0, 10], [2, 3], [12, 13]], True, [[0, 10], [12, 13]]),  # inside
+        ([[4, 6], [0, 2], [2, 3]], False, [[0, 2], [2, 3], [4, 6]]),  # disjoint
     ],
 )
-def test_consolidate_merge_touching(interval_obj, rows, expected_result):
-    ret = interval_obj(np.array(rows)).consolidate(merge_touching=True).times
-    assert ret.tolist() == expected_result, "Problem with merge_touching"
-    assert ret.dtype == np.int64, "merge_touching changed the dtype"
+def test_consolidate(interval_obj, rows, merge_touching, expected_result):
+    arr = np.array(rows)
+    ret = interval_obj(arr).consolidate(merge_touching=merge_touching).times
+    assert ret.tolist() == expected_result, "Problem with consolidate"
+    assert ret.dtype == arr.dtype, "consolidate changed the dtype"
 
 
-def test_intersect_merge_touching(interval_obj):
-    touching = np.array([[0.0, 5.0], [5.0, 10.0]])
-    other = np.array([[0.0, 10.0]])
-    merged = interval_obj(touching).intersect(other, merge_touching=True)
-    assert merged.times.tolist() == [
-        [0.0, 10.0]
-    ], "Touching rows did not merge with merge_touching=True"
-    assert interval_obj(touching).intersect(other).times.tolist() == [
-        [0.0, 5.0],
-        [5.0, 10.0],
-    ], "Touching rows merged without merge_touching"
-    empty = interval_obj(np.empty((0, 2)), warn=False)
-    assert (
-        len(empty.intersect(other, merge_touching=True)) == 0
-    ), "Problem with merge_touching on an empty list"
+@pytest.mark.parametrize(
+    "rows, merge_touching, expected_result",
+    [
+        ([[0.0, 5.0], [5.0, 10.0]], True, [[0.0, 10.0]]),
+        ([[0.0, 5.0], [5.0, 10.0]], False, [[0.0, 5.0], [5.0, 10.0]]),
+        (np.empty((0, 2)), True, []),
+    ],
+)
+def test_intersect_merge_touching(
+    interval_obj, rows, merge_touching, expected_result
+):
+    ret = interval_obj(np.array(rows), warn=False).intersect(
+        np.array([[0.0, 10.0]]), merge_touching=merge_touching
+    )
+    assert ret.times.tolist() == expected_result, "Problem with intersect"
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.int32, np.float64])
@@ -514,15 +516,8 @@ def test_intersect_matches_pairwise_reference(interval_obj):
         ), f"Interval.intersect mismatch for {one.tolist()} & {two.tolist()}"
 
 
-def test_consolidate_disjoint_and_empty_lists(interval_obj):
-    """Disjoint rows come back sorted and unmerged; an empty list is kept."""
-    rows = np.array([[4, 6], [0, 2], [2, 3]])
-    ret = interval_obj(rows).consolidate().times
-    assert ret.tolist() == [
-        [0, 2],
-        [2, 3],
-        [4, 6],
-    ], "Problem with Interval.consolidate on disjoint rows"
+def test_consolidate_empty_list(interval_obj):
+    """An empty list is kept, not raised on."""
     empty = interval_obj(np.empty((0, 2)), warn=True)
     assert empty.consolidate().times.shape == (
         0,
