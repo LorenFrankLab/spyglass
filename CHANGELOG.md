@@ -143,6 +143,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     each row carries its own recompute selections. #1601
 - `convert_dataset_type` keeps a chunked dataset's `maxshape` and leaves the
     original dataset in place when the dtype conversion fails #1711
+- Ingest the test NWB file only for tests that request it, and start the test
+    database on first connection #1731
 
 ### Pipelines
 
