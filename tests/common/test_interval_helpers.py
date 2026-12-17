@@ -448,3 +448,100 @@ def test_interval_from_inds(interval_obj, interval_list, expected_result):
     assert np.array_equal(
         interval_obj(interval_list, from_inds=True).times, expected_result
     ), "Problem with Interval(x, from_inds=True)"
+
+
+@pytest.mark.parametrize(
+    "rows, merge_touching, expected_result",
+    [
+        ([[5, 9], [0, 2], [2, 3]], True, [[0, 3], [5, 9]]),  # touching merge
+        ([[0, 5], [3, 3], [4, 8]], True, [[0, 8]]),  # zero-length row inside
+        ([[0, 1], [4, 4]], True, [[0, 1], [4, 4]]),  # isolated zero-length
+        ([[0, 10], [2, 3], [12, 13]], True, [[0, 10], [12, 13]]),  # inside
+        ([[4, 6], [0, 2], [2, 3]], False, [[0, 2], [2, 3], [4, 6]]),  # disjoint
+    ],
+)
+def test_consolidate(interval_obj, rows, merge_touching, expected_result):
+    arr = np.array(rows)
+    ret = interval_obj(arr).consolidate(merge_touching=merge_touching).times
+    assert ret.tolist() == expected_result, "Problem with consolidate"
+    assert ret.dtype == arr.dtype, "consolidate changed the dtype"
+
+
+@pytest.mark.parametrize(
+    "rows, merge_touching, expected_result",
+    [
+        ([[0.0, 5.0], [5.0, 10.0]], True, [[0.0, 10.0]]),
+        ([[0.0, 5.0], [5.0, 10.0]], False, [[0.0, 5.0], [5.0, 10.0]]),
+        (np.empty((0, 2)), True, []),
+    ],
+)
+def test_intersect_merge_touching(
+    interval_obj, rows, merge_touching, expected_result
+):
+    ret = interval_obj(np.array(rows), warn=False).intersect(
+        np.array([[0.0, 10.0]]), merge_touching=merge_touching
+    )
+    assert ret.times.tolist() == expected_result, "Problem with intersect"
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.int32, np.float64])
+def test_intersect_keeps_dtype(interval_obj, dtype):
+    one = np.array([[0, 4], [6, 9]], dtype=dtype)
+    two = np.array([[2, 7]], dtype=dtype)
+    ret = interval_obj(one).intersect(two).times
+    assert ret.tolist() == [[2, 4], [6, 7]], "Problem with Interval.intersect"
+    assert ret.dtype == dtype, "Interval.intersect changed the dtype"
+
+
+def test_intersect_matches_pairwise_reference(interval_obj):
+    """Sweep and pairwise paths match a brute-force all-pairs overlap."""
+    rng = np.random.default_rng(1729)
+    for _ in range(2000):
+        one, two = (
+            np.sort(rng.integers(0, 30, size=(rng.integers(1, 6), 2)))
+            for _ in range(2)
+        )
+        # no_duplicates=False: intersect consolidates `other` unsorted
+        other = interval_obj(two, no_duplicates=False).consolidate().times
+        overlaps = [
+            (max(a[0], b[0]), min(a[1], b[1]))
+            for a in interval_obj(one).consolidate().times
+            for b in other
+            if max(a[0], b[0]) < min(a[1], b[1])
+        ]
+        expected = np.unique(np.reshape(overlaps, (-1, 2)), axis=0)
+        ret = interval_obj(one).intersect(two).times
+        assert np.array_equal(
+            ret.reshape(-1, 2), expected
+        ), f"Interval.intersect mismatch for {one.tolist()} & {two.tolist()}"
+
+
+def test_consolidate_empty_list(interval_obj):
+    """An empty list is kept, not raised on."""
+    empty = interval_obj(np.empty((0, 2)), warn=True)
+    assert empty.consolidate().times.shape == (
+        0,
+        2,
+    ), "Problem with Interval.consolidate on an empty list"
+    assert (
+        len(empty.union_consolidate()) == 0
+    ), "Problem with Interval.union_consolidate on an empty list"
+
+
+@pytest.mark.parametrize("as_array", [False, True])
+def test_valid_times_keyword(interval_obj, as_array):
+    """Times given as `valid_times` are not carried into returned objects."""
+    times = [[0, 10], [20, 30]]
+    obj = interval_obj(
+        valid_times=np.array(times) if as_array else times,
+        interval_list_name="example",
+    )
+    assert obj.times.tolist() == times, "Problem with Interval(valid_times=x)"
+    ret = obj.intersect([[2, 3]])
+    assert ret.times.tolist() == [
+        [2, 3]
+    ], "Interval.intersect returned the valid_times keyword"
+    assert ret.name == "example", "Interval.intersect dropped the name"
+    assert (
+        interval_obj(**obj.as_dict) == obj
+    ), "Problem with Interval(**interval.as_dict)"
