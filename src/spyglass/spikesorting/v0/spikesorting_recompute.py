@@ -843,15 +843,9 @@ class RecordingRecompute(SpyglassMixin, dj.Computed):
             shutil_rmtree(old, ignore_errors=True)
             shutil_rmtree(new, ignore_errors=True)
 
-    def delete(self, *restrictions, **kwargs) -> None:
-        """Delete recompute attempts when deleting rows.
-
-        Positional arguments are restrictions, applied before collecting
-        attempt directories.
-        """
-        if restrictions:
-            return self._restrict_delete_args(restrictions).delete(**kwargs)
-
+    def delete(self, *args, **kwargs) -> None:
+        """Delete recompute attempts when deleting rows."""
+        self._reject_delete_args(args)
         attempt_dirs = []
         for key in self:
             _, new = self._get_paths(key)

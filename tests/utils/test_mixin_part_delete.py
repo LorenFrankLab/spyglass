@@ -200,21 +200,12 @@ def test_unrestricted_delete_removes_master(populated):
     assert len(part) == 0, "Part entries not deleted"
 
 
-def test_positional_restr_promotes_to_master(populated):
-    """A positional restriction is applied before promotion to the master."""
+@pytest.mark.parametrize("force", [False, True])
+def test_positional_restriction_refused(populated, force):
+    """A positional argument raises instead of being applied or ignored."""
     master, part = populated
 
-    part.delete({"master_id": 1})
+    with pytest.raises(TypeError, match="positional"):
+        part.delete({"master_id": 1}, force=force)
 
-    assert len(master) == 1, "Positional restriction not applied to master"
-    assert len(part) == 2, "Part entries not cascaded"
-
-
-def test_positional_restr_with_force(populated):
-    """A positional restriction limits a forced part-only delete."""
-    master, part = populated
-
-    part.delete({"item_id": 1}, force=True)
-
-    assert len(part) == 2, "Positional restriction not applied with force"
-    assert len(master) == 2, "Master entries deleted with force"
+    assert len(master) == 2 and len(part) == 4, "Entries deleted"

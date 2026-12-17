@@ -43,6 +43,19 @@ class BaseMixin:
         except Exception as exc:  # never block the caller's own write
             self._logger.debug(f"dirty env logging failed: {exc}")
 
+    def _reject_delete_args(self, args: tuple) -> None:
+        """Raise if a delete method got positional arguments.
+
+        DataJoint's ``delete`` takes no restriction, and positionals here were
+        read as flags such as ``force_permission``, deleting the whole table.
+        """
+        if args:
+            raise TypeError(
+                f"{type(self).__name__} delete methods take no positional "
+                + f"arguments, got {args!r}. Restrict the table first, as in "
+                + "(Table & key).delete(), and pass options by keyword."
+            )
+
     def restrict(self, restriction, *args, **kwargs):
         """Intercept no-op restrict calls to throw warning.
 
@@ -159,50 +172,3 @@ class BaseMixin:
             )
 
         return ret
-
-    def _restrict_delete_args(self, restrictions: tuple):
-        """Return self restricted by the positional arguments of a delete.
-
-        Used by ...
-        - CautiousDeleteMixin
-        - SpyglassMixinPart
-        - Merge
-        - Recompute table deletes
-
-        Parameters
-        ----------
-        restrictions : tuple
-            DataJoint restrictions, combined with AND.
-
-        Returns
-        -------
-        QueryExpression
-            Self restricted by each restriction in turn.
-
-        Raises
-        ------
-        TypeError
-            If a restriction is a bool, which reads as a delete option.
-        ValueError
-            If a restriction shares no attribute with the table, e.g. a
-            misspelled key or ``{}``. DataJoint ignores such a restriction, so
-            the delete would target every row.
-        """
-        restricted = self
-        for restriction in restrictions:
-            if isinstance(restriction, bool):
-                raise TypeError(
-                    "Pass delete options by keyword, e.g. "
-                    + "force_permission=True or safemode=False. Positional "
-                    + f"arguments are restrictions, got {restriction!r}."
-                )
-            narrowed = restricted & restriction
-            if narrowed is restricted:  # DataJoint's sign of a no-op restrict
-                raise ValueError(
-                    f"Restriction {restriction!r} shares no attribute with "
-                    + f"{type(self).__name__}, so it would delete every row. "
-                    + "Restrict by this table's attributes, or call delete "
-                    + "with no restriction to delete all rows."
-                )
-            restricted = narrowed
-        return restricted

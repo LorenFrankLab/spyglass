@@ -193,11 +193,7 @@ class CautiousDeleteMixin(BaseMixin):
         return SpyglassVersions().is_up_to_date
 
     def cautious_delete(
-        self,
-        *restrictions,
-        force_permission: bool = False,
-        dry_run=False,
-        **kwargs,
+        self, *args, force_permission: bool = False, dry_run=False, **kwargs
     ):
         """Permission check, then delete potential orphans and table rows.
 
@@ -209,9 +205,6 @@ class CautiousDeleteMixin(BaseMixin):
 
         Parameters
         ----------
-        *restrictions : Any
-            Restrictions applied before the permission check, as in
-            ``Table().delete({"nwb_file_name": ...})``.
         force_permission : bool, optional
             Bypass permission check. Default False.
         dry_run : bool, optional
@@ -220,12 +213,13 @@ class CautiousDeleteMixin(BaseMixin):
             If False, delete items.
         **kwargs : Any
             Passed to datajoint.table.Table.delete.
-        """
-        if restrictions:
-            return self._restrict_delete_args(restrictions).cautious_delete(
-                force_permission=force_permission, dry_run=dry_run, **kwargs
-            )
 
+        Raises
+        ------
+        TypeError
+            If given positional arguments. Restrict the table first instead.
+        """
+        self._reject_delete_args(args)
         if len(self) == 0:
             self._warn_msg("Table is empty. Nothing to delete.")
             return
@@ -254,19 +248,13 @@ class CautiousDeleteMixin(BaseMixin):
 
         return None
 
-    def delete(self, *restrictions, **kwargs):
+    def delete(self, *args, **kwargs):
         """Alias for cautious_delete, overwrites datajoint.table.Table.delete"""
-        return self.cautious_delete(*restrictions, **kwargs)
+        return self.cautious_delete(*args, **kwargs)
 
-    def super_delete(self, *restrictions, warn=True, **kwargs):
-        """Alias for datajoint.table.Table.delete.
-
-        Positional arguments are restrictions, as in ``cautious_delete``.
-        """
-        if restrictions:
-            return self._restrict_delete_args(restrictions).super_delete(
-                warn=warn, **kwargs
-            )
+    def super_delete(self, *args, warn=True, **kwargs):
+        """Alias for datajoint.table.Table.delete."""
+        self._reject_delete_args(args)
         if warn:
             self._warn_msg("!! Bypassing cautious_delete !!")
             self._log_delete(start=time(), super_delete=True)

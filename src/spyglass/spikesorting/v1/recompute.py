@@ -951,13 +951,11 @@ class RecordingRecompute(SpyglassMixin, dj.Computed):
             new.unlink(missing_ok=True)
             old.unlink(missing_ok=True)
 
-    def delete(self, *restrictions, safemode=None, **kwargs) -> None:
+    def delete(self, *args, safemode=None, **kwargs) -> None:
         """Delete recompute attempts when deleting rows.
 
         Parameters
         ----------
-        *restrictions : Any
-            Restrictions applied before collecting attempt files.
         safemode : bool, optional
             Whether to prompt before deleting, per the datajoint API. When
             None, defaults to dj.config["safemode"]. Passing False deletes
@@ -965,11 +963,7 @@ class RecordingRecompute(SpyglassMixin, dj.Computed):
             callers (tests, scripts, cron) are not left with an EOFError or
             a silent no-op.
         """
-        if restrictions:
-            return self._restrict_delete_args(restrictions).delete(
-                safemode=safemode, **kwargs
-            )
-
+        self._reject_delete_args(args)
         attempt_paths = []
         for key in self:
             _, new = self._get_paths(key)

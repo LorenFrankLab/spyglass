@@ -85,22 +85,20 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 #### Delete Options Are Keyword-Only (#1718)
 
 `Table().delete(restriction)` read `restriction` as `force_permission`, so it
-skipped the permission check and targeted the whole table. Positional arguments
-to `delete`, `cautious_delete` and `super_delete` are now restrictions, and a
-positional bool raises `TypeError`. A positional restriction that shares no
-attribute with the table raises `ValueError` instead of deleting every row. This
-covers a misspelled key, `{}`, and a part-table key such as `nwb_file_name` on a
-merge table.
+skipped the permission check and deleted the whole table. `delete`,
+`cautious_delete` and `super_delete` now raise `TypeError` on any positional
+argument. Restrict the table first and pass options by keyword.
 
 ```python
-# OLD: positional flags
+# OLD
+Table().delete({"nwb_file_name": nwb_file_name})  # deleted every row
 Table().cautious_delete(True)
 Table().super_delete(False, safemode=False)
 
-# NEW: pass flags by keyword; positionals restrict
+# NEW
+(Table() & {"nwb_file_name": nwb_file_name}).delete()
 Table().cautious_delete(force_permission=True)
 Table().super_delete(warn=False, safemode=False)
-Table().delete({"nwb_file_name": nwb_file_name})
 ```
 
 ### Documentation
@@ -162,11 +160,9 @@ Table().delete({"nwb_file_name": nwb_file_name})
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
-- Apply a positional restriction passed to `delete`, `cautious_delete` and
-    `super_delete`, on Spyglass and merge tables, instead of reading it as
+- Refuse positional arguments to `delete`, `cautious_delete` and
+    `super_delete` on Spyglass and merge tables, instead of reading them as
     `force_permission` or `warn` #1718
-- Refuse a positional delete restriction that shares no attribute with the
-    table, which DataJoint would ignore and so delete every row #1718
 - Return the dry-run summary from `delete(dry_run=True)`, as `cautious_delete`
     does #1718
 

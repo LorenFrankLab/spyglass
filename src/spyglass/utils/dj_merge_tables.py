@@ -891,17 +891,12 @@ class Merge(ExportMixin, dj.Manual):
         successes = (parent_class & keys).fetch("KEY", as_dict=True)
         self.insert(successes)
 
-    def delete(self, *restrictions, force_permission=False, **kwargs):
+    def delete(self, *args, force_permission=False, **kwargs):
         """Alias for cautious_delete, overwrites datajoint.table.Table.delete
 
-        Delete all relevant part entries from self.restriction. Positional
-        arguments are restrictions, applied first.
+        Delete all relevant part entries from self.restriction.
         """
-        if restrictions:
-            return self._restrict_delete_args(restrictions).delete(
-                force_permission=force_permission, **kwargs
-            )
-
+        self._reject_delete_args(args)
         if not (
             parts := self.merge_get_part(
                 restriction=self.restriction,
@@ -923,16 +918,12 @@ class Merge(ExportMixin, dj.Manual):
         kwargs["safemode"] = False
         (self - self.parts(as_objects=True)).super_delete(**kwargs)
 
-    def super_delete(self, *restrictions, warn=True, **kwargs):
+    def super_delete(self, *args, warn=True, **kwargs):
         """Alias for datajoint.table.Table.delete.
 
-        Added to support MRO of SpyglassMixin. Positional arguments are
-        restrictions, applied first.
+        Added to support MRO of SpyglassMixin
         """
-        if restrictions:
-            return self._restrict_delete_args(restrictions).super_delete(
-                warn=warn, **kwargs
-            )
+        self._reject_delete_args(args)
         if warn:
             self._warn_msg("!! Bypassing cautious_delete !!")
             self._log_delete(start=time(), super_delete=True)
