@@ -195,27 +195,37 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
         )
         return artifact_removed_valid_times
 
-    def check_1730(self, restriction: Union[dict, bool] = True) -> list:
-        """Find rows that the #1730 `Interval.subtract` fix changes.
+    def check_1730(self, restriction=True) -> list:
+        """Find rows that keep artifact time the #1730 subtract fix removes.
 
-        Before the fix, an artifact that ran across a gap in the sort interval
-        was removed before the gap only. Rows that may have such a gap are
-        detected again, without writing anything, and compared with the
-        stored valid times.
+        An artifact running across a gap in the sort interval was removed
+        before the gap only. Rows whose stored times end before a gap but keep
+        the start after it are detected again, without writing anything, and
+        compared with the stored valid times.
 
         Parameters
         ----------
-        restriction : dict or bool, optional
-            Restriction on this table. Default True checks every row.
+        restriction : dict, str, bool or query expression, optional
+            Restriction on this table joined with ArtifactDetectionSelection
+            and SpikeSortingRecordingSelection, so it can name
+            ``nwb_file_name``. Default True checks every row.
 
         Returns
         -------
         list of dict
-            One per row whose times change: its key, ``nwb_file_name`` and
-            ``seconds_kept``, the artifact time the stored row keeps as valid.
+            One per row that keeps time the new detection removes: its key,
+            ``nwb_file_name`` and ``seconds_kept``, that time in seconds.
         """
+        rows = (
+            self * ArtifactDetectionSelection * SpikeSortingRecordingSelection
+            & restriction
+        )
+        keys = (self & rows.proj()).fetch("KEY")
+        if not keys:
+            logger.warning("check_1730: the restriction matches no rows.")
+        n_detected = 0
         changed = []
-        for key in (self & restriction).fetch("KEY"):
+        for key in keys:
             nwb_file_name, sort_interval_valid_times = self._sort_interval(key)
             stored = (
                 IntervalList
@@ -228,6 +238,7 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
                 sort_interval_valid_times.times, stored.times
             ):
                 continue
+            n_detected += 1
             detected = self._detect(key, sort_interval_valid_times)
             kept = stored.subtract(np.reshape(detected, (-1, 2))).times
             seconds_kept = float(np.sum(np.diff(np.reshape(kept, (-1, 2)))))
@@ -239,15 +250,19 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
                         seconds_kept=seconds_kept,
                     )
                 )
+        logger.info(
+            f"check_1730: checked {len(keys)} rows, detected {n_detected} "
+            + f"again, {len(changed)} keep artifact time."
+        )
         return changed
 
 
 def _may_cross_gap(sort_times: np.ndarray, valid_times: np.ndarray) -> bool:
     """Return whether stored valid times may hide an artifact across a gap.
 
-    Before #1730, an artifact crossing a gap removed the end of the earlier
-    sort interval row and left the start of the next one. Other causes give
-    the same pattern, so a match only marks the row to check.
+    An artifact crossing a gap that was subtracted from the earlier sort
+    interval row only cuts that row at its end and leaves the next row's
+    start. Other causes give the same pattern, so a match only marks the row.
 
     Parameters
     ----------

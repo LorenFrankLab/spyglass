@@ -71,6 +71,60 @@ def test_may_cross_gap(spike_v1, valid_times, expected):
     assert not _may_cross_gap(sort_times[:1], np.array(valid_times))
 
 
+def _subtract_before_1730(base, removals):
+    """`Interval.subtract` before #1730, which moved one pointer across rows."""
+    result = []
+    j = 0
+    for start1, end1 in base:
+        while j < len(removals) and removals[j][1] <= start1:
+            j += 1
+        current_start = start1
+        while j < len(removals) and removals[j][0] < end1:
+            start2, end2 = removals[j]
+            if current_start < start2:
+                result.append((current_start, min(start2, end1)))
+            current_start = max(current_start, end2)
+            j += 1
+        if current_start < end1:
+            result.append((current_start, end1))
+    return result
+
+
+def test_may_cross_gap_flags_every_change(spike_v1):
+    """Every row the fix changes is flagged, as v1 detection subtracts."""
+    from spyglass.common.common_interval import Interval
+    from spyglass.spikesorting.v1.artifact import _may_cross_gap
+
+    def v1_result(times):
+        times = np.reshape(np.asarray(times, dtype=float), (-1, 2))
+        times = times[np.diff(times, axis=1).ravel() > 1]  # min_length=1
+        if not len(times):
+            return times
+        return np.reshape(Interval(times).union_consolidate().times, (-1, 2))
+
+    rng = np.random.default_rng(1730)
+    n_changed = 0
+    for _ in range(3000):
+        # Sorted, separate rows on a half-second grid, sometimes touching
+        edges = np.cumsum(rng.integers(0, 6, size=2 * rng.integers(2, 5)))
+        base = np.reshape(edges / 2, (-1, 2))
+        base = base[np.diff(base, axis=1).ravel() > 0]
+        # Sorted, separate removals, as artifact windows are
+        edges = np.unique(rng.integers(-2, edges[-1] + 2, size=2 * 3))
+        removals = np.reshape(edges[: len(edges) // 2 * 2] / 2, (-1, 2))
+        if len(base) < 2 or not len(removals):
+            continue
+
+        before = v1_result(_subtract_before_1730(base, removals))
+        after = v1_result(Interval(base).subtract(removals).times)
+        if before.shape == after.shape and np.allclose(before, after):
+            continue
+        n_changed += 1
+        assert _may_cross_gap(base, before), (base, removals, before)
+
+    assert n_changed > 100, "Too few changed draws to test the filter"
+
+
 @pytest.mark.parametrize("trim", [0, 0.25])
 def test_check_1730(spike_v1, pop_art, art_interval, monkeypatch, trim):
     """Report a row only when detection removes time the stored row keeps.
@@ -89,10 +143,41 @@ def test_check_1730(spike_v1, pop_art, art_interval, monkeypatch, trim):
             staticmethod(lambda *_: detected),
         )
 
-    changed = spike_v1.ArtifactDetection().check_1730(pop_art)
+    nwb_file_name = (
+        spike_v1.ArtifactDetectionSelection
+        * spike_v1.SpikeSortingRecordingSelection
+        & pop_art
+    ).fetch1("nwb_file_name")
+    changed = spike_v1.ArtifactDetection().check_1730(
+        {"nwb_file_name": nwb_file_name}
+    )
 
     if not trim:
         assert changed == []
         return
     assert [row["artifact_id"] for row in changed] == [pop_art["artifact_id"]]
     assert changed[0]["seconds_kept"] == pytest.approx(trim * len(stored))
+
+
+@pytest.mark.parametrize(
+    "restriction, may_cross",
+    [
+        ({"nwb_file_name": "not_a_session_.nwb"}, True),  # matches no row
+        (True, False),  # not flagged by the stored times
+    ],
+)
+def test_check_1730_skips_detection(
+    spike_v1, pop_art, monkeypatch, restriction, may_cross
+):
+    """Rows outside the restriction or not flagged are not detected again."""
+    from spyglass.spikesorting.v1 import artifact
+
+    def detect(*_):
+        raise AssertionError("Detected again")
+
+    monkeypatch.setattr(artifact, "_may_cross_gap", lambda *_: may_cross)
+    monkeypatch.setattr(
+        artifact.ArtifactDetection, "_detect", staticmethod(detect)
+    )
+
+    assert spike_v1.ArtifactDetection().check_1730(restriction) == []

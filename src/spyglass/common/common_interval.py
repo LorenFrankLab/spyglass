@@ -874,7 +874,8 @@ class Interval:
             intervals2 = [(1, 2), (3, 4), (6, 9)]
             result = [(0, 1), (2, 3), (4, 5), (9, 10)]
 
-        The intervals in self and other can be in any order and can overlap.
+        Intervals in other can be in any order and can overlap. Intervals in
+        self can be in any order.
 
         Parameters
         ----------

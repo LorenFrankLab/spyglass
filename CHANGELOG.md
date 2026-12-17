@@ -96,25 +96,18 @@ include that time.
 **Migration guide**: `check_1730` lists the rows that change. It detects
 artifacts again for rows that may be affected, so it reads their recordings,
 and it writes nothing. Refreshing a row is optional: deleting its valid times
-also deletes the sortings made with them.
+also deletes the sortings made with them and everything downstream
+(curations, merge entries, decoding).
 
 ```python
 from spyglass.common import IntervalList
-from spyglass.spikesorting.v1 import (
-    ArtifactDetection,
-    ArtifactDetectionSelection,
-    SpikeSortingRecordingSelection,
-)
+from spyglass.spikesorting.v1 import ArtifactDetection
 
-mine = (
-    ArtifactDetectionSelection * SpikeSortingRecordingSelection
-    & {"nwb_file_name": "my_session_.nwb"}
-)
-changed = ArtifactDetection().check_1730(mine.proj())
+changed = ArtifactDetection().check_1730({"nwb_file_name": "my_session_.nwb"})
 # [{"artifact_id": ..., "nwb_file_name": ..., "seconds_kept": 0.05}, ...]
 
-# To refresh, delete the stored valid times (and sortings made with them),
-# then detect again
+# To refresh, delete the stored valid times (and the sortings, curations and
+# merge entries made with them), then detect again
 for row in changed:
     (
         IntervalList
@@ -198,8 +191,8 @@ ArtifactDetection().populate([{"artifact_id": r["artifact_id"]} for r in changed
 
     - Run `UserEnvironment` pip freeze via the active interpreter #1678
     - Fix `Interval.subtract` applying an interval that spans several base
-        intervals to the first one only, and missing intervals passed out of
-        order #1730
+        intervals to the first one only, and ignoring intervals to remove that
+        were passed out of order #1730
 
 - Decoding
 
