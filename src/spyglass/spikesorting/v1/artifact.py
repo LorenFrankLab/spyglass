@@ -1,7 +1,9 @@
+import bisect
 import uuid
-from typing import Union
+from typing import List, Union
 
 import datajoint as dj
+import h5py
 import numpy as np
 import spikeinterface as si
 import spikeinterface.extractors as se
@@ -10,6 +12,7 @@ from spikeinterface.core.job_tools import ChunkRecordingExecutor, ensure_n_jobs
 from spyglass.common.common_interval import Interval, IntervalList
 from spyglass.common.common_nwbfile import AnalysisNwbfile
 from spyglass.spikesorting.utils import (
+    _artifact_frames,
     _check_artifact_thresholds,
     _compute_artifact_chunk,
     _init_artifact_worker,
@@ -201,6 +204,244 @@ class ArtifactDetection(SpyglassMixin, dj.Computed):
         )
         # - into ArtifactRemovedInterval
         self.insert1(key)
+
+    def check_1692(
+        self,
+        restriction: Union[
+            dict, str, bool, dj.expression.QueryExpression
+        ] = True,
+    ) -> List[dict]:
+        """Find rows that keep artifact time the #1692 subtract fix removes.
+
+        An artifact running across a gap in the sort interval was removed
+        before the gap only. For each gap where a row's stored times end
+        before the gap but keep the start after it, the samples around the
+        gap are read to find the artifact crossing it. Nothing is written.
+
+        Parameters
+        ----------
+        restriction : dict, str, bool or query expression, optional
+            Restriction on this table joined with ArtifactDetectionSelection
+            and SpikeSortingRecordingSelection, so it can name
+            ``nwb_file_name``. Default True checks every row.
+
+        Returns
+        -------
+        list of dict
+            One per row that keeps time the fixed detection removes: its key,
+            ``nwb_file_name`` and ``seconds_kept``, that time in seconds. Rows
+            whose recording cannot be read are logged and left out.
+        """
+        rows = (
+            self
+            * ArtifactDetectionSelection
+            * SpikeSortingRecordingSelection
+            * SpikeSortingRecording
+            * ArtifactDetectionParameters
+            & restriction
+        ).proj(
+            "nwb_file_name",
+            "interval_list_name",
+            "analysis_file_name",
+            "artifact_params",
+        )
+        sort_times = dict(
+            zip(
+                *(IntervalList.proj("valid_times") * rows).fetch(
+                    "artifact_id", "valid_times"
+                )
+            )
+        )
+        rows = rows.fetch(as_dict=True)
+        if not rows:
+            logger.warning("check_1692: the restriction matches no rows.")
+        stored_names = [
+            {
+                "nwb_file_name": row["nwb_file_name"],
+                "interval_list_name": str(row["artifact_id"]),
+            }
+            for row in rows
+        ]
+        stored_times = dict(
+            zip(
+                *(IntervalList & stored_names).fetch(
+                    "interval_list_name", "valid_times"
+                )
+            )
+        )
+
+        changed = []
+        n_flagged = n_unreadable = 0
+        for row in rows:
+            stored = Interval(stored_times[str(row["artifact_id"])]).times
+            gaps = _flagged_gaps(
+                Interval(sort_times[row["artifact_id"]]).times, stored
+            )
+            if not len(gaps):
+                continue
+            n_flagged += 1
+            path = AnalysisNwbfile.get_abs_path(row["analysis_file_name"])
+            try:
+                with h5py.File(path, "r") as f:
+                    series = f["acquisition/ProcessedElectricalSeries"]
+                    seconds_kept = _seconds_kept(
+                        series["data"],
+                        series["timestamps"],
+                        gaps,
+                        stored,
+                        row["artifact_params"],
+                    )
+            except Exception as err:  # one unreadable file shouldn't end it
+                logger.warning(f"check_1692: cannot read {path}: {err}")
+                n_unreadable += 1
+                continue
+            if seconds_kept > 0:
+                changed.append(
+                    dict(
+                        artifact_id=row["artifact_id"],
+                        nwb_file_name=row["nwb_file_name"],
+                        seconds_kept=seconds_kept,
+                    )
+                )
+        logger.info(
+            f"check_1692: checked {len(rows)} rows, {n_flagged} with flagged "
+            + f"gaps, {len(changed)} keep artifact time, {n_unreadable} "
+            + "recordings could not be read."
+        )
+        return changed
+
+
+def _flagged_gaps(
+    sort_times: np.ndarray, valid_times: np.ndarray
+) -> np.ndarray:
+    """Return the sort interval gaps where stored times may hide an artifact.
+
+    An artifact crossing a gap that was subtracted from the earlier sort
+    interval row only cuts that row at its end and leaves the next row's
+    start. Other causes give the same pattern, so a gap is only a candidate.
+
+    Parameters
+    ----------
+    sort_times : np.ndarray, shape (n_rows, 2)
+        Sort interval rows sorted by start, in seconds.
+    valid_times : np.ndarray, shape (n_valid, 2)
+        Stored artifact-removed valid times, in seconds.
+
+    Returns
+    -------
+    np.ndarray, shape (n_gaps, 2)
+        End of the earlier row and start of the next, for each flagged gap.
+    """
+    sort_times = np.reshape(sort_times, (-1, 2))
+    gaps = np.stack([sort_times[:-1, 1], sort_times[1:, 0]], axis=1)
+    valid_times = np.reshape(valid_times, (-1, 2))  # an empty list is 1-D
+    valid_start, valid_end = valid_times[:, :1], valid_times[:, 1:]
+    ends, starts = gaps[:, 0], gaps[:, 1]
+    end_kept = ((valid_start < ends) & (valid_end >= ends)).any(axis=0)
+    start_kept = ((valid_start <= starts) & (valid_end > starts)).any(axis=0)
+    return gaps[start_kept & ~end_kept]
+
+
+def _crossing_removal(
+    data,
+    times,
+    gap: np.ndarray,
+    zscore_thresh: Union[float, None] = None,
+    amplitude_thresh_uV: Union[float, None] = None,
+    proportion_above_thresh: float = 1.0,
+    removal_window_ms: float = 1.0,
+    **_,
+) -> Union[List[float], None]:
+    """Return the removal interval running across a gap, or None.
+
+    A sample's artifact status depends only on that sample, so detection runs
+    on the samples from just before the gap, reading forward in chunks until
+    no later artifact window could reach the last artifact found.
+
+    Parameters
+    ----------
+    data : array-like, shape (n_samples, n_channels)
+        Raw traces; an h5py dataset is read one chunk at a time.
+    times : array-like, shape (n_samples,)
+        Timestamps in seconds.
+    gap : np.ndarray, shape (2,)
+        End of the earlier sort interval row and start of the next.
+    zscore_thresh, amplitude_thresh_uV, proportion_above_thresh,
+    removal_window_ms
+        As for `_get_artifact_times`.
+    """
+    amplitude_thresh_uV, zscore_thresh, proportion_above_thresh = (
+        _check_artifact_thresholds(
+            amplitude_thresh=amplitude_thresh_uV,
+            zscore_thresh=zscore_thresh,
+            proportion_above_thresh=proportion_above_thresh,
+        )
+    )
+    window = removal_window_ms / 1000  # artifacts closer than this merge
+    gap_end, gap_start = gap
+    first = max(bisect.bisect_left(times, gap_start) - 256, 0)
+    frames, last_artifact = [], None
+    stop, step = first, 1024
+    while stop < len(times):
+        start, stop = stop, min(stop + step, len(times))
+        chunk_times = np.asarray(times[start:stop], dtype=float)
+        found = _artifact_frames(
+            np.asarray(data[start:stop]),
+            zscore_thresh,
+            amplitude_thresh_uV,
+            proportion_above_thresh,
+        )
+        if len(found):
+            frames.append(found + start - first)
+            last_artifact = chunk_times[found[-1]]
+        if last_artifact is None or chunk_times[-1] > last_artifact + window:
+            break
+        step = min(4 * step, 2**18)
+    if not frames:
+        return None
+    removals = Interval(
+        np.concatenate(frames), from_inds=True
+    ).add_removal_window(
+        removal_window_ms, np.asarray(times[first:stop], dtype=float)
+    )
+    removals = np.reshape(removals.times, (-1, 2))
+    crossing = removals[
+        (removals[:, 0] <= gap_end) & (removals[:, 1] > gap_start)
+    ]
+    if not len(crossing):
+        return None
+    return [float(crossing[:, 0].min()), float(crossing[:, 1].max())]
+
+
+def _seconds_kept(
+    data, times, gaps: np.ndarray, stored: np.ndarray, artifact_params: dict
+) -> float:
+    """Return the artifact time stored valid times keep across these gaps.
+
+    Parameters
+    ----------
+    data, times : array-like
+        As for `_crossing_removal`.
+    gaps : np.ndarray, shape (n_gaps, 2)
+        Flagged gaps, from `_flagged_gaps`.
+    stored : np.ndarray, shape (n_valid, 2)
+        Stored artifact-removed valid times, in seconds.
+    artifact_params : dict
+        The row's ArtifactDetectionParameters.
+    """
+    crossings = [
+        removal
+        for gap in gaps
+        if (removal := _crossing_removal(data, times, gap, **artifact_params))
+        is not None
+    ]
+    if not crossings:
+        return 0.0
+    stored = np.reshape(stored, (-1, 2))
+    fixed = Interval(stored).subtract(crossings, min_length=1)
+    if len(fixed.times):  # matches make, which consolidates after subtract
+        fixed = fixed.union_consolidate()
+    return float(np.diff(stored).sum() - np.diff(fixed.times).sum())
 
 
 def _get_artifact_times(

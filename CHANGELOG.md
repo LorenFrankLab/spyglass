@@ -82,6 +82,44 @@ info = (
 rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 ```
 
+#### v1 Artifact Detection Removes Artifacts Across Gaps (#1730)
+
+Since #1293 (merged May 2025, released in 0.5.5), an artifact running
+across a gap in the sort interval was removed before the gap only (#1692). A
+v1 `ArtifactDetection` row made then can keep the rest of that artifact as
+valid time, usually milliseconds, sometimes seconds. The fix restores the
+earlier behavior, so rows made before 0.5.5 are unaffected, as is v0.
+
+**Migration guide**: `check_1692` lists the rows that change and how much
+artifact time each keeps. For each gap where a stored row may hide such an
+artifact, it reads the recording around the gap only, and it writes nothing.
+Refreshing a row is optional.
+
+```python
+from spyglass.common import IntervalList
+from spyglass.spikesorting.v1 import ArtifactDetection
+
+changed = ArtifactDetection().check_1692({"nwb_file_name": "my_session_.nwb"})
+# [{"artifact_id": ..., "nwb_file_name": ..., "seconds_kept": 0.05}, ...]
+
+# To refresh, delete the stored valid times too: populate inserts them with
+# skip_duplicates=True, so it would keep the old ones. This also deletes the
+# sortings, curations and merge entries made with them.
+keys = [{"artifact_id": row["artifact_id"]} for row in changed]
+(
+    IntervalList
+    & [
+        {
+            "nwb_file_name": row["nwb_file_name"],
+            "interval_list_name": str(row["artifact_id"]),
+        }
+        for row in changed
+    ]
+).delete()
+(ArtifactDetection & keys).delete()
+ArtifactDetection().populate(keys)
+```
+
 ### Documentation
 
 - Add LFP artifact detection to the LFP notebook #1641
@@ -152,6 +190,9 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Common
 
     - Run `UserEnvironment` pip freeze via the active interpreter #1678
+    - Fix `Interval.subtract` applying an interval that spans several base
+        intervals to the first one only, and ignoring intervals to remove that
+        were passed out of order #1730
 
 - Decoding
 

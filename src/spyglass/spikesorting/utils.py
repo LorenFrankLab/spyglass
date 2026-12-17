@@ -165,49 +165,46 @@ def _init_artifact_worker(
 
 def _compute_artifact_chunk(segment_index, start_frame, end_frame, worker_ctx):
     recording = worker_ctx["recording"]
-    zscore_thresh = worker_ctx["zscore_thresh"]
-    amplitude_thresh = worker_ctx["amplitude_thresh"]
-    proportion_above_thresh = worker_ctx["proportion_above_thresh"]
-    # compute the number of electrodes that have to be above threshold
-    nelect_above = np.ceil(
-        proportion_above_thresh * len(recording.get_channel_ids())
-    )
-
     traces = recording.get_traces(
         segment_index=segment_index,
         start_frame=start_frame,
         end_frame=end_frame,
     )
+    return (
+        _artifact_frames(
+            traces,
+            worker_ctx["zscore_thresh"],
+            worker_ctx["amplitude_thresh"],
+            worker_ctx["proportion_above_thresh"],
+        )
+        + start_frame
+    )
 
-    # find artifact occurrences using one or both thresholds, across channels
-    if (amplitude_thresh is not None) and (zscore_thresh is None):
-        above_a = np.abs(traces) > amplitude_thresh
-        above_thresh = (
-            np.ravel(np.argwhere(np.sum(above_a, axis=1) >= nelect_above))
-            + start_frame
-        )
-    elif (amplitude_thresh is None) and (zscore_thresh is not None):
-        dataz = np.abs(stats.zscore(traces, axis=1))
-        above_z = dataz > zscore_thresh
-        above_thresh = (
-            np.ravel(np.argwhere(np.sum(above_z, axis=1) >= nelect_above))
-            + start_frame
-        )
-    else:
-        above_a = np.abs(traces) > amplitude_thresh
-        dataz = np.abs(stats.zscore(traces, axis=1))
-        above_z = dataz > zscore_thresh
-        above_thresh = (
-            np.ravel(
-                np.argwhere(
-                    np.sum(np.logical_or(above_z, above_a), axis=1)
-                    >= nelect_above
-                )
-            )
-            + start_frame
-        )
 
-    return above_thresh
+def _artifact_frames(
+    traces, zscore_thresh, amplitude_thresh, proportion_above_thresh
+):
+    """Return the indices of samples where enough channels cross a threshold.
+
+    Each sample is judged on its own, across channels, so any slice of a
+    recording can be checked independently.
+
+    Parameters
+    ----------
+    traces : np.ndarray, shape (n_samples, n_channels)
+    zscore_thresh, amplitude_thresh : float or None
+        Thresholds on the absolute z-score across channels and the absolute
+        amplitude. A sample counts on a channel if it crosses either.
+    proportion_above_thresh : float
+        Proportion of channels that must cross.
+    """
+    nelect_above = np.ceil(proportion_above_thresh * traces.shape[1])
+    above = np.zeros(traces.shape, dtype=bool)
+    if amplitude_thresh is not None:
+        above |= np.abs(traces) > amplitude_thresh
+    if zscore_thresh is not None:
+        above |= np.abs(stats.zscore(traces, axis=1)) > zscore_thresh
+    return np.ravel(np.argwhere(np.sum(above, axis=1) >= nelect_above))
 
 
 def _check_artifact_thresholds(
