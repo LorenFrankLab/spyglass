@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import pytest
 
 
@@ -80,3 +82,30 @@ def test_decode_linear_position(decode_merge_restr, decode_merge_key):
 def test_decode_view(decode_merge_restr, decode_merge_key):
     ret = decode_merge_restr.create_decoding_view(decode_merge_key)
     assert ret is not None, "Failed to create decoding view"
+
+
+@pytest.mark.parametrize("attr", ["results_path", "classifier_path"])
+def test_registered_paths_ignore_restriction(decode_merge, attr):
+    """cleanup must see every registered path, whatever the instance selects.
+
+    cleanup removes each file in the analysis directory whose path is absent
+    from this list, so a list narrowed by the instance restriction makes the
+    unselected rows' files look like orphans. DecodingOutput holds one row in
+    these fixtures, so a restriction matching nothing is what exposes it.
+    """
+    every = set(decode_merge._fetch_registered_paths(attr))
+    assert every, f"Test setup: the table registers at least one {attr}."
+
+    none_match = decode_merge & {"merge_id": uuid4()}
+    assert len(none_match) == 0, "Test setup: the restriction matches no row."
+
+    assert set(none_match._fetch_registered_paths(attr)) == every, (
+        f"A restriction matching no row listed no {attr}, so cleanup would "
+        "treat every file in the analysis directory as an orphan and delete "
+        "it."
+    )
+
+
+def test_cleanup_restricted_dry_run(decode_merge_restr):
+    """cleanup on a restricted instance runs and removes nothing."""
+    decode_merge_restr.cleanup(dry_run=True)
