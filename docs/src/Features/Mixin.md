@@ -30,7 +30,8 @@ class MyNewTable(SpyglassMixin, dj.Manual):
 ```
 
 **NOTE**: The mixin must be the first class inherited from in order to override
-default DataJoint functions.
+default DataJoint functions. A table that lists it after its DataJoint tier
+raises `TypeError` when it is defined.
 
 ## Fetching NWB Files
 
@@ -373,55 +374,10 @@ class MyParams(SpyglassMixin, ImmutableParamsLookup, dj.Lookup):
 ```
 
 The mixin goes after `SpyglassMixin` and before `dj.Lookup`. On a part table,
-put it before `SpyglassMixinPart`, which already ends in `dj.Part`. A class that
-lists the mixin after its DataJoint tier raises `TypeError` when it is defined,
-because the guard would never run.
+put it before `SpyglassMixinPart`, which already ends in `dj.Part`. As for any
+Spyglass class, listing it after the DataJoint tier raises `TypeError` when the
+table is defined, because DataJoint's own methods would run instead.
 
 For a maintenance edit of a row that nothing references yet, pass
-`allow_param_mutation=True` to `update1`. `insert(replace=True)` has no escape
+`allow_mutation=True` to `update1`. `insert(replace=True)` has no escape
 hatch.
-
-## Factory-Only Masters
-
-`FactoryOnlyMaster` is for a master whose rows must be inserted together with
-their parts by a factory classmethod. A direct insert could leave a master
-without its parts, and an in-place edit changes what existing parts and
-downstream rows reference. Direct `insert` and `insert1` raise
-`UnsupportedDirectInsertError`, and `update1` raises `ImmutableRowError`. Set
-`_factory_create_call` to name the factory in these messages.
-
-```python
-from spyglass.utils import SpyglassMixin, SpyglassMixinPart
-from spyglass.utils.mixins.immutable import FactoryOnlyMaster
-
-
-@schema
-class MyGroup(SpyglassMixin, FactoryOnlyMaster, dj.Manual):
-    _factory_create_call = "MyGroup.create_group()"
-
-    definition = """
-    group_name: varchar(32)
-    """
-
-    class Member(SpyglassMixinPart):
-        definition = """
-        -> master
-        -> MyMember
-        """
-
-    @classmethod
-    def create_group(cls, group_name, member_keys):
-        with cls.connection.transaction:
-            cls.insert1({"group_name": group_name}, allow_direct_insert=True)
-            cls.Member.insert(
-                [{"group_name": group_name, **key} for key in member_keys]
-            )
-```
-
-As with `ImmutableParamsLookup`, the mixin goes after `SpyglassMixin` and before
-`dj.Manual`, and the wrong order raises `TypeError`. To also block direct
-inserts into a part, add it to the part, before `SpyglassMixinPart`.
-
-The factory passes `allow_direct_insert=True` to reach the table. Pass it
-yourself, or `allow_master_mutation=True` to `update1`, only for a deliberate
-maintenance or test bypass.
