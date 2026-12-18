@@ -205,6 +205,269 @@ def test_export_selection_tables(gen_export_selection, export_tbls):
     assert len_tbl_2 == 1, "Selection tables not captured correctly"
 
 
+@pytest.fixture
+def log_one_step(export_tbls):
+    """Yield `run(table, step)`, which runs `step` under its own export.
+
+    `run` returns the result of `step`, the restrictions it logged for
+    `table`, and the rows an export would take from `table` for them. Build a
+    query before `run` to keep it out of the log.
+    """
+    ExportSelection, _ = export_tbls
+    paper_key = {"paper_id": "restrict_logging"}
+
+    def run(table, step):
+        table._export_cache.clear()  # a reused export_id finds stale entries
+        ExportSelection.start_export(**paper_key, analysis_id="one_step")
+        try:
+            result = step()
+        finally:
+            ExportSelection.stop_export()
+        logged = list(
+            (
+                ExportSelection * ExportSelection.Table
+                & paper_key
+                & {"table_name": table.full_table_name}
+            ).fetch("restriction")
+        )
+        exported = table & ExportSelection._condense_restrictions(
+            table.full_table_name, logged
+        )
+        return result, logged, exported
+
+    yield run
+
+    # Delete whatever `teardown` says: other tests read the highest export_id
+    (ExportSelection & paper_key).super_delete(warn=False, safemode=False)
+    type(ExportSelection)._export_cache.clear()  # shared by all tables
+
+
+# The two TrodesPosV1 rows share an interval and differ in params
+POS_0 = {"interval_list_name": "pos 0 valid times"}
+ONE_PARAMS = {"trodes_pos_params_name": "single_led"}
+
+
+def _keys(query):
+    return sorted(query.fetch("KEY"), key=str)
+
+
+def test_export_restrict_true_keeps_existing_restriction(
+    custom_analysis_file, log_one_step
+):
+    """A no-op restriction must not log a whole table after a narrower one.
+
+    Uses a table outside the shared schemas, where a whole-table restriction
+    is logged as written.
+    """
+    from spyglass.utils.dj_helper_fn import is_trivially_true
+
+    _, downstream, file_name = custom_analysis_file
+    restricted = downstream & {"analysis_file_name": file_name}
+
+    _, logged, _ = log_one_step(downstream, lambda: restricted & True)
+
+    assert len(logged) == 1, "Expected one log entry for the no-op restriction"
+    assert file_name in logged[0], "Log entry lost the carried restriction"
+    assert not is_trivially_true(
+        logged[0]
+    ), "No-op restriction logged the whole table"
+
+
+@pytest.mark.parametrize(
+    "carried, added",
+    [(ONE_PARAMS, POS_0), (POS_0, ONE_PARAMS)],
+    ids=["narrow_then_wide", "wide_then_narrow"],
+)
+def test_export_restrict_logs_both_restrictions(
+    trodes_pos_v1, log_one_step, carried, added
+):
+    """A second restriction is logged AND-ed with the one already carried."""
+    restricted = trodes_pos_v1 & carried
+    expected = _keys(trodes_pos_v1 & ONE_PARAMS)
+    assert (
+        len(expected) == 1 and len(trodes_pos_v1 & POS_0) == 2
+    ), "Fixture rows changed"
+
+    result, logged, exported = log_one_step(
+        trodes_pos_v1, lambda: restricted & added
+    )
+
+    assert len(logged) == 1, "Expected one log entry for the second restriction"
+    assert (
+        _keys(exported) == _keys(result) == expected
+    ), "Export did not AND the two restrictions"
+
+
+def test_export_restrict_logs_percent_once(trodes_pos_v1, log_one_step):
+    """A `%` in the restriction a table carries is logged doubled once."""
+    restricted = trodes_pos_v1 & "trodes_pos_params_name LIKE 'single%'"
+
+    _, logged, _ = log_one_step(trodes_pos_v1, lambda: restricted & POS_0)
+
+    assert len(logged) == 1, "Expected one log entry for the second restriction"
+    assert (
+        logged[0].count("%") == 2
+    ), "`%` in the carried restriction was doubled again"
+
+
+@pytest.mark.parametrize("empty", ["False", "empty_list", "empty_query"])
+def test_export_restrict_empty_selects_and_logs_nothing(
+    trodes_pos_v1, common, log_one_step, empty
+):
+    """Restricting to nothing gives no rows and logs nothing."""
+    restricted = trodes_pos_v1 & POS_0
+    restriction = {
+        "False": False,
+        "empty_list": [],
+        "empty_query": common.IntervalList & "interval_list_name = 'none'",
+    }[empty]
+
+    result, logged, _ = log_one_step(
+        trodes_pos_v1, lambda: restricted & restriction
+    )
+
+    assert len(result) == 0, "Empty restriction returned rows during export"
+    assert logged == [], "Empty restriction was logged"
+
+
+def test_export_fetch_of_table_restricted_to_nothing_logs_nothing(
+    trodes_pos_v1, log_one_step
+):
+    """Fetching from a table restricted by an empty list logs nothing."""
+    no_rows = trodes_pos_v1 & []
+
+    fetched, logged, _ = log_one_step(
+        trodes_pos_v1, lambda: no_rows.fetch("KEY")
+    )
+
+    assert fetched == [], "Fetched rows from a table restricted to nothing"
+    assert logged == [], "Fetch from a table restricted to nothing was logged"
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["generator", "DataFrame", "generator_in_list", "generator_in_AndList"],
+)
+def test_export_restrict_by_collection_of_keys(
+    trodes_pos_v1, log_one_step, kind
+):
+    """Keys in a generator or DataFrame select and log the same rows."""
+    import datajoint as dj
+    import pandas as pd
+
+    keys = (trodes_pos_v1 & ONE_PARAMS).fetch("KEY")
+    assert len(keys) == 1, "Fixture rows changed"
+    restriction = {
+        "generator": (key for key in keys),
+        "DataFrame": pd.DataFrame(keys),
+        "generator_in_list": [(key for key in keys)],
+        "generator_in_AndList": dj.AndList([(key for key in keys)]),
+    }[kind]
+
+    result, _, exported = log_one_step(
+        trodes_pos_v1, lambda: trodes_pos_v1 & restriction
+    )
+
+    assert (
+        _keys(result) == keys
+    ), "Restriction returned different rows during export"
+    assert _keys(exported) == keys, "Export does not match the restricted rows"
+
+
+def test_export_restrict_by_array_of_keys(trodes_pos_v1, log_one_step):
+    """An array of several keys selects and logs the rows with those keys."""
+    keys = (trodes_pos_v1 & POS_0).proj().fetch()
+    assert len(keys) == 2, "Fixture rows changed"
+
+    result, _, exported = log_one_step(
+        trodes_pos_v1, lambda: trodes_pos_v1 & keys
+    )
+
+    expected = _keys(trodes_pos_v1 & POS_0)
+    assert (
+        _keys(result) == expected
+    ), "Restriction returned different rows during export"
+    assert (
+        _keys(exported) == expected
+    ), "Export does not match the restricted rows"
+
+
+def test_export_restrict_minus_generator_logs_remaining_rows(
+    trodes_pos_v1, log_one_step
+):
+    """`table - generator` logs the rows left, not the rows it started from."""
+    restricted = trodes_pos_v1 & POS_0
+    keys = (restricted & ONE_PARAMS).fetch("KEY")
+    assert len(keys) == 1 and len(restricted) == 2, "Fixture rows changed"
+
+    result, _, exported = log_one_step(
+        trodes_pos_v1, lambda: restricted - (key for key in keys)
+    )
+
+    assert len(result) == 1, "Restriction returned different rows during export"
+    assert _keys(exported) == _keys(
+        result
+    ), "Export does not match the remaining rows"
+
+
+def test_export_restrict_after_rename_matches_datajoint(
+    trodes_pos_v1, log_one_step
+):
+    """Restricting a renamed projection returns and logs DataJoint's rows.
+
+    The carried restriction names an attribute the projection renamed, so
+    it cannot be applied to the renamed query.
+    """
+    renamed = (trodes_pos_v1 & ONE_PARAMS).proj(params="trodes_pos_params_name")
+    expected = _keys(renamed & POS_0)
+    assert len(expected) == 1, "Fixture rows changed"
+
+    result, _, exported = log_one_step(trodes_pos_v1, lambda: renamed & POS_0)
+
+    assert (
+        _keys(result) == expected
+    ), "Restriction returned different rows during export"
+    assert _keys(exported) == _keys(
+        trodes_pos_v1 & ONE_PARAMS
+    ), "Export does not match the restricted rows"
+
+
+def test_export_stacked_whole_table_restrictions_log_keys(
+    trodes_pos_v1, log_one_step
+):
+    """Two always-true restrictions on a shared table are logged as keys."""
+    whole_table = trodes_pos_v1 & "True"
+
+    _, logged, exported = log_one_step(
+        trodes_pos_v1, lambda: whole_table & "TRUE"
+    )
+
+    assert logged and all(
+        "trodes_pos_params_name" in r for r in logged
+    ), "Whole-table restriction was not logged as keys"
+    assert _keys(exported) == _keys(
+        trodes_pos_v1
+    ), "Export does not hold every row"
+
+
+def test_export_restrict_by_query_logs_only_restricted_table(
+    trodes_pos_v1, common, log_one_step
+):
+    """Restricting by a query does not fetch or log the query's own table."""
+    intervals = common.IntervalList & POS_0
+    expected = _keys(trodes_pos_v1 & intervals)
+    assert len(expected) == 2, "Fixture rows changed"
+
+    result, logged, _ = log_one_step(
+        common.IntervalList, lambda: trodes_pos_v1 & intervals
+    )
+
+    assert (
+        _keys(result) == expected
+    ), "Restriction returned different rows during export"
+    assert logged == [], "The table of the restricting query was logged"
+
+
 def test_export_selection_joins(
     gen_export_selection, export_tbls, common, trodes_pos_v1
 ):
