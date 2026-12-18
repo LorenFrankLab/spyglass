@@ -116,6 +116,7 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Stop calling `populate()` on deprecated `make`s in tests #1678
 - Repair a stale raw external checksum when a container is reused #1678
 - Force the v1 recompute selection attempt in its test fixture #1678
+- Remove the test MySQL container's data volume with the container #1732
 - Monitor open NWBs, and close under RAM or file-descriptior pressure. Adds
     `close_nwb()` (and implements for `fetch_dataframe` and similar),
     `custom.nwb_cache` config, and a `psutil` dependency #1606
@@ -143,6 +144,10 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     each row carries its own recompute selections. #1601
 - Add opt-in `PopulateMixin` cleanup of files a tri-part `make_compute` wrote
     when the populate fails before `make_insert` returns #1717
+- `convert_dataset_type` keeps a chunked dataset's `maxshape` and leaves the
+    original dataset in place when the dtype conversion fails #1711
+- Ingest the test NWB file only for tests that request it, and start the test
+    database on first connection #1731
 
 ### Pipelines
 
@@ -157,6 +162,12 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
         `make_compute` #1717
     - Remove clusterless and sorted-spikes result files when saving them fails
         #1717
+    - `_get_peak_amplitude` reads amplitudes at the waveform extractor's
+        `nbefore`, not the window midpoint, when `estimate_peak_time=False`. v1
+        `UnitWaveformFeatures` amplitude features change for
+        `waveform_extraction_params` whose `ms_before` and `ms_after` differ.
+        Existing rows keep the old values; delete and repopulate them to update
+        #1711
 
 - Position
 
@@ -187,6 +198,14 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     - Split recording and artifact restrictions in merge-id lookup #1678
     - `SpikeSorting.get_sorting` returns a valid zero-unit sorting when no spikes
         #1678
+    - `plot_burst_pair_peaks` handles a single pair and units with more than four
+        channels #1711
+    - Rename `calculate_isi_violation`'s `isi_threshold_s` to `isi_threshold_ms`,
+        since the value is in milliseconds. The old name is logged in
+        `ActivityLog` and scheduled for removal in 0.7.0 #1711
+    - Import `kachery_cloud` only inside the v0/v1 FigURL functions that use
+        it, so spike sorting, decoding and MUA import without the
+        `kachery-legacy` extra #1719
 
 ## [0.6.0] (Sep 1st 2026)
 

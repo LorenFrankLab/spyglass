@@ -40,12 +40,6 @@ def server():
 
 
 @pytest.fixture(scope="session")
-def mini_insert():
-    """Override mini_insert to avoid spyglass imports."""
-    yield None
-
-
-@pytest.fixture(scope="session")
 def mini_path():
     """Override mini_path to avoid data downloads."""
     yield None
