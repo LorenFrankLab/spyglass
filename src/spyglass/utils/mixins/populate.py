@@ -2,7 +2,8 @@
 
 import shutil
 from pathlib import Path
-from typing import Any, Callable, Generator, NamedTuple, Optional, Tuple, Union
+from collections.abc import Mapping
+from typing import Any, Dict, Generator, NamedTuple, Tuple, Union
 
 from spyglass.utils.dj_helper_fn import NonDaemonPool, populate_pass_function
 from spyglass.utils.logging import logger
@@ -14,9 +15,6 @@ _SCOPES_ATTR = "_staged_output_scopes"
 
 class StagedOutputs(NamedTuple):
     """Outputs a ``make_compute`` wrote for its ``make_insert`` to register.
-
-    Each field is a tuple or list. A bare string or path is refused, because
-    it would be read one character at a time.
 
     Attributes
     ----------
@@ -34,27 +32,23 @@ class StagedOutputs(NamedTuple):
     owners: Tuple[Any, ...] = ()
 
 
-def _check_staged_outputs(outputs: Any, table_name: str) -> StagedOutputs:
-    """Return ``outputs`` if it is a well-formed ``StagedOutputs``.
+def _computed_value(computed: Any, name: str) -> Any:
+    """Read ``name`` from a ``make_compute`` result.
+
+    The result is a ``NamedTuple`` with that field, or a list or tuple holding
+    a dict with that key.
 
     Raises
     ------
-    TypeError
-        If ``outputs`` is not a ``StagedOutputs``, or a field is not a tuple
-        or list.
+    KeyError
+        If the result has no such field or key.
     """
-    if not isinstance(outputs, StagedOutputs):
-        raise TypeError(
-            f"{table_name}._staged_outputs must return a StagedOutputs, "
-            f"got {type(outputs).__name__}"
-        )
-    for field, value in outputs._asdict().items():
-        if not isinstance(value, (tuple, list)):
-            raise TypeError(
-                f"{table_name}._staged_outputs: {field} must be a tuple or "
-                f"list, got {type(value).__name__}: {value!r}"
-            )
-    return outputs
+    if name in getattr(computed, "_fields", ()):
+        return getattr(computed, name)
+    for part in computed:
+        if isinstance(part, Mapping) and name in part:
+            return part[name]
+    raise KeyError(f"make_compute result has no field or key {name!r}")
 
 
 def unlink_staged_analysis_file(
@@ -118,9 +112,10 @@ class PopulateMixin(BaseMixin):
     _parallel_make = False  # Tables that use parallel processing in make
     _use_transaction = True  # Use transaction in populate.
 
-    # Tri-part tables whose make_compute writes files define
-    # _staged_outputs(self, computed) -> StagedOutputs to opt in to cleanup.
-    _staged_outputs: Optional[Callable[[Any], StagedOutputs]] = None
+    # Tri-part tables whose make_compute writes files name them here, to have
+    # them removed if the populate fails: {StagedOutputs field: names of
+    # make_compute result fields}, e.g. {"paths": ("results_path",)}.
+    _staged_outputs: Dict[str, Tuple[str, ...]] = {}
 
     # -------------------------------- populate --------------------------------
 
@@ -184,7 +179,7 @@ class PopulateMixin(BaseMixin):
         a skipped key, ``(key, error)`` under ``suppress_errors``). A failed
         commit after ``make_insert`` or a killed process leaves them on disk.
         """
-        if self._staged_outputs is None:
+        if not self._staged_outputs:
             return super()._populate1(key, jobs, *args, **kwargs)
 
         scopes = self.__dict__.setdefault(_SCOPES_ATTR, [])
@@ -210,7 +205,7 @@ class PopulateMixin(BaseMixin):
         not use this method, so its outputs are not recorded.
         """
         scopes = self.__dict__.get(_SCOPES_ATTR)
-        if self._staged_outputs is None or not scopes:
+        if not self._staged_outputs or not scopes:
             yield from super().make(key, **kwargs)
             return
 
@@ -218,16 +213,34 @@ class PopulateMixin(BaseMixin):
         computed = yield next(tri_part)  # make_fetch
         if computed is None:
             computed = next(tri_part)  # make_compute
-            scopes[-1].append(
-                _check_staged_outputs(
-                    self._staged_outputs(computed), type(self).__name__
-                )
-            )
+            scopes[-1].append(self._recorded_outputs(computed))
             yield computed
         else:
             tri_part.send(computed)  # make_insert
             scopes[-1].clear()
             yield
+
+    def _recorded_outputs(self, computed: Any) -> StagedOutputs:
+        """Build the ``StagedOutputs`` that ``_staged_outputs`` names.
+
+        A field whose value is ``None`` wrote nothing and is skipped.
+        """
+        unknown = set(self._staged_outputs) - set(StagedOutputs._fields)
+        if unknown:
+            raise KeyError(
+                f"{type(self).__name__}._staged_outputs keys must be "
+                f"{StagedOutputs._fields}, got {sorted(unknown)}"
+            )
+        return StagedOutputs(
+            **{
+                field: tuple(
+                    value
+                    for name in names
+                    if (value := _computed_value(computed, name)) is not None
+                )
+                for field, names in self._staged_outputs.items()
+            }
+        )
 
     def _discard_staged_outputs(self, pending: list) -> None:
         """Remove every recorded output; log, never raise, on failure.

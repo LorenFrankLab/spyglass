@@ -9,7 +9,7 @@ import numpy.typing as npt
 import xarray as xr
 from scipy.ndimage import label
 
-from spyglass.settings import config
+from spyglass.settings import analysis_dir
 from spyglass.utils.mixins.populate import remove_staged_path
 
 
@@ -239,7 +239,7 @@ def save_decoder_results(
     """
     nwb_file_name = key["nwb_file_name"].replace("_.nwb", "")
 
-    results_dir = Path(config["SPYGLASS_ANALYSIS_DIR"]) / nwb_file_name
+    results_dir = Path(analysis_dir) / nwb_file_name
     results_dir.mkdir(parents=True, exist_ok=True)
 
     path_exists = True

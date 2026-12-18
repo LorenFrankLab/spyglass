@@ -65,15 +65,12 @@ def analysis_files(tmp_path, monkeypatch):
     return AnalysisNwbfile
 
 
-def _staged_outputs(self, computed):
-    """The stand-in table's hook: every output its compute staged."""
-    from spyglass.utils.mixins.populate import StagedOutputs
-
-    return StagedOutputs(
-        analysis_file_names=(computed.analysis_file_name,),
-        paths=(computed.results_path, computed.bundle),
-        owners=(computed.owner,),
-    )
+# The stand-in table's outputs: every output its compute staged.
+STAGED = {
+    "analysis_file_names": ("analysis_file_name",),
+    "paths": ("results_path", "bundle"),
+    "owners": ("owner",),
+}
 
 
 def _table_class(tmp_path, *, fetch=None, insert_error=None, hook=True):
@@ -136,7 +133,7 @@ def _table_class(tmp_path, *, fetch=None, insert_error=None, hook=True):
             self.registered.append(analysis_file_name)
 
         if hook:
-            _staged_outputs = _staged_outputs
+            _staged_outputs = STAGED
 
     return Table
 
@@ -366,7 +363,7 @@ def test_make_outside_populate_records_nothing(tmp_path, analysis_files):
 
 
 def test_table_without_hook_populates(tmp_path):
-    """A table that does not define ``_staged_outputs`` populates as before."""
+    """A table that does not set ``_staged_outputs`` populates as before."""
     table = _table_class(tmp_path, hook=False)()
 
     assert _populate1(table, {"id": "a"}) is True
@@ -376,34 +373,37 @@ def test_table_without_hook_populates(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "returned",
-    ["paths_string", "paths_path", "names_string", "none", "plain_tuple"],
+    "staged, match",
+    [
+        ({"path": ("results_path",)}, "keys must be"),
+        ({"paths": ("result_path",)}, "no field or key 'result_path'"),
+    ],
 )
-def test_malformed_hook_result_is_refused_when_recorded(tmp_path, returned):
-    """A hook result that cleanup could misread fails the populate at once."""
-    from spyglass.utils.mixins.populate import StagedOutputs
-
-    results = str(tmp_path / "a.nc")
-    malformed = {
-        "paths_string": StagedOutputs(paths=results),
-        "paths_path": StagedOutputs(paths=Path(results)),
-        "names_string": StagedOutputs(analysis_file_names="a.nwb"),
-        "none": None,
-        "plain_tuple": ((), (results,), ()),
-    }[returned]
+def test_misnamed_outputs_are_refused_when_recorded(tmp_path, staged, match):
+    """A misnamed field fails the populate before the insert."""
 
     class Table(_table_class(tmp_path, hook=False)):
-        def _staged_outputs(self, computed):
-            return malformed
+        _staged_outputs = staged
 
     table = Table()
 
-    with pytest.raises(TypeError, match="Table._staged_outputs"):
+    with pytest.raises(KeyError, match=match):
         _populate1(table, {"id": "a"})
 
-    # Refused before the insert, and nothing was removed by a misread path.
     assert table.registered == []
     assert all(_staged(tmp_path, "a").values())
+
+
+def test_dict_result_and_none_value(tmp_path):
+    """Names are read from a dict in a list result; a None value is skipped."""
+    from spyglass.utils.mixins.populate import PopulateMixin, StagedOutputs
+
+    class Table(PopulateMixin):
+        _staged_outputs = {"paths": ("results_path", "classifier_path")}
+
+    computed = [{"results_path": "a.nc", "classifier_path": None}]
+
+    assert Table()._recorded_outputs(computed) == StagedOutputs(paths=("a.nc",))
 
 
 def test_hook_on_subclass_removes_outputs(tmp_path, analysis_files):
@@ -413,7 +413,7 @@ def test_hook_on_subclass_removes_outputs(tmp_path, analysis_files):
     )
 
     class Child(parent):
-        _staged_outputs = _staged_outputs
+        _staged_outputs = STAGED
 
     with pytest.raises(RuntimeError, match="duplicate"):
         _populate1(Child(), {"id": "a"})
@@ -446,7 +446,7 @@ def test_insert_failing_after_super_removes_outputs(
 
 
 def test_table_without_hook_removes_nothing(tmp_path):
-    """A table that does not define ``_staged_outputs`` keeps its files."""
+    """A table that does not set ``_staged_outputs`` keeps its files."""
     table = _table_class(
         tmp_path, insert_error=RuntimeError("duplicate"), hook=False
     )()
@@ -591,3 +591,44 @@ def test_real_analysis_nwbfile_removed_only_while_unregistered(
     unlink_staged_analysis_file(registered, context="test")
 
     assert registered_path.exists()
+
+
+# Fingerprints of DataJoint's AutoPopulate methods that PopulateMixin
+# overrides, as released in 0.14.5 through 0.14.10 (make changed in 0.14.7).
+DATAJOINT_FINGERPRINTS = {
+    "_populate1": {"88f3ffb936d483c9"},
+    "make": {"a93e3b30b98f088f", "2285991f50529b5c"},
+}
+
+
+def _fingerprint(function) -> str:
+    """Hash a function's syntax tree, ignoring formatting and its docstring."""
+    import ast
+    import hashlib
+    import inspect
+    import textwrap
+
+    node = ast.parse(textwrap.dedent(inspect.getsource(function))).body[0]
+    node = ast.parse(ast.unparse(node)).body[0]
+    if ast.get_docstring(node) is not None:
+        node.body = node.body[1:]
+    return hashlib.sha256(ast.dump(node).encode()).hexdigest()[:16]
+
+
+@pytest.mark.parametrize("method", sorted(DATAJOINT_FINGERPRINTS))
+def test_datajoint_methods_match_reviewed_versions(method):
+    """Fail if DataJoint changes a method PopulateMixin overrides.
+
+    The overrides of ``_populate1`` and the tri-part ``make`` rely on the
+    step order of these exact versions. If this fails, re-check them against
+    the installed DataJoint, then add its fingerprint.
+    """
+    import datajoint as dj
+    from datajoint.autopopulate import AutoPopulate
+
+    fingerprint = _fingerprint(getattr(AutoPopulate, method))
+
+    assert fingerprint in DATAJOINT_FINGERPRINTS[method], (
+        f"datajoint {dj.__version__} changed AutoPopulate.{method} "
+        f"(fingerprint {fingerprint}); re-check PopulateMixin's override"
+    )

@@ -36,7 +36,6 @@ from spyglass.decoding.v1.waveform_features import (
 )  # noqa: F401
 from spyglass.position.position_merge import PositionOutput  # noqa: F401
 from spyglass.utils import SpyglassMixin, SpyglassMixinPart, logger
-from spyglass.utils.mixins.populate import StagedOutputs
 from spyglass.utils.spikesorting import firing_rate_from_spike_indicator
 
 if TYPE_CHECKING:  # annotations only: never import non_local_detector eagerly
@@ -103,6 +102,9 @@ class ClusterlessDecodingV1(SpyglassMixin, dj.Computed):
     results_path: filepath@analysis # path to the results file
     classifier_path: filepath@analysis # path to the classifier file
     """
+
+    # Result files make_compute saves, removed if the populate fails.
+    _staged_outputs = {"paths": ("results_path", "classifier_path")}
 
     def make_fetch(self, key):
         """
@@ -218,13 +220,6 @@ class ClusterlessDecodingV1(SpyglassMixin, dj.Computed):
         from spyglass.decoding.decoding_merge import DecodingOutput
 
         DecodingOutput.insert1(key, skip_duplicates=True)
-
-    def _staged_outputs(self, computed: list) -> StagedOutputs:
-        """Result files ``make_compute`` saved, removed if populate fails."""
-        (self_insert,) = computed
-        return StagedOutputs(
-            paths=(self_insert["results_path"], self_insert["classifier_path"])
-        )
 
     def _run_decoder(
         self,

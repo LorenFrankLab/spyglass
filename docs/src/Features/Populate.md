@@ -127,52 +127,26 @@ class MyTable(SpyglassMixin, dj.Computed):
 
 ## Files written in `make_compute`
 
-A file `make_compute` writes is on disk before `make_insert` registers it. If
-the populate then fails (the second `make_fetch` differs, or `make_insert`
-raises), the file is left behind with no row. To remove it, define
-`_staged_outputs`, which maps a `make_compute` result to what it wrote:
+Spyglass tables use this; custom tables do not need it. A file `make_compute`
+writes is on disk before `make_insert` registers it, so a populate that fails in
+between (the second `make_fetch` differs, or `make_insert` raises) leaves it with
+no row. Setting `_staged_outputs` names those files, and the populate removes
+them on failure:
 
 ```python
-from spyglass.utils.mixins.populate import StagedOutputs
-
-
 class MyTable(SpyglassMixin, dj.Computed):
-    def _staged_outputs(self, computed):
-        analysis_file_name, results_path = computed
-        return StagedOutputs(
-            analysis_file_names=(analysis_file_name,),  # AnalysisNwbfile names
-            paths=(results_path,),  # other files or folders
-        )
+    # {StagedOutputs field: names of make_compute result fields}
+    _staged_outputs = {
+        "analysis_file_names": ("analysis_file_name",),  # AnalysisNwbfile
+        "paths": ("results_path",),  # other files or folders
+    }
 ```
 
-With a [named result](#named-results-optional), read the fields by name:
-`computed.analysis_file_name`.
-
-Each `StagedOutputs` field is a tuple or list; a bare string or path raises a
-`TypeError`. Only list outputs unique to this attempt: they are deleted if the
-populate does not succeed. Outputs are kept once `make_insert` returns, so a
-failed commit after it, or a killed process, can still leave a file behind.
-
-Outputs are recorded when `make_compute` returns, so files are left behind if
-`_staged_outputs` itself raises. If `make_compute` raises after it wrote a file,
-it must remove that file itself:
-
-```python
-from spyglass.utils.mixins.populate import remove_staged_path
-
-
-def make_compute(self, key, data, params):
-    results_path = new_results_path(key)
-    try:
-        save_results(heavy_analysis(data, params), results_path)
-    except BaseException:
-        remove_staged_path(results_path, context="MyTable.make_compute")
-        raise
-    return [results_path]
-```
-
-A table that defines its own `make` is not covered: the outputs are recorded by
-the `make` that `SpyglassMixin` provides for tri-part tables.
+Each name is a field of a [named result](#named-results-optional), or a key of
+a dict in the returned list. Not covered: a failed commit after `make_insert`, a
+killed process, a `make_compute` that raises after writing (it must remove its
+own files), and a table with its own `make`. The periodic orphan cleanup still
+catches these.
 
 ## `_parallel_make`
 
