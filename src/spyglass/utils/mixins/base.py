@@ -15,7 +15,7 @@ class BaseMixin:
         """Raise ``TypeError`` if a table lists a Spyglass mixin after its tier.
 
         ``dj.Table`` defines ``insert``, ``delete`` and others without calling
-        ``super()``, so a mixin after the tier would never run.
+        ``super()``, so a mixin's overrides of them would never run.
         """
         super().__init_subclass__(**kwargs)
         mro = cls.__mro__
@@ -30,8 +30,8 @@ class BaseMixin:
         if late:
             raise TypeError(
                 f"{cls.__name__} lists {late[0]} after its DataJoint tier, so "
-                "its methods would never run. List Spyglass classes first, "
-                f"e.g. class {cls.__name__}(SpyglassMixin, dj.Manual)."
+                "DataJoint's insert, delete and similar methods would shadow "
+                f"its overrides. List {late[0]} before the tier."
             )
 
     def insert(self, *args, **kwargs):

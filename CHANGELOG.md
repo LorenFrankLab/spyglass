@@ -82,6 +82,22 @@ info = (
 rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 ```
 
+#### Spyglass Classes Go Before the DataJoint Tier (#1734)
+
+A table that lists a Spyglass class after its DataJoint tier now raises
+`TypeError` when it is defined. In that order DataJoint's own `insert`,
+`delete`, `restrict` and similar methods shadow the Spyglass overrides, so
+cautious delete and other checks were silently skipped.
+
+```python
+# OLD: imported, but Spyglass's delete and insert overrides never ran
+class MyTable(dj.Manual, SpyglassMixin): ...
+
+
+# NEW: Spyglass class first
+class MyTable(SpyglassMixin, dj.Manual): ...
+```
+
 ### Documentation
 
 - Add LFP artifact detection to the LFP notebook #1641
@@ -144,8 +160,6 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     each row carries its own recompute selections. #1601
 - Add `SpyglassParams` for parameter tables, which rejects in-place edits of
     parameter rows #1734
-- A table that lists a Spyglass mixin after its DataJoint tier now raises
-    `TypeError` at definition: the mixin's methods would never run #1734
 - `convert_dataset_type` keeps a chunked dataset's `maxshape` and leaves the
     original dataset in place when the dtype conversion fails #1711
 - Ingest the test NWB file only for tests that request it, and start the test

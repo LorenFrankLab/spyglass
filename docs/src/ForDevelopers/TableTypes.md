@@ -50,8 +50,8 @@ Stores the set of values that may be used in an analysis.
 - Non-primary key: `{pipeline}_params`, `blob` - dict of parameters
 - Examples: `RippleParameters`, `DLCModelParams`
 - Possible method: if `dj.Manual`, include `insert_default`
-- Base for new tables: `SpyglassParams`, which rejects `update1` and `replace=True` inserts
-    so a name keeps its content. See
+- Base for new tables: `SpyglassParams`, which rejects `update1` and
+    `replace=True` inserts so a name keeps its content. See
     [Mixin: Parameter Tables](../Features/Mixin.md#parameter-tables).
 
 _Notes_: Some early instances of Parameter tables (a) used non-primary keys for
