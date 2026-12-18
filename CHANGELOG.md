@@ -142,8 +142,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
-- Add `ImmutableParamsLookup` in `spyglass.utils.mixins.immutable`, which
-    blocks in-place edits of parameter rows #1734
+- Add `SpyglassParams` for parameter tables, which rejects in-place edits of
+    parameter rows #1734
 - A table that lists a Spyglass mixin after its DataJoint tier now raises
     `TypeError` at definition: the mixin's methods would never run #1734
 - `convert_dataset_type` keeps a chunked dataset's `maxshape` and leaves the

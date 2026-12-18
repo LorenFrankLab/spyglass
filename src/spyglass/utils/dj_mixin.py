@@ -10,6 +10,7 @@ from spyglass.utils.mixins import (
     ExportMixin,
     HelperMixin,
     IngestionMixin,
+    ParamsMixin,
     PopulateMixin,
     RestrictByMixin,
 )
@@ -301,4 +302,12 @@ class SpyglassIngestion(SpyglassMixin, IngestionMixin):
 
     Provides additional methods and properties to automate population of table
     entries from raw NWB files.
+    """
+
+
+class SpyglassParams(SpyglassMixin, ParamsMixin):
+    """Mixin for Spyglass parameter tables.
+
+    Rejects ``update1`` and ``insert(replace=True)``: downstream rows refer to
+    a parameter row by name, so changed parameters need a new named row.
     """

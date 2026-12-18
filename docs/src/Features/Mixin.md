@@ -347,25 +347,24 @@ recommended replacement is the tri-part make pattern (`make_fetch`,
 transaction while allowing long computations to run without holding a lock. See
 [Populate and Long-Running Computations](./Populate.md) for a migration guide.
 
-## Immutable Parameter Rows
+## Parameter Tables
 
-`ImmutableParamsLookup` protects a parameter `Lookup` table from in-place edits.
+A parameter table inherits `SpyglassParams` in place of `SpyglassMixin`.
 Downstream rows refer to a parameter row by name, so new content under the same
 name silently changes what those rows mean. `update1` and
-`insert(..., replace=True)` raise `ImmutableRowError`. To change parameters,
-insert a new named row.
+`insert(..., replace=True)` raise `ValueError`. To change parameters, insert a
+new named row.
 
 ```python
 import datajoint as dj
 
-from spyglass.utils import SpyglassMixin
-from spyglass.utils.mixins.immutable import ImmutableParamsLookup
+from spyglass.utils import SpyglassParams
 
 schema = dj.schema("my_schema")
 
 
 @schema
-class MyParams(SpyglassMixin, ImmutableParamsLookup, dj.Lookup):
+class MyParams(SpyglassParams, dj.Lookup):
     definition = """
     params_name: varchar(32)
     ---
@@ -373,11 +372,8 @@ class MyParams(SpyglassMixin, ImmutableParamsLookup, dj.Lookup):
     """
 ```
 
-The mixin goes after `SpyglassMixin` and before `dj.Lookup`. On a part table,
-put it before `SpyglassMixinPart`, which already ends in `dj.Part`. As for any
-Spyglass class, listing it after the DataJoint tier raises `TypeError` when the
-table is defined, because DataJoint's own methods would run instead.
+To guard a part table too, list `ParamsMixin` (from `spyglass.utils.mixins`)
+before `SpyglassMixinPart`.
 
 For a maintenance edit of a row that nothing references yet, pass
-`allow_mutation=True` to `update1`. `insert(replace=True)` has no escape
-hatch.
+`allow_mutation=True` to `update1`. `insert(replace=True)` has no escape hatch.

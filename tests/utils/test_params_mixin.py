@@ -5,29 +5,30 @@ from types import SimpleNamespace
 import datajoint as dj
 import pytest
 
-SCHEMA_NAME = "test_immutable_mixins"
+SCHEMA_NAME = "test_params_mixin"
 
 
 @pytest.fixture(scope="module")
-def guards():
-    """Return the module under test, imported after the test config loads."""
-    from spyglass.utils.mixins import immutable
+def tables(dj_conn, teardown):
+    """Declare a parameter table with a guarded part."""
+    from spyglass.utils import SpyglassMixinPart, SpyglassParams
+    from spyglass.utils.mixins import ParamsMixin
 
-    return immutable
-
-
-@pytest.fixture(scope="module")
-def tables(dj_conn, teardown, guards):
-    """Declare a guarded parameter table."""
-    from spyglass.utils import SpyglassMixin
-
-    class GuardParams(SpyglassMixin, guards.ImmutableParamsLookup, dj.Lookup):
+    class GuardParams(SpyglassParams, dj.Lookup):
         definition = """
         params_name: varchar(32)
         ---
         threshold: float
         """
         contents = [("default", 1.0)]
+
+        class Rule(ParamsMixin, SpyglassMixinPart):
+            definition = """
+            -> master
+            rule: varchar(32)
+            ---
+            value: float
+            """
 
     context = dict(GuardParams=GuardParams)
     schema = dj.Schema(context=context)
@@ -45,10 +46,20 @@ def _threshold(tables, name):
     return (tables.params & {"params_name": name}).fetch1("threshold")
 
 
-def test_params_update1_rejected(tables, guards):
-    with pytest.raises(guards.ImmutableRowError, match="allow_mutation"):
+def test_params_update1_rejected(tables):
+    with pytest.raises(ValueError, match="allow_mutation"):
         tables.params().update1({"params_name": "default", "threshold": 2.0})
     assert _threshold(tables, "default") == 1.0
+
+
+def test_params_part_update1_rejected(tables):
+    """``ParamsMixin`` before ``SpyglassMixinPart`` guards a part table."""
+    row = {"params_name": "default", "rule": "min", "value": 1.0}
+    tables.params.Rule().insert1(row, skip_duplicates=True)
+
+    with pytest.raises(ValueError, match="allow_mutation"):
+        tables.params.Rule().update1({**row, "value": 2.0})
+    assert (tables.params.Rule & row).fetch1("value") == 1.0
 
 
 def test_params_insert_and_flagged_update1(tables):
@@ -71,19 +82,21 @@ def test_params_insert_and_flagged_update1(tables):
     ],
     ids=["keyword", "positional", "insert1"],
 )
-def test_params_insert_replace_rejected(tables, guards, call):
-    with pytest.raises(guards.ImmutableRowError, match="replace=True"):
+def test_params_insert_replace_rejected(tables, call):
+    with pytest.raises(ValueError, match="replace=True"):
         call(tables.params())
     assert _threshold(tables, "default") == 1.0
 
 
 @pytest.mark.parametrize("late", ["mixin", "guard"])
-def test_spyglass_class_after_tier_rejected(guards, SpyglassMixin, late):
+def test_spyglass_class_after_tier_rejected(SpyglassMixin, late):
     """A Spyglass class listed after the tier would never run; it is refused."""
+    from spyglass.utils.mixins import ParamsMixin
+
     if late == "mixin":
         bases, name = (dj.Manual, SpyglassMixin), "SpyglassMixin"
     else:
-        bases = (SpyglassMixin, dj.Lookup, guards.ImmutableParamsLookup)
-        name = "ImmutableParamsLookup"
+        bases = (SpyglassMixin, dj.Lookup, ParamsMixin)
+        name = "ParamsMixin"
     with pytest.raises(TypeError, match=f"lists {name} after"):
         type("TierFirst", bases, {})
