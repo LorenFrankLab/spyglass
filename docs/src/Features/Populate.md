@@ -81,12 +81,73 @@ class MyHeavyTable(SpyglassMixin, dj.Computed):
     data.
 3. `make_compute` must not access the database at all.
 4. `make_insert` is the only method that writes to the database.
-5. Each method returns a list; the next method receives those values as
+5. Each method returns a list or tuple; the next method receives those values as
     positional arguments after `key`.
 6. `make_compute` must not return `None`. DataJoint tests the result against
     `None` to decide whether to compute, so a `None` return computes a second
     time — inside the transaction — and then skips `make_insert`. Return `[]`
     when there is nothing to pass along.
+
+### Named results (optional)
+
+A method can return a `NamedTuple` in place of a list. DataJoint still unpacks
+it by position, so the field order must match the next method's parameters after
+`key`. The return site names each value, and the annotation states what the
+method returns:
+
+```python
+from typing import NamedTuple
+
+import datajoint as dj
+import numpy as np
+
+
+class MyTableFetched(NamedTuple):
+    data: np.ndarray
+    params: dict
+
+
+class MyTableComputed(NamedTuple):
+    result: dict
+
+
+class MyTable(SpyglassMixin, dj.Computed):
+    def make_fetch(self, key) -> MyTableFetched:
+        return MyTableFetched(
+            data=(UpstreamTable & key).fetch1("raw_data"),
+            params=(ParameterTable & key).fetch1("params"),
+        )
+
+    def make_compute(self, key, data, params) -> MyTableComputed:
+        return MyTableComputed(result=heavy_analysis(data, params))
+
+    def make_insert(self, key, result):
+        self.insert1(dict(key, **result))
+```
+
+## Files written during `make`
+
+For tables that write files the insert registers. A file written before
+`make_insert` registers it is left with no row if the populate fails in between
+(the second `make_fetch` differs, `make_compute` or `make_insert` raises).
+Staging the file just before writing it has the populate remove it on failure:
+
+```python
+from spyglass.utils.mixins.populate import stage_analysis_file, stage_path
+
+
+def make_compute(self, key, *fetched):
+    stage_analysis_file(analysis_file_name)  # an AnalysisNwbfile
+    ...  # write it
+    stage_path(results_path)  # any other file or folder
+    ...  # write it
+```
+
+A staged output is kept if the populate commits, or if the key's row exists
+after a failure (also when another process inserted that row first). It works
+the same in a single `make`. Stage in the process and thread that runs `make`;
+elsewhere, and outside a populate, staging does nothing. A killed process
+leaves its files for the table's cleanup, such as `DecodingOutput().cleanup()`.
 
 ## `_parallel_make`
 

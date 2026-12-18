@@ -1,11 +1,16 @@
 import inspect
 import logging
+import uuid
+from pathlib import Path
 from typing import List
 
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
 from scipy.ndimage import label
+
+from spyglass.settings import analysis_dir
+from spyglass.utils.mixins.populate import stage_path
 
 
 def create_interval_labels(
@@ -207,3 +212,45 @@ def get_valid_kwargs(
     }
 
     return fit_kwargs, predict_kwargs
+
+
+def save_decoder_results(
+    classifier, results: xr.Dataset, key: dict
+) -> tuple[Path, Path]:
+    """Save decoder results and model to new files in the analysis directory.
+
+    Both files are staged, so a populate that fails removes them.
+
+    Parameters
+    ----------
+    classifier : ClusterlessDetector or SortedSpikesDetector
+        Fitted classifier to save
+    results : xr.Dataset
+        Decoding results to save
+    key : dict
+        The key for naming files
+
+    Returns
+    -------
+    results_path : Path
+        Path where results were saved (.nc file)
+    classifier_path : Path
+        Path where classifier was saved (.pkl file)
+    """
+    nwb_file_name = key["nwb_file_name"].replace("_.nwb", "")
+
+    results_dir = Path(analysis_dir) / nwb_file_name
+    results_dir.mkdir(parents=True, exist_ok=True)
+
+    path_exists = True
+    while path_exists:
+        results_path = results_dir / f"{nwb_file_name}_{str(uuid.uuid4())}.nc"
+        path_exists = results_path.exists()
+    classifier_path = results_path.with_suffix(".pkl")
+
+    stage_path(results_path)
+    stage_path(classifier_path)
+    classifier.save_results(results, results_path)
+    classifier.save_model(classifier_path)
+
+    return results_path, classifier_path

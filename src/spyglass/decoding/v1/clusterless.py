@@ -11,8 +11,6 @@ speeds. eLife 10, e64505 (2021).
 
 from __future__ import annotations
 
-import uuid
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import datajoint as dj
@@ -31,12 +29,12 @@ from spyglass.decoding.v1.utils import (
     concatenate_interval_results,
     create_interval_labels,
     get_valid_kwargs,
+    save_decoder_results,
 )
 from spyglass.decoding.v1.waveform_features import (
     UnitWaveformFeatures,
 )  # noqa: F401
 from spyglass.position.position_merge import PositionOutput  # noqa: F401
-from spyglass.settings import config
 from spyglass.utils import SpyglassMixin, SpyglassMixinPart, logger
 from spyglass.utils.spikesorting import firing_rate_from_spike_indicator
 
@@ -412,50 +410,8 @@ class ClusterlessDecodingV1(SpyglassMixin, dj.Computed):
 
         return classifier, results
 
-    def _save_decoder_results(self, classifier, results, key):
-        """Save decoder results and model to disk (external I/O).
-
-        This method wraps all file I/O operations, making it easy to
-        mock in tests to avoid filesystem dependencies.
-
-        Parameters
-        ----------
-        classifier : ClusterlessDetector
-            Fitted classifier to save
-        results : xr.Dataset
-            Decoding results to save
-        key : dict
-            The key for naming files
-
-        Returns
-        -------
-        results_path : Path
-            Path where results were saved (.nc file)
-        classifier_path : Path
-            Path where classifier was saved (.pkl file)
-        """
-        nwb_file_name = key["nwb_file_name"].replace("_.nwb", "")
-
-        # Make sure the results directory exists
-        results_dir = Path(config["SPYGLASS_ANALYSIS_DIR"]) / nwb_file_name
-        results_dir.mkdir(parents=True, exist_ok=True)
-
-        # Generate a unique path for the results file
-        path_exists = True
-        while path_exists:
-            results_path = (
-                results_dir / f"{nwb_file_name}_{str(uuid.uuid4())}.nc"
-            )
-            # if the results_path already exists, try a different uuid
-            path_exists = results_path.exists()
-
-        # Save results and model to disk
-        classifier.save_results(results, results_path)
-
-        classifier_path = results_path.with_suffix(".pkl")
-        classifier.save_model(classifier_path)
-
-        return results_path, classifier_path
+    # An attribute so tests can mock the file I/O.
+    _save_decoder_results = staticmethod(save_decoder_results)
 
     def fetch_results(self) -> xr.Dataset:
         """Retrieve the decoding results.
