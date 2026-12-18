@@ -8,12 +8,10 @@ from spyglass.utils.mixins.base import BaseMixin
 
 
 class ParamsMixin(BaseMixin):
-    """Reject in-place mutation of a parameter row.
+    """Reject ``update1`` and ``insert(..., replace=True)`` on parameter rows.
 
-    Downstream rows refer to a parameter row by name, so new content under
-    the same name silently changes what existing rows mean. Guards
-    ``update1`` and ``insert(..., replace=True)``. A table inherits it through
-    ``SpyglassParams``; a part table lists it before ``SpyglassMixinPart``.
+    A table inherits it through ``SpyglassParams``; a part table lists it
+    before ``SpyglassMixinPart``.
     """
 
     _REASON = (
@@ -35,8 +33,7 @@ class ParamsMixin(BaseMixin):
         Raises
         ------
         ValueError
-            If ``allow_mutation`` is ``False`` (the default),
-            directing the caller to insert a new named row instead.
+            If ``allow_mutation`` is ``False``.
         """
         if not allow_mutation:
             raise ValueError(
@@ -51,17 +48,6 @@ class ParamsMixin(BaseMixin):
 
         No escape hatch: a content change needs a new named row. ``replace``
         keeps DataJoint's second position so ``insert(rows, True)`` is caught.
-
-        Parameters
-        ----------
-        rows
-            Forwarded to ``super().insert`` unchanged.
-        replace : bool, optional
-            Must be ``False`` (the default); ``True`` raises.
-        *args
-            DataJoint's later positional flags, forwarded in position.
-        **kwargs
-            Forwarded to ``super().insert``.
 
         Raises
         ------

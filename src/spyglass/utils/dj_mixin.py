@@ -121,7 +121,7 @@ class SpyglassMixin(
 
         Defaults to 'default' if no entry is found.
 
-        TODO: Split SpyglassMixin to SpyglassParamsMixin.
+        TODO: Move to ParamsMixin once BurstPairParams inherit SpyglassParams.
         """
         pk = self.primary_key[0]
         blob_fields = [
@@ -306,8 +306,4 @@ class SpyglassIngestion(SpyglassMixin, IngestionMixin):
 
 
 class SpyglassParams(SpyglassMixin, ParamsMixin):
-    """Mixin for Spyglass parameter tables.
-
-    Rejects ``update1`` and ``insert(replace=True)``: downstream rows refer to
-    a parameter row by name, so changed parameters need a new named row.
-    """
+    """Mixin for Spyglass parameter tables; see ``ParamsMixin``."""

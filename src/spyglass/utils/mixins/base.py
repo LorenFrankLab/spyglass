@@ -21,17 +21,16 @@ class BaseMixin:
         mro = cls.__mro__
         if dj.Table not in mro:
             return
-        tier_at = mro.index(dj.Table)
-        late = [
-            base.__name__
-            for base in mro[tier_at:]
-            if issubclass(base, BaseMixin)
-        ]
-        if late:
+        late = next(
+            (b for b in mro[mro.index(dj.Table) :] if issubclass(b, BaseMixin)),
+            None,
+        )
+        if late is not None:
             raise TypeError(
-                f"{cls.__name__} lists {late[0]} after its DataJoint tier, so "
-                "DataJoint's insert, delete and similar methods would shadow "
-                f"its overrides. List {late[0]} before the tier."
+                f"{cls.__name__} lists {late.__name__} after its DataJoint "
+                "tier, so DataJoint's insert, delete and similar methods "
+                f"would shadow its overrides. List {late.__name__} before "
+                "the tier."
             )
 
     def insert(self, *args, **kwargs):
