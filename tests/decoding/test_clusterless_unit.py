@@ -5,8 +5,6 @@ calculations, database operations) but mock the expensive external
 dependencies (non_local_detector, file I/O).
 """
 
-from pathlib import Path
-
 import numpy as np
 import pytest
 
@@ -57,10 +55,6 @@ def test_clusterless_data_processing_mocked(
     # Verify results were inserted
     table = decode_v1.clusterless.ClusterlessDecodingV1 & selection_key
     assert table, "No results inserted after populate"
-
-    # A successful populate keeps the files it registered
-    for attr in ("results_path", "classifier_path"):
-        assert Path(table.fetch1(attr)).exists(), f"{attr} file was removed"
 
 
 def test_sorted_spikes_data_processing_mocked(

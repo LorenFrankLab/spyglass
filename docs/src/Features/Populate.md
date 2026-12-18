@@ -127,7 +127,7 @@ class MyTable(SpyglassMixin, dj.Computed):
 
 ## Files written during `make`
 
-Spyglass tables use this; custom tables do not need it. A file written before
+For tables that write files the insert registers. A file written before
 `make_insert` registers it is left with no row if the populate fails in between
 (the second `make_fetch` differs, `make_compute` or `make_insert` raises).
 Staging the file just before writing it has the populate remove it on failure:
@@ -144,9 +144,10 @@ def make_compute(self, key, *fetched):
 ```
 
 A staged output is kept if the populate commits, or if the key's row exists
-after a failure. It works the same in a single `make`. Outside a populate,
-staging does nothing. A killed process leaves its files; the periodic orphan
-cleanup still catches those.
+after a failure (also when another process inserted that row first). It works
+the same in a single `make`. Stage in the process and thread that runs `make`;
+elsewhere, and outside a populate, staging does nothing. A killed process
+leaves its files for the table's cleanup, such as `DecodingOutput().cleanup()`.
 
 ## `_parallel_make`
 

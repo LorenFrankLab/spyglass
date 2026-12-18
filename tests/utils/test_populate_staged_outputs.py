@@ -273,16 +273,19 @@ def test_nested_populate_removes_only_its_own_outputs(
             if key["id"] == "inner":
                 # The inner key's second fetch differs, so it is refused.
                 return ("parent", self.fetch_calls)
-            if self.fetch_calls == 2:
-                # The outer in-transaction fetch runs a nested populate after
-                # the outer compute staged its outputs.
+            if outer_fails and self.fetch_calls > 2:
+                return ("parent", "changed")
+            return ("parent", "same")
+
+        def make_compute(self, key, *fetched):
+            computed = super().make_compute(key, *fetched)
+            if key["id"] == "outer":
+                # A populate run from make_compute, outside any transaction.
                 seen["inner"] = _populate1(
                     self, {"id": "inner"}, suppress_errors=True
                 )
                 seen["outer_left"] = _left(tmp_path, "outer")
-                if outer_fails:
-                    return ("parent", "changed")
-            return ("parent", "same")
+            return computed
 
     table = Nested()
 
@@ -430,11 +433,15 @@ def test_real_analysis_nwbfile_removed_only_while_unregistered(
 
 # Fingerprint of DataJoint's AutoPopulate._populate1, which PopulateMixin
 # overrides, as released in 0.14.5 through 0.14.10.
-DATAJOINT_FINGERPRINTS = {"_populate1": {"88f3ffb936d483c9"}}
+DATAJOINT_FINGERPRINTS = {"_populate1": {"79085b7458722d36"}}
 
 
 def _fingerprint(function) -> str:
-    """Hash a function's syntax tree, ignoring formatting and its docstring."""
+    """Hash a function's normalized source, without formatting or docstring.
+
+    ``ast.unparse`` output, unlike ``ast.dump``, is the same on Python 3.10
+    through 3.13.
+    """
     import ast
     import hashlib
     import inspect
@@ -444,7 +451,7 @@ def _fingerprint(function) -> str:
     node = ast.parse(ast.unparse(node)).body[0]
     if ast.get_docstring(node) is not None:
         node.body = node.body[1:]
-    return hashlib.sha256(ast.dump(node).encode()).hexdigest()[:16]
+    return hashlib.sha256(ast.unparse(node).encode()).hexdigest()[:16]
 
 
 @pytest.mark.parametrize("method", sorted(DATAJOINT_FINGERPRINTS))
