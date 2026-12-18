@@ -177,17 +177,6 @@ def test_interrupt_removes_staged_outputs(tmp_path, analysis_files, error):
     assert _left(tmp_path, "a") == set()
 
 
-def test_suppressed_error_removes_staged_outputs(tmp_path, analysis_files):
-    """Under ``suppress_errors`` the failure is returned, outputs removed."""
-    table = _table_class(tmp_path, fetch=_changed_second_fetch)()
-
-    key, message = _populate1(table, {"id": "a"}, suppress_errors=True)
-
-    assert key == {"id": "a"}
-    assert "Referential integrity" in message
-    assert _left(tmp_path, "a") == set()
-
-
 def test_single_make_failure_removes_staged_outputs(tmp_path, analysis_files):
     """A table with its own ``make`` gets the same cleanup."""
 
@@ -242,7 +231,10 @@ def test_unknown_commit_state_keeps_outputs(tmp_path, analysis_files, caplog):
 
 
 def test_keys_are_cleaned_independently(tmp_path, analysis_files):
-    """A failed key removes only its own outputs, not an earlier key's."""
+    """A failed key removes only its own outputs, not an earlier key's.
+
+    The failed key runs under ``suppress_errors``, so its error is returned.
+    """
 
     def fetch(call):
         # Key "a" is fetched on calls 1-2, key "b" on 3-4 (changed).
@@ -251,9 +243,10 @@ def test_keys_are_cleaned_independently(tmp_path, analysis_files):
     table = _table_class(tmp_path, fetch=fetch)()
 
     assert _populate1(table, {"id": "a"}) is True
-    key_b, _ = _populate1(table, {"id": "b"}, suppress_errors=True)
+    key_b, message = _populate1(table, {"id": "b"}, suppress_errors=True)
 
     assert key_b == {"id": "b"}
+    assert "Referential integrity" in message
     assert _left(tmp_path, "a") == set(SUFFIXES)
     assert _left(tmp_path, "b") == set()
 
@@ -311,16 +304,12 @@ def test_staging_outside_a_populate_does_nothing(tmp_path, analysis_files):
     assert _left(tmp_path, "b") == set(SUFFIXES)
 
 
-@pytest.mark.parametrize("present", [False, True])
-def test_staged_analysis_cleanup_is_idempotent(
-    tmp_path, analysis_files, present
-):
-    """Removing a staged analysis file twice, or a missing one, is safe."""
+def test_staged_analysis_cleanup_is_idempotent(tmp_path, analysis_files):
+    """Removing a staged analysis file twice (then missing) is safe."""
     from spyglass.utils.mixins.populate import unlink_staged_analysis_file
 
     staged = tmp_path / "attempt.nwb"
-    if present:
-        staged.write_bytes(b"unregistered attempt")
+    staged.write_bytes(b"unregistered attempt")
 
     unlink_staged_analysis_file(staged.name)
     unlink_staged_analysis_file(staged.name)
@@ -344,7 +333,7 @@ def test_registered_analysis_file_is_kept(tmp_path, analysis_files, caplog):
 
 def test_remove_staged_path_handles_each_kind_of_path(tmp_path):
     """Files and folders go; a link's target stays; a missing path is fine."""
-    from spyglass.utils.mixins.populate import remove_staged_path
+    from spyglass.utils.mixins.populate import _remove_staged_path
 
     file = tmp_path / "results.nc"
     file.write_text("staged")
@@ -358,7 +347,7 @@ def test_remove_staged_path_handles_each_kind_of_path(tmp_path):
     link.symlink_to(target, target_is_directory=True)
 
     for path in (file, str(folder), link, tmp_path / "missing"):
-        remove_staged_path(path)
+        _remove_staged_path(path)
 
     assert not file.exists()
     assert not folder.exists()
@@ -425,15 +414,18 @@ def test_real_analysis_nwbfile_removed_only_while_unregistered(
     registered = analysis_nwbfile.create(mini_dict["nwb_file_name"])
     analysis_nwbfile.add(mini_dict["nwb_file_name"], registered)
     registered_path = Path(analysis_nwbfile.get_abs_path(registered))
+    try:
+        unlink_staged_analysis_file(registered)
 
-    unlink_staged_analysis_file(registered)
-
-    assert registered_path.exists()
+        assert registered_path.exists()
+    finally:
+        (analysis_nwbfile & {"analysis_file_name": registered}).delete_quick()
+        registered_path.unlink(missing_ok=True)
 
 
 # Fingerprint of DataJoint's AutoPopulate._populate1, which PopulateMixin
 # overrides, as released in 0.14.5 through 0.14.10.
-DATAJOINT_FINGERPRINTS = {"_populate1": {"79085b7458722d36"}}
+POPULATE1_FINGERPRINTS = {"79085b7458722d36"}
 
 
 def _fingerprint(function) -> str:
@@ -454,9 +446,8 @@ def _fingerprint(function) -> str:
     return hashlib.sha256(ast.unparse(node).encode()).hexdigest()[:16]
 
 
-@pytest.mark.parametrize("method", sorted(DATAJOINT_FINGERPRINTS))
-def test_datajoint_methods_match_reviewed_versions(method):
-    """Fail if DataJoint changes a method PopulateMixin overrides.
+def test_datajoint_populate1_matches_reviewed_versions():
+    """Fail if DataJoint changes ``_populate1``, which PopulateMixin overrides.
 
     The ``_populate1`` override relies on it returning ``True`` only after the
     commit. If this fails, re-check that against the installed DataJoint,
@@ -465,9 +456,9 @@ def test_datajoint_methods_match_reviewed_versions(method):
     import datajoint as dj
     from datajoint.autopopulate import AutoPopulate
 
-    fingerprint = _fingerprint(getattr(AutoPopulate, method))
+    fingerprint = _fingerprint(AutoPopulate._populate1)
 
-    assert fingerprint in DATAJOINT_FINGERPRINTS[method], (
-        f"datajoint {dj.__version__} changed AutoPopulate.{method} "
+    assert fingerprint in POPULATE1_FINGERPRINTS, (
+        f"datajoint {dj.__version__} changed AutoPopulate._populate1 "
         f"(fingerprint {fingerprint}); re-check PopulateMixin's override"
     )

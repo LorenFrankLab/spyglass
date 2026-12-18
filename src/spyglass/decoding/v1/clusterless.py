@@ -410,12 +410,8 @@ class ClusterlessDecodingV1(SpyglassMixin, dj.Computed):
 
         return classifier, results
 
-    def _save_decoder_results(self, classifier, results, key):
-        """Save results and model with ``save_decoder_results``.
-
-        Kept as a method so tests can mock the file I/O.
-        """
-        return save_decoder_results(classifier, results, key)
+    # An attribute so tests can mock the file I/O.
+    _save_decoder_results = staticmethod(save_decoder_results)
 
     def fetch_results(self) -> xr.Dataset:
         """Retrieve the decoding results.

@@ -28,7 +28,7 @@ def stage_path(path: Union[str, Path]) -> None:
     path : str or Path
         File or folder, unique to this populate attempt.
     """
-    _stage(partial(remove_staged_path, path))
+    _stage(partial(_remove_staged_path, path))
 
 
 def stage_analysis_file(analysis_file_name: str) -> None:
@@ -79,7 +79,7 @@ def unlink_staged_analysis_file(analysis_file_name: str) -> None:
         )
 
 
-def remove_staged_path(path: Union[str, Path]) -> None:
+def _remove_staged_path(path: Union[str, Path]) -> None:
     """Remove a staged file or folder; log, never raise, on failure.
 
     Parameters

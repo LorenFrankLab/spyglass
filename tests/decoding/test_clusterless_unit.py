@@ -127,6 +127,31 @@ class _ResultWriter:
 
 
 @pytest.fixture
+def patch_result_writer(monkeypatch, tmp_path):
+    """Save a table's results with the real save and a stand-in writer.
+
+    Files go under ``tmp_path``. Returns ``patch(table, fail_in=None)``, which
+    returns the writer.
+    """
+    from spyglass.decoding.v1 import utils
+
+    monkeypatch.setattr(utils, "analysis_dir", str(tmp_path))
+
+    def patch(table, fail_in=None):
+        writer = _ResultWriter(fail_in)
+        monkeypatch.setattr(
+            table,
+            "_save_decoder_results",
+            lambda self, classifier, results, key: utils.save_decoder_results(
+                writer, results, key
+            ),
+        )
+        return writer
+
+    return patch
+
+
+@pytest.fixture
 def own_decode_interval(common, mini_dict, decode_interval):
     """A copy of the decoding interval, so no other test populated its key."""
     interval = (
@@ -143,6 +168,7 @@ def own_decode_interval(common, mini_dict, decode_interval):
 def test_clusterless_refused_populate_removes_result_files(
     decode_v1,
     monkeypatch,
+    patch_result_writer,
     mock_clusterless_decoder,
     decode_sel_key,
     own_decode_interval,
@@ -154,29 +180,20 @@ def test_clusterless_refused_populate_removes_result_files(
     """A tri-part populate refused after make_compute leaves no result files."""
     from datajoint.errors import DataJointError
 
-    from spyglass.decoding.v1.utils import save_decoder_results
-
     _ = pop_pos_group, group_unitwave  # ensure populated
     table = decode_v1.clusterless.ClusterlessDecodingV1
-    writer = _ResultWriter()
-
+    writer = patch_result_writer(table)
     monkeypatch.setattr(table, "_run_decoder", mock_clusterless_decoder)
-    monkeypatch.setattr(
-        table,
-        "_save_decoder_results",
-        lambda self, classifier, results, key: save_decoder_results(
-            writer, results, key
-        ),
-    )
 
     make_fetch = table.make_fetch
-    fetch_calls = []
+    fetch_calls = 0
 
     def changed_fetch(self, key):
         # The in-transaction refetch sees a changed decoding interval.
-        fetch_calls.append(key)
+        nonlocal fetch_calls
+        fetch_calls += 1
         fetched = make_fetch(self, key)
-        if len(fetch_calls) == 2:
+        if fetch_calls == 2:
             fetched = [*fetched[:-1], np.asarray(fetched[-1]) + 1.0]
         return fetched
 
@@ -196,7 +213,7 @@ def test_clusterless_refused_populate_removes_result_files(
     with pytest.raises(DataJointError, match="Referential integrity"):
         table.populate(selection_key)
 
-    assert len(fetch_calls) == 2, "make_fetch should run twice"
+    assert fetch_calls == 2, "make_fetch should run twice"
     assert len(writer.written) == 2, "make_compute should save two files"
     assert not table & selection_key, "A refused populate inserted a row"
     assert [p for p in writer.written if p.exists()] == []
@@ -205,6 +222,7 @@ def test_clusterless_refused_populate_removes_result_files(
 def test_sorted_spikes_failed_save_removes_result_files(
     decode_v1,
     monkeypatch,
+    patch_result_writer,
     mock_sorted_spikes_decoder,
     decode_sel_key,
     own_decode_interval,
@@ -214,20 +232,10 @@ def test_sorted_spikes_failed_save_removes_result_files(
     pop_spikes_group,
 ):
     """A single-make populate whose second save fails leaves neither file."""
-    from spyglass.decoding.v1.utils import save_decoder_results
-
     _ = pop_pos_group, pop_spikes_group  # ensure populated
     table = decode_v1.sorted_spikes.SortedSpikesDecodingV1
-    writer = _ResultWriter(fail_in="save_model")
-
+    writer = patch_result_writer(table, fail_in="save_model")
     monkeypatch.setattr(table, "_run_decoder", mock_sorted_spikes_decoder)
-    monkeypatch.setattr(
-        table,
-        "_save_decoder_results",
-        lambda self, classifier, results, key: save_decoder_results(
-            writer, results, key
-        ),
-    )
 
     selection_key = {
         **decode_sel_key,
