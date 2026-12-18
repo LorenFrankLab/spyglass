@@ -10,7 +10,7 @@ import xarray as xr
 from scipy.ndimage import label
 
 from spyglass.settings import analysis_dir
-from spyglass.utils.mixins.populate import remove_staged_path
+from spyglass.utils.mixins.populate import stage_path
 
 
 def create_interval_labels(
@@ -219,7 +219,7 @@ def save_decoder_results(
 ) -> tuple[Path, Path]:
     """Save decoder results and model to new files in the analysis directory.
 
-    If either save fails, both files are removed and the error is raised.
+    Both files are staged, so a populate that fails removes them.
 
     Parameters
     ----------
@@ -248,14 +248,9 @@ def save_decoder_results(
         path_exists = results_path.exists()
     classifier_path = results_path.with_suffix(".pkl")
 
-    # A caller can only clean up paths it gets back, so a failed save removes
-    # its own files.
-    try:
-        classifier.save_results(results, results_path)
-        classifier.save_model(classifier_path)
-    except BaseException:
-        for path in (results_path, classifier_path):
-            remove_staged_path(path, context="save_decoder_results")
-        raise
+    stage_path(results_path)
+    stage_path(classifier_path)
+    classifier.save_results(results, results_path)
+    classifier.save_model(classifier_path)
 
     return results_path, classifier_path

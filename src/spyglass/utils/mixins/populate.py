@@ -1,59 +1,57 @@
 """Mixin for tables with custom populate behavior."""
 
 import shutil
+from contextvars import ContextVar
+from functools import partial
 from pathlib import Path
-from collections.abc import Mapping
-from typing import Any, Dict, Generator, NamedTuple, Tuple, Union
+from typing import Callable, List, Optional, Union
 
 from spyglass.utils.dj_helper_fn import NonDaemonPool, populate_pass_function
 from spyglass.utils.logging import logger
 from spyglass.utils.mixins.base import BaseMixin
 
-# Instance attribute: one list of recorded outputs per active ``_populate1``.
-_SCOPES_ATTR = "_staged_output_scopes"
+# Cleanups for the outputs staged by the running ``_populate1``, or None
+# outside a populate.
+_staged: ContextVar[Optional[List[Callable[[], None]]]] = ContextVar(
+    "staged_outputs", default=None
+)
 
 
-class StagedOutputs(NamedTuple):
-    """Outputs a ``make_compute`` wrote for its ``make_insert`` to register.
+def stage_path(path: Union[str, Path]) -> None:
+    """Remove ``path`` if the running populate does not commit.
 
-    Attributes
+    Call it just before writing a file or folder that ``make_insert`` will
+    register. Outside a populate it does nothing.
+
+    Parameters
     ----------
-    analysis_file_names : tuple of str
-        ``AnalysisNwbfile`` names that have no table row yet.
-    paths : tuple of str or Path
-        Files or folders, unique to this attempt.
-    owners : tuple
-        Objects whose ``close()`` discards their staged output. ``close`` must
-        be safe to call more than once.
+    path : str or Path
+        File or folder, unique to this populate attempt.
     """
-
-    analysis_file_names: Tuple[str, ...] = ()
-    paths: Tuple[Union[str, Path], ...] = ()
-    owners: Tuple[Any, ...] = ()
+    _stage(partial(remove_staged_path, path))
 
 
-def _computed_value(computed: Any, name: str) -> Any:
-    """Read ``name`` from a ``make_compute`` result.
+def stage_analysis_file(analysis_file_name: str) -> None:
+    """Remove an analysis file if the running populate does not commit.
 
-    The result is a ``NamedTuple`` with that field, or a list or tuple holding
-    a dict with that key.
+    Call it just before writing an ``AnalysisNwbfile`` that ``make_insert``
+    will register. Outside a populate it does nothing.
 
-    Raises
-    ------
-    KeyError
-        If the result has no such field or key.
+    Parameters
+    ----------
+    analysis_file_name : str
+        Name of the ``AnalysisNwbfile``.
     """
-    if name in getattr(computed, "_fields", ()):
-        return getattr(computed, name)
-    for part in computed:
-        if isinstance(part, Mapping) and name in part:
-            return part[name]
-    raise KeyError(f"make_compute result has no field or key {name!r}")
+    _stage(partial(unlink_staged_analysis_file, analysis_file_name))
 
 
-def unlink_staged_analysis_file(
-    analysis_file_name: str, *, context: str
-) -> None:
+def _stage(cleanup: Callable[[], None]) -> None:
+    staged = _staged.get()
+    if staged is not None:
+        staged.append(cleanup)
+
+
+def unlink_staged_analysis_file(analysis_file_name: str) -> None:
     """Remove an unregistered analysis file; log, never raise, on failure.
 
     A file that has an ``AnalysisNwbfile`` row is kept.
@@ -62,60 +60,47 @@ def unlink_staged_analysis_file(
     ----------
     analysis_file_name : str
         Name of the ``AnalysisNwbfile`` to remove.
-    context : str
-        Caller name used in the log message.
     """
     try:
         from spyglass.common.common_nwbfile import AnalysisNwbfile
 
         if AnalysisNwbfile() & {"analysis_file_name": analysis_file_name}:
             logger.error(
-                f"{context}: kept staged analysis file "
-                f"{analysis_file_name!r}: it has an AnalysisNwbfile row"
+                f"Kept staged analysis file {analysis_file_name!r}: "
+                "it has an AnalysisNwbfile row"
             )
             return
         abs_path = AnalysisNwbfile.get_abs_path(analysis_file_name)
         Path(abs_path).unlink(missing_ok=True)
     except Exception as exc:  # keep the populate's own error
         logger.error(
-            f"{context}: failed to remove staged analysis file "
-            f"{analysis_file_name!r}, left on disk: {exc!r}"
+            f"Failed to remove staged analysis file {analysis_file_name!r}, "
+            f"left on disk: {exc!r}"
         )
 
 
-def remove_staged_path(path: Union[str, Path], *, context: str) -> None:
+def remove_staged_path(path: Union[str, Path]) -> None:
     """Remove a staged file or folder; log, never raise, on failure.
 
     Parameters
     ----------
     path : str or Path
         File or folder to remove. A missing path is not an error.
-    context : str
-        Caller name used in the log message.
     """
+    path = Path(path)
     try:
-        path = Path(path)
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
         else:
             path.unlink(missing_ok=True)
-    except FileNotFoundError:
-        pass
-    except Exception as exc:  # keep the caller's own error
-        logger.error(
-            f"{context}: failed to remove staged {path}, left on disk: {exc!r}"
-        )
+    except Exception as exc:  # keep the populate's own error
+        logger.error(f"Failed to remove staged {path}, left on disk: {exc!r}")
 
 
 class PopulateMixin(BaseMixin):
 
     _parallel_make = False  # Tables that use parallel processing in make
     _use_transaction = True  # Use transaction in populate.
-
-    # Tri-part tables whose make_compute writes files name them here, to have
-    # them removed if the populate fails: {StagedOutputs field: names of
-    # make_compute result fields}, e.g. {"paths": ("results_path",)}.
-    _staged_outputs: Dict[str, Tuple[str, ...]] = {}
 
     # -------------------------------- populate --------------------------------
 
@@ -169,98 +154,32 @@ class PopulateMixin(BaseMixin):
     # ----------------------------- staged outputs -----------------------------
 
     def _populate1(self, key: dict, jobs, *args, **kwargs):
-        """Run DataJoint's ``_populate1``; remove outputs left unregistered.
+        """Run DataJoint's ``_populate1``; remove outputs it did not commit.
 
-        DataJoint runs a tri-part ``make_compute`` outside the transaction, so
-        files it writes outlive a populate that fails before ``make_insert``
-        returns. For tables that define ``_staged_outputs``, the outputs of
-        each ``make_compute`` are recorded, forgotten once ``make_insert``
-        returns, and removed on a raise or a non-``True`` status (``False`` for
-        a skipped key, ``(key, error)`` under ``suppress_errors``). A failed
-        commit after ``make_insert`` or a killed process leaves them on disk.
+        Outputs staged with ``stage_path`` or ``stage_analysis_file`` during
+        this call are removed unless DataJoint returns ``True`` (only after the
+        commit) or the key's row exists (a failure after the commit). A killed
+        process leaves them on disk.
         """
-        if not self._staged_outputs:
-            return super()._populate1(key, jobs, *args, **kwargs)
-
-        scopes = self.__dict__.setdefault(_SCOPES_ATTR, [])
-        pending = []
-        scopes.append(pending)
+        staged = []
+        token = _staged.set(staged)
         status = None
         try:
             status = super()._populate1(key, jobs, *args, **kwargs)
             return status
         finally:
-            scopes.pop()
-            if status is not True:
-                self._discard_staged_outputs(pending)
+            _staged.reset(token)
+            if staged and status is not True and not self._has_row(key):
+                for cleanup in staged:
+                    cleanup()
 
-    def make(self, key: dict, **kwargs) -> Generator:
-        """Run DataJoint's tri-part ``make``, recording what compute staged.
-
-        DataJoint calls ``make`` twice, for a new generator each time. The
-        first is advanced with nothing sent, which runs ``make_compute``. The
-        second, inside the transaction, is sent the computed result, which
-        runs ``make_insert``. The outputs are recorded in the first call and
-        forgotten in the second. A table that defines its own ``make`` does
-        not use this method, so its outputs are not recorded.
-        """
-        scopes = self.__dict__.get(_SCOPES_ATTR)
-        if not self._staged_outputs or not scopes:
-            yield from super().make(key, **kwargs)
-            return
-
-        tri_part = super().make(key, **kwargs)
-        computed = yield next(tri_part)  # make_fetch
-        if computed is None:
-            computed = next(tri_part)  # make_compute
-            scopes[-1].append(self._recorded_outputs(computed))
-            yield computed
-        else:
-            tri_part.send(computed)  # make_insert
-            scopes[-1].clear()
-            yield
-
-    def _recorded_outputs(self, computed: Any) -> StagedOutputs:
-        """Build the ``StagedOutputs`` that ``_staged_outputs`` names.
-
-        A field whose value is ``None`` wrote nothing and is skipped.
-        """
-        unknown = set(self._staged_outputs) - set(StagedOutputs._fields)
-        if unknown:
-            raise KeyError(
-                f"{type(self).__name__}._staged_outputs keys must be "
-                f"{StagedOutputs._fields}, got {sorted(unknown)}"
+    def _has_row(self, key: dict) -> bool:
+        """Whether ``key`` was inserted; ``True`` if that cannot be checked."""
+        try:
+            return key in self.target
+        except Exception as exc:  # keep the populate's own error
+            logger.error(
+                f"{type(self).__name__}.populate: kept staged outputs of "
+                f"{key}, could not check for its row: {exc!r}"
             )
-        return StagedOutputs(
-            **{
-                field: tuple(
-                    value
-                    for name in names
-                    if (value := _computed_value(computed, name)) is not None
-                )
-                for field, names in self._staged_outputs.items()
-            }
-        )
-
-    def _discard_staged_outputs(self, pending: list) -> None:
-        """Remove every recorded output; log, never raise, on failure.
-
-        Parameters
-        ----------
-        pending : list of StagedOutputs
-            The outputs one ``_populate1`` call recorded.
-        """
-        context = f"{type(self).__name__}.populate"
-        for outputs in pending:
-            for name in outputs.analysis_file_names:
-                unlink_staged_analysis_file(name, context=context)
-            for owner in outputs.owners:
-                try:
-                    owner.close()
-                except Exception as exc:  # keep the populate's own error
-                    logger.error(
-                        f"{context}: failed to discard staged output "
-                        f"{owner!r}: {exc!r}"
-                    )
-            for path in outputs.paths:
-                remove_staged_path(path, context=context)
+            return True

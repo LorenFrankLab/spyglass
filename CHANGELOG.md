@@ -142,8 +142,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
-- Add opt-in `PopulateMixin` cleanup of files a tri-part `make_compute` wrote
-    when the populate fails before `make_insert` returns #1717
+- Add `stage_path` and `stage_analysis_file`: a file staged during `make` is
+    removed if its populate does not commit #1717
 - `convert_dataset_type` keeps a chunked dataset's `maxshape` and leaves the
     original dataset in place when the dtype conversion fails #1711
 - Ingest the test NWB file only for tests that request it, and start the test
@@ -158,10 +158,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Decoding
 
     - Pair waveform-feature units with spike times by label, not position #1678
-    - Remove `ClusterlessDecodingV1` result files when its populate fails after
-        `make_compute` #1717
-    - Remove clusterless and sorted-spikes result files when saving them fails
-        #1717
+    - Remove clusterless and sorted-spikes result files when their populate
+        fails #1717
     - `_get_peak_amplitude` reads amplitudes at the waveform extractor's
         `nbefore`, not the window midpoint, when `estimate_peak_time=False`. v1
         `UnitWaveformFeatures` amplitude features change for

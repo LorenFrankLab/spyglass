@@ -103,9 +103,6 @@ class ClusterlessDecodingV1(SpyglassMixin, dj.Computed):
     classifier_path: filepath@analysis # path to the classifier file
     """
 
-    # Result files make_compute saves, removed if the populate fails.
-    _staged_outputs = {"paths": ("results_path", "classifier_path")}
-
     def make_fetch(self, key):
         """
         1. Fetches...

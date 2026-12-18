@@ -112,35 +112,68 @@ def test_sorted_spikes_data_processing_mocked(
     assert table, "No results inserted after populate"
 
 
+class _ResultWriter:
+    """Writes stand-in result files, failing in ``fail_in`` after writing."""
+
+    def __init__(self, fail_in=None):
+        self.fail_in = fail_in
+        self.written = []
+
+    def _write(self, name, path):
+        path.write_text("result")
+        self.written.append(path)
+        if name == self.fail_in:
+            raise OSError("No space left on device")
+
+    def save_results(self, results, path):
+        self._write("save_results", path)
+
+    def save_model(self, path):
+        self._write("save_model", path)
+
+
+@pytest.fixture
+def own_decode_interval(common, mini_dict, decode_interval):
+    """A copy of the decoding interval, so no other test populated its key."""
+    interval = (
+        common.IntervalList
+        & {**mini_dict, "interval_list_name": decode_interval}
+    ).fetch1()
+    name = "decode_failed_populate"
+    common.IntervalList.insert1(
+        {**interval, "interval_list_name": name}, skip_duplicates=True
+    )
+    return name
+
+
 def test_clusterless_refused_populate_removes_result_files(
-    common,
     decode_v1,
     monkeypatch,
     mock_clusterless_decoder,
-    mock_decoder_save,
-    mini_dict,
     decode_sel_key,
-    decode_interval,
+    own_decode_interval,
     group_name,
     decode_clusterless_params_insert,
     pop_pos_group,
     group_unitwave,
 ):
-    """A populate refused after make_compute leaves no result files."""
+    """A tri-part populate refused after make_compute leaves no result files."""
     from datajoint.errors import DataJointError
+
+    from spyglass.decoding.v1.utils import save_decoder_results
 
     _ = pop_pos_group, group_unitwave  # ensure populated
     table = decode_v1.clusterless.ClusterlessDecodingV1
+    writer = _ResultWriter()
 
     monkeypatch.setattr(table, "_run_decoder", mock_clusterless_decoder)
-    saved = []
-
-    def save(self, classifier, results, key):
-        paths = mock_decoder_save(self, classifier, results, key)
-        saved.extend(paths)
-        return paths
-
-    monkeypatch.setattr(table, "_save_decoder_results", save)
+    monkeypatch.setattr(
+        table,
+        "_save_decoder_results",
+        lambda self, classifier, results, key: save_decoder_results(
+            writer, results, key
+        ),
+    )
 
     make_fetch = table.make_fetch
     fetch_calls = []
@@ -155,20 +188,10 @@ def test_clusterless_refused_populate_removes_result_files(
 
     monkeypatch.setattr(table, "make_fetch", changed_fetch)
 
-    # A decoding interval of its own, so no other test has populated the key.
-    interval = (
-        common.IntervalList
-        & {**mini_dict, "interval_list_name": decode_interval}
-    ).fetch1()
-    interval_name = "decode_refused_populate"
-    common.IntervalList.insert1(
-        {**interval, "interval_list_name": interval_name},
-        skip_duplicates=True,
-    )
     selection_key = {
         **decode_sel_key,
         **decode_clusterless_params_insert,
-        "decoding_interval": interval_name,
+        "decoding_interval": own_decode_interval,
         "waveform_features_group_name": group_name,
         "estimate_decoding_params": False,
     }
@@ -180,37 +203,53 @@ def test_clusterless_refused_populate_removes_result_files(
         table.populate(selection_key)
 
     assert len(fetch_calls) == 2, "make_fetch should run twice"
-    assert len(saved) == 2, "make_compute should save two files"
+    assert len(writer.written) == 2, "make_compute should save two files"
     assert not table & selection_key, "A refused populate inserted a row"
-    assert [
-        p for p in saved if Path(p).exists()
-    ] == [], "Result files left behind"
+    assert [p for p in writer.written if p.exists()] == []
 
 
-@pytest.mark.parametrize("failing_save", ["save_results", "save_model"])
-def test_failed_decoder_save_removes_result_files(
-    decode_v1, mini_dict, failing_save
+def test_sorted_spikes_failed_save_removes_result_files(
+    decode_v1,
+    monkeypatch,
+    mock_sorted_spikes_decoder,
+    decode_sel_key,
+    own_decode_interval,
+    group_name,
+    decode_spike_params_insert,
+    pop_pos_group,
+    pop_spikes_group,
 ):
-    """A save that fails after it wrote to disk leaves neither file."""
+    """A single-make populate whose second save fails leaves neither file."""
     from spyglass.decoding.v1.utils import save_decoder_results
 
-    written = []
+    _ = pop_pos_group, pop_spikes_group  # ensure populated
+    table = decode_v1.sorted_spikes.SortedSpikesDecodingV1
+    writer = _ResultWriter(fail_in="save_model")
 
-    class Classifier:
-        def _save(self, name, path):
-            path.write_text("partial")
-            written.append(path)
-            if name == failing_save:
-                raise OSError("No space left on device")
+    monkeypatch.setattr(table, "_run_decoder", mock_sorted_spikes_decoder)
+    monkeypatch.setattr(
+        table,
+        "_save_decoder_results",
+        lambda self, classifier, results, key: save_decoder_results(
+            writer, results, key
+        ),
+    )
 
-        def save_results(self, results, path):
-            self._save("save_results", path)
-
-        def save_model(self, path):
-            self._save("save_model", path)
+    selection_key = {
+        **decode_sel_key,
+        **decode_spike_params_insert,
+        "decoding_interval": own_decode_interval,
+        "sorted_spikes_group_name": group_name,
+        "unit_filter_params_name": "default_exclusion",
+        "estimate_decoding_params": False,
+    }
+    decode_v1.sorted_spikes.SortedSpikesDecodingSelection.insert1(
+        selection_key, skip_duplicates=True
+    )
 
     with pytest.raises(OSError, match="No space left"):
-        save_decoder_results(Classifier(), results=None, key=mini_dict)
+        table.populate(selection_key)
 
-    assert written, "The failing save should have written a file"
-    assert [p for p in written if p.exists()] == [], "Result files left behind"
+    assert len(writer.written) == 2, "Both saves should have written"
+    assert not table & selection_key, "A failed populate inserted a row"
+    assert [p for p in writer.written if p.exists()] == []

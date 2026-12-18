@@ -125,28 +125,28 @@ class MyTable(SpyglassMixin, dj.Computed):
         self.insert1(dict(key, **result))
 ```
 
-## Files written in `make_compute`
+## Files written during `make`
 
-Spyglass tables use this; custom tables do not need it. A file `make_compute`
-writes is on disk before `make_insert` registers it, so a populate that fails in
-between (the second `make_fetch` differs, or `make_insert` raises) leaves it with
-no row. Setting `_staged_outputs` names those files, and the populate removes
-them on failure:
+Spyglass tables use this; custom tables do not need it. A file written before
+`make_insert` registers it is left with no row if the populate fails in between
+(the second `make_fetch` differs, `make_compute` or `make_insert` raises).
+Staging the file just before writing it has the populate remove it on failure:
 
 ```python
-class MyTable(SpyglassMixin, dj.Computed):
-    # {StagedOutputs field: names of make_compute result fields}
-    _staged_outputs = {
-        "analysis_file_names": ("analysis_file_name",),  # AnalysisNwbfile
-        "paths": ("results_path",),  # other files or folders
-    }
+from spyglass.utils.mixins.populate import stage_analysis_file, stage_path
+
+
+def make_compute(self, key, *fetched):
+    stage_analysis_file(analysis_file_name)  # an AnalysisNwbfile
+    ...  # write it
+    stage_path(results_path)  # any other file or folder
+    ...  # write it
 ```
 
-Each name is a field of a [named result](#named-results-optional), or a key of
-a dict in the returned list. Not covered: a failed commit after `make_insert`, a
-killed process, a `make_compute` that raises after writing (it must remove its
-own files), and a table with its own `make`. The periodic orphan cleanup still
-catches these.
+A staged output is kept if the populate commits, or if the key's row exists
+after a failure. It works the same in a single `make`. Outside a populate,
+staging does nothing. A killed process leaves its files; the periodic orphan
+cleanup still catches those.
 
 ## `_parallel_make`
 

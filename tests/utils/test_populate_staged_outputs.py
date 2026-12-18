@@ -1,4 +1,4 @@
-"""Staged-output cleanup around DataJoint's tri-part ``_populate1``.
+"""Staged-output cleanup around DataJoint's ``_populate1``.
 
 A stand-in table runs DataJoint's real ``_populate1`` against a fake
 connection, so these tests need no database. The one exception removes a real
@@ -6,41 +6,23 @@ connection, so these tests need no database. The one exception removes a real
 """
 
 from pathlib import Path
-from typing import NamedTuple
 
 import pytest
+
+SUFFIXES = (".nwb", ".nc", ".bundle")
 
 
 class _Connection:
     """Transaction bookkeeping DataJoint's ``_populate1`` calls."""
 
-    def __init__(self):
-        self.in_transaction = False
-
     def start_transaction(self):
-        self.in_transaction = True
+        pass
 
     def cancel_transaction(self):
-        self.in_transaction = False
+        pass
 
     def commit_transaction(self):
-        self.in_transaction = False
-
-
-class _Owner:
-    """A staging owner: ``close`` discards a folder."""
-
-    def __init__(self, folder: Path):
-        self.folder = folder
-        self.closed = 0
-        self.close_error = None
-
-    def close(self):
-        self.closed += 1
-        if self.close_error is not None:
-            raise self.close_error
-        if self.folder.exists():
-            self.folder.rmdir()
+        pass
 
 
 @pytest.fixture
@@ -65,31 +47,36 @@ def analysis_files(tmp_path, monkeypatch):
     return AnalysisNwbfile
 
 
-# The stand-in table's outputs: every output its compute staged.
-STAGED = {
-    "analysis_file_names": ("analysis_file_name",),
-    "paths": ("results_path", "bundle"),
-    "owners": ("owner",),
-}
+def _write_outputs(tmp_path, key_id, fail_after=None):
+    """Stage and write a key's analysis file, results file and bundle folder.
+
+    Raises after writing the output with suffix ``fail_after``.
+    """
+    from spyglass.utils.mixins.populate import stage_analysis_file, stage_path
+
+    name = f"{key_id}.nwb"
+    stage_analysis_file(name)
+    (tmp_path / name).write_text("staged")
+    if fail_after == ".nwb":
+        raise RuntimeError("compute failed")
+    results = tmp_path / f"{key_id}.nc"
+    stage_path(results)
+    results.write_text("staged")
+    bundle = tmp_path / f"{key_id}.bundle"
+    stage_path(str(bundle))
+    bundle.mkdir()
+    (bundle / "index.html").write_text("staged")
+    return name
 
 
-def _table_class(tmp_path, *, fetch=None, insert_error=None, hook=True):
-    """Build a stand-in tri-part table.
+def _table_class(tmp_path, *, fetch=None, fail=None):
+    """Build a stand-in tri-part table whose compute writes three outputs.
 
-    Its compute stages an analysis file, an owner with its folder, a results
-    file and a bundle folder.
-
-    ``hook=False`` leaves ``_staged_outputs`` for a subclass to define.
+    ``fail`` is ``"compute"`` (raise after the first file) or ``"insert"``.
     """
     from datajoint.autopopulate import AutoPopulate
 
     from spyglass.utils.mixins.populate import PopulateMixin
-
-    class Computed(NamedTuple):
-        analysis_file_name: str
-        owner: _Owner
-        results_path: str
-        bundle: str
 
     class Table(PopulateMixin, AutoPopulate):
         table_name = "stand_in"
@@ -99,7 +86,6 @@ def _table_class(tmp_path, *, fetch=None, insert_error=None, hook=True):
             self.connection = _Connection()
             self.registered = []
             self.fetch_calls = 0
-            self.owners = {}
 
         @property
         def target(self):
@@ -115,25 +101,13 @@ def _table_class(tmp_path, *, fetch=None, insert_error=None, hook=True):
             return ("parent", key["id"])
 
         def make_compute(self, key, *fetched):
-            name = f"{key['id']}.nwb"
-            (tmp_path / name).write_text("staged")
-            folder = tmp_path / f"{key['id']}.build"
-            folder.mkdir()
-            self.owners[name] = _Owner(folder)
-            results = tmp_path / f"{key['id']}.nc"
-            results.write_text("staged")
-            bundle = tmp_path / f"{key['id']}.bundle"
-            bundle.mkdir()
-            (bundle / "index.html").write_text("staged")
-            return Computed(name, self.owners[name], str(results), str(bundle))
+            fail_after = ".nwb" if fail == "compute" else None
+            return (_write_outputs(tmp_path, key["id"], fail_after),)
 
-        def make_insert(self, key, analysis_file_name, *args):
-            if insert_error is not None:
-                raise insert_error
+        def make_insert(self, key, analysis_file_name):
+            if fail == "insert":
+                raise RuntimeError("insert failed")
             self.registered.append(analysis_file_name)
-
-        if hook:
-            _staged_outputs = STAGED
 
     return Table
 
@@ -151,64 +125,56 @@ def _changed_second_fetch(call):
     return ("parent", "relabelled" if call == 2 else "original")
 
 
-def _staged(tmp_path, key_id):
-    """Which of a key's staged outputs are still on disk."""
-    return {
-        suffix: (tmp_path / f"{key_id}{suffix}").exists()
-        for suffix in (".nwb", ".build", ".nc", ".bundle")
-    }
+def _left(tmp_path, key_id):
+    """The suffixes of a key's staged outputs still on disk."""
+    return {s for s in SUFFIXES if (tmp_path / f"{key_id}{s}").exists()}
 
 
-def _none_left(tmp_path, key_id):
-    return not any(_staged(tmp_path, key_id).values())
-
-
-def test_success_keeps_registered_outputs(tmp_path, analysis_files):
-    """A committed insert keeps its outputs; nothing stays recorded."""
+def test_success_keeps_staged_outputs(tmp_path, analysis_files):
+    """A committed insert keeps every output it staged."""
     table = _table_class(tmp_path)()
 
     assert _populate1(table, {"id": "a"}) is True
 
     assert table.registered == ["a.nwb"]
-    assert all(_staged(tmp_path, "a").values())
-    assert table.owners["a.nwb"].closed == 0
-    assert table._staged_output_scopes == []
+    assert _left(tmp_path, "a") == set(SUFFIXES)
 
 
-def test_changed_second_fetch_removes_staged_outputs(tmp_path, analysis_files):
-    """DataJoint's refused insert (changed fetch) removes what compute staged."""
-    from datajoint.errors import DataJointError
+@pytest.mark.parametrize(
+    "fail, fetch, error, match",
+    [
+        ("compute", None, RuntimeError, "compute failed"),
+        ("insert", None, RuntimeError, "insert failed"),
+        (None, _changed_second_fetch, Exception, "Referential integrity"),
+    ],
+    ids=["compute", "insert", "changed-fetch"],
+)
+def test_failure_removes_staged_outputs(
+    tmp_path, analysis_files, fail, fetch, error, match
+):
+    """Outputs staged before a failure are removed; the error escapes."""
+    table = _table_class(tmp_path, fetch=fetch, fail=fail)()
 
-    table = _table_class(tmp_path, fetch=_changed_second_fetch)()
-
-    with pytest.raises(DataJointError, match="Referential integrity"):
+    with pytest.raises(error, match=match):
         _populate1(table, {"id": "a"})
 
-    assert table.fetch_calls == 2
     assert table.registered == []
-    assert _none_left(tmp_path, "a")
-    assert table.owners["a.nwb"].closed == 1
-    assert table._staged_output_scopes == []
+    assert _left(tmp_path, "a") == set()
 
 
-@pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt, SystemExit])
-def test_failing_second_fetch_removes_staged_outputs(
-    tmp_path, analysis_files, error
-):
-    """A second fetch that raises removes the outputs and re-raises as is."""
+@pytest.mark.parametrize("error", [KeyboardInterrupt, SystemExit])
+def test_interrupt_removes_staged_outputs(tmp_path, analysis_files, error):
+    """An interrupt in the in-transaction fetch removes the outputs too."""
 
     def fetch(call):
         if call == 2:
-            raise error("parent gone")
+            raise error("stopped")
         return ("parent",)
 
-    table = _table_class(tmp_path, fetch=fetch)()
+    with pytest.raises(error):
+        _populate1(_table_class(tmp_path, fetch=fetch)(), {"id": "a"})
 
-    with pytest.raises(error, match="parent gone"):
-        _populate1(table, {"id": "a"})
-
-    assert _none_left(tmp_path, "a")
-    assert table.owners["a.nwb"].closed == 1
+    assert _left(tmp_path, "a") == set()
 
 
 def test_suppressed_error_removes_staged_outputs(tmp_path, analysis_files):
@@ -219,24 +185,25 @@ def test_suppressed_error_removes_staged_outputs(tmp_path, analysis_files):
 
     assert key == {"id": "a"}
     assert "Referential integrity" in message
-    assert _none_left(tmp_path, "a")
+    assert _left(tmp_path, "a") == set()
 
 
-def test_failed_insert_removes_staged_outputs(tmp_path, analysis_files):
-    """A ``make_insert`` failure (rolled back) leaves nothing on disk."""
-    table = _table_class(tmp_path, insert_error=RuntimeError("duplicate"))()
+def test_single_make_failure_removes_staged_outputs(tmp_path, analysis_files):
+    """A table with its own ``make`` gets the same cleanup."""
 
-    with pytest.raises(RuntimeError, match="duplicate"):
-        _populate1(table, {"id": "a"})
+    class Table(_table_class(tmp_path)):
+        def make(self, key):
+            _write_outputs(tmp_path, key["id"])
+            raise RuntimeError("part insert failed")
 
-    assert _none_left(tmp_path, "a")
-    assert table.owners["a.nwb"].closed == 1
+    with pytest.raises(RuntimeError, match="part insert failed"):
+        _populate1(Table(), {"id": "a"})
+
+    assert _left(tmp_path, "a") == set()
 
 
-def test_failure_after_insert_leaves_registered_outputs(
-    tmp_path, analysis_files
-):
-    """A failure after ``make_insert`` returns removes nothing."""
+def test_failure_after_commit_keeps_outputs(tmp_path, analysis_files):
+    """A failure after the commit keeps outputs that now have a row."""
 
     class Jobs:
         def reserve(self, table_name, key):
@@ -251,46 +218,51 @@ def test_failure_after_insert_leaves_registered_outputs(
         _populate1(table, {"id": "a"}, jobs=Jobs())
 
     assert table.registered == ["a.nwb"]
-    assert all(_staged(tmp_path, "a").values())
-    assert table.owners["a.nwb"].closed == 0
+    assert _left(tmp_path, "a") == set(SUFFIXES)
 
 
-def test_skipped_key_computes_and_removes_nothing(tmp_path, analysis_files):
-    """A key DataJoint skips (already populated) never records outputs."""
-    table = _table_class(tmp_path)()
-    table.registered.append("a.nwb")
-    (tmp_path / "a.nwb").write_text("committed")
+def test_unknown_commit_state_keeps_outputs(tmp_path, analysis_files, caplog):
+    """If the row cannot be looked up, the outputs are kept and logged."""
 
-    assert _populate1(table, {"id": "a"}) is False
+    class Table(_table_class(tmp_path, fail="insert")):
+        lookups = 0
 
-    assert table.fetch_calls == 0
-    assert (tmp_path / "a.nwb").read_text() == "committed"
+        def __contains__(self, key):
+            # The first lookup is DataJoint's "already populated" check.
+            type(self).lookups += 1
+            if self.lookups > 1:
+                raise ConnectionError("database unreachable")
+            return False
+
+    with pytest.raises(RuntimeError, match="insert failed"):
+        _populate1(Table(), {"id": "a"})
+
+    assert _left(tmp_path, "a") == set(SUFFIXES)
+    assert "database unreachable" in caplog.text
 
 
-def test_each_key_is_cleaned_independently(tmp_path, analysis_files):
-    """A failed key's outputs are removed; the next key's are kept."""
+def test_keys_are_cleaned_independently(tmp_path, analysis_files):
+    """A failed key removes only its own outputs, not an earlier key's."""
 
     def fetch(call):
-        # Key "a" is fetched on calls 1-2 (changed), key "b" on 3-4.
-        return ("parent", "changed" if call == 2 else "same")
+        # Key "a" is fetched on calls 1-2, key "b" on 3-4 (changed).
+        return ("parent", "changed" if call == 4 else "same")
 
     table = _table_class(tmp_path, fetch=fetch)()
 
-    key_a, _ = _populate1(table, {"id": "a"}, suppress_errors=True)
-    assert _populate1(table, {"id": "b"}) is True
+    assert _populate1(table, {"id": "a"}) is True
+    key_b, _ = _populate1(table, {"id": "b"}, suppress_errors=True)
 
-    assert key_a == {"id": "a"}
-    assert _none_left(tmp_path, "a")
-    assert all(_staged(tmp_path, "b").values())
-    assert table.registered == ["b.nwb"]
-    assert table._staged_output_scopes == []
+    assert key_b == {"id": "b"}
+    assert _left(tmp_path, "a") == set(SUFFIXES)
+    assert _left(tmp_path, "b") == set()
 
 
 @pytest.mark.parametrize("outer_fails", [False, True])
 def test_nested_populate_removes_only_its_own_outputs(
     tmp_path, analysis_files, outer_fails
 ):
-    """A nested populate on the same instance removes only its own outputs."""
+    """A populate nested in another's make removes only its own outputs."""
     from datajoint.errors import DataJointError
 
     seen = {}
@@ -302,13 +274,12 @@ def test_nested_populate_removes_only_its_own_outputs(
                 # The inner key's second fetch differs, so it is refused.
                 return ("parent", self.fetch_calls)
             if self.fetch_calls == 2:
-                # The outer key's in-transaction fetch runs a nested populate
-                # after the outer compute has staged its outputs.
+                # The outer in-transaction fetch runs a nested populate after
+                # the outer compute staged its outputs.
                 seen["inner"] = _populate1(
                     self, {"id": "inner"}, suppress_errors=True
                 )
-                seen["outer_staged"] = (tmp_path / "outer.nwb").exists()
-                seen["inner_staged"] = (tmp_path / "inner.nwb").exists()
+                seen["outer_left"] = _left(tmp_path, "outer")
                 if outer_fails:
                     return ("parent", "changed")
             return ("parent", "same")
@@ -322,140 +293,19 @@ def test_nested_populate_removes_only_its_own_outputs(
         assert _populate1(table, {"id": "outer"}) is True
 
     assert seen["inner"][0] == {"id": "inner"}
-    assert seen["inner_staged"] is False
-    assert seen["outer_staged"] is True
-    assert _none_left(tmp_path, "outer") is outer_fails
-    assert table.owners["outer.nwb"].closed == int(outer_fails)
-    assert table.owners["inner.nwb"].closed == 1
-    assert table._staged_output_scopes == []
+    assert seen["outer_left"] == set(SUFFIXES)
+    assert _left(tmp_path, "inner") == set()
+    assert _left(tmp_path, "outer") == (set() if outer_fails else set(SUFFIXES))
 
 
-def test_earlier_success_survives_a_later_failure(tmp_path, analysis_files):
-    """A failed key removes nothing an earlier key registered."""
-
-    def fetch(call):
-        # Key "a" is fetched on calls 1-2, key "b" on 3-4 (changed).
-        return ("parent", "changed" if call == 4 else "same")
-
-    table = _table_class(tmp_path, fetch=fetch)()
-
-    assert _populate1(table, {"id": "a"}) is True
-    key_b, _ = _populate1(table, {"id": "b"}, suppress_errors=True)
-
-    assert key_b == {"id": "b"}
-    assert all(_staged(tmp_path, "a").values())
-    assert table.owners["a.nwb"].closed == 0
-    assert _none_left(tmp_path, "b")
-
-
-def test_make_outside_populate_records_nothing(tmp_path, analysis_files):
-    """``make`` driven by hand, after a populate, records and removes nothing."""
+def test_staging_outside_a_populate_does_nothing(tmp_path, analysis_files):
+    """``make`` run by hand stages nothing, so nothing is ever removed."""
     table = _table_class(tmp_path)()
     assert _populate1(table, {"id": "a"}) is True
 
-    make = table.make({"id": "b"})
-    next(make)  # make_fetch
-    next(make)  # make_compute
-    make.close()
+    _write_outputs(tmp_path, "b")
 
-    assert table._staged_output_scopes == []
-    assert all(_staged(tmp_path, "b").values())
-
-
-def test_table_without_hook_populates(tmp_path):
-    """A table that does not set ``_staged_outputs`` populates as before."""
-    table = _table_class(tmp_path, hook=False)()
-
-    assert _populate1(table, {"id": "a"}) is True
-
-    assert table.registered == ["a.nwb"]
-    assert all(_staged(tmp_path, "a").values())
-
-
-@pytest.mark.parametrize(
-    "staged, match",
-    [
-        ({"path": ("results_path",)}, "keys must be"),
-        ({"paths": ("result_path",)}, "no field or key 'result_path'"),
-    ],
-)
-def test_misnamed_outputs_are_refused_when_recorded(tmp_path, staged, match):
-    """A misnamed field fails the populate before the insert."""
-
-    class Table(_table_class(tmp_path, hook=False)):
-        _staged_outputs = staged
-
-    table = Table()
-
-    with pytest.raises(KeyError, match=match):
-        _populate1(table, {"id": "a"})
-
-    assert table.registered == []
-    assert all(_staged(tmp_path, "a").values())
-
-
-def test_dict_result_and_none_value(tmp_path):
-    """Names are read from a dict in a list result; a None value is skipped."""
-    from spyglass.utils.mixins.populate import PopulateMixin, StagedOutputs
-
-    class Table(PopulateMixin):
-        _staged_outputs = {"paths": ("results_path", "classifier_path")}
-
-    computed = [{"results_path": "a.nc", "classifier_path": None}]
-
-    assert Table()._recorded_outputs(computed) == StagedOutputs(paths=("a.nc",))
-
-
-def test_hook_on_subclass_removes_outputs(tmp_path, analysis_files):
-    """A subclass that only adds the hook still gets its outputs removed."""
-    parent = _table_class(
-        tmp_path, insert_error=RuntimeError("duplicate"), hook=False
-    )
-
-    class Child(parent):
-        _staged_outputs = STAGED
-
-    with pytest.raises(RuntimeError, match="duplicate"):
-        _populate1(Child(), {"id": "a"})
-
-    assert _none_left(tmp_path, "a")
-
-
-@pytest.mark.parametrize("child_fails", [True, False])
-def test_insert_failing_after_super_removes_outputs(
-    tmp_path, analysis_files, child_fails
-):
-    """A ``make_insert`` that raises after ``super().make_insert`` removes them."""
-
-    class Child(_table_class(tmp_path)):
-        def make_insert(self, key, *args):
-            super().make_insert(key, *args)
-            if child_fails:
-                raise RuntimeError("part insert failed")
-
-    table = Child()
-
-    if child_fails:
-        with pytest.raises(RuntimeError, match="part insert failed"):
-            _populate1(table, {"id": "a"})
-    else:
-        assert _populate1(table, {"id": "a"}) is True
-
-    assert _none_left(tmp_path, "a") is child_fails
-    assert table.owners["a.nwb"].closed == int(child_fails)
-
-
-def test_table_without_hook_removes_nothing(tmp_path):
-    """A table that does not set ``_staged_outputs`` keeps its files."""
-    table = _table_class(
-        tmp_path, insert_error=RuntimeError("duplicate"), hook=False
-    )()
-
-    with pytest.raises(RuntimeError, match="duplicate"):
-        _populate1(table, {"id": "a"})
-
-    assert all(_staged(tmp_path, "a").values())
-    assert "_staged_output_scopes" not in vars(table)
+    assert _left(tmp_path, "b") == set(SUFFIXES)
 
 
 @pytest.mark.parametrize("present", [False, True])
@@ -469,8 +319,8 @@ def test_staged_analysis_cleanup_is_idempotent(
     if present:
         staged.write_bytes(b"unregistered attempt")
 
-    unlink_staged_analysis_file(staged.name, context="writer failed")
-    unlink_staged_analysis_file(staged.name, context="writer failed")
+    unlink_staged_analysis_file(staged.name)
+    unlink_staged_analysis_file(staged.name)
 
     assert not staged.exists()
 
@@ -483,14 +333,14 @@ def test_registered_analysis_file_is_kept(tmp_path, analysis_files, caplog):
     registered.write_bytes(b"has a row")
     analysis_files.registered.add(registered.name)
 
-    unlink_staged_analysis_file(registered.name, context="writer failed")
+    unlink_staged_analysis_file(registered.name)
 
     assert registered.exists()
     assert "registered.nwb" in caplog.text
 
 
-def test_remove_staged_path_handles_each_kind_of_path(tmp_path, caplog):
-    """Files and folders go; a link's target stays; a bad entry is logged."""
+def test_remove_staged_path_handles_each_kind_of_path(tmp_path):
+    """Files and folders go; a link's target stays; a missing path is fine."""
     from spyglass.utils.mixins.populate import remove_staged_path
 
     file = tmp_path / "results.nc"
@@ -504,47 +354,36 @@ def test_remove_staged_path_handles_each_kind_of_path(tmp_path, caplog):
     link = tmp_path / "link"
     link.symlink_to(target, target_is_directory=True)
 
-    for path in (file, str(folder), link, tmp_path / "missing", None):
-        remove_staged_path(path, context="test")
+    for path in (file, str(folder), link, tmp_path / "missing"):
+        remove_staged_path(path)
 
     assert not file.exists()
     assert not folder.exists()
     assert not link.is_symlink()
     assert (target / "keep.txt").exists()
-    assert "failed to remove staged None" in caplog.text
 
 
-@pytest.mark.parametrize("failure", ["lookup", "unlink", "owner", "path"])
+@pytest.mark.parametrize(
+    "failure, left", [("lookup", ".nwb"), ("unlink", ".nc")]
+)
 def test_cleanup_failure_preserves_populate_error(
-    tmp_path, monkeypatch, analysis_files, caplog, failure
+    tmp_path, monkeypatch, analysis_files, caplog, failure, left
 ):
-    """Cleanup failure is logged while the populate's original error escapes."""
+    """A failed removal is logged; the populate's own error escapes."""
     cleanup_error = PermissionError(f"{failure} denied")
-    # Which output the failing step leaves on disk.
-    left = {
-        "lookup": ".nwb",
-        "unlink": ".nwb",
-        "owner": ".build",
-        "path": ".nc",
-    }[failure]
     original_error = RuntimeError("insert failed")
-    table_cls = _table_class(tmp_path, insert_error=original_error)
+    table_cls = _table_class(tmp_path)
 
+    def make_insert(self, key, analysis_file_name):
+        raise original_error
+
+    monkeypatch.setattr(table_cls, "make_insert", make_insert)
     if failure == "lookup":
 
         def deny_lookup(name):
             raise cleanup_error
 
         monkeypatch.setattr(analysis_files, "get_abs_path", deny_lookup)
-    elif failure == "owner":
-        make_compute = table_cls.make_compute
-
-        def compute(self, key, *fetched):
-            computed = make_compute(self, key, *fetched)
-            computed.owner.close_error = cleanup_error
-            return computed
-
-        monkeypatch.setattr(table_cls, "make_compute", compute)
     else:
         unlink = Path.unlink
 
@@ -559,11 +398,7 @@ def test_cleanup_failure_preserves_populate_error(
         _populate1(table_cls(), {"id": "a"})
 
     assert error.value is original_error
-    assert _staged(tmp_path, "a") == {
-        suffix: suffix == left
-        for suffix in (".nwb", ".build", ".nc", ".bundle")
-    }
-    assert "Table.populate" in caplog.text
+    assert _left(tmp_path, "a") == {left}
     assert f"{failure} denied" in caplog.text
 
 
@@ -580,7 +415,7 @@ def test_real_analysis_nwbfile_removed_only_while_unregistered(
     assert path.exists()
     assert not analysis_nwbfile & {"analysis_file_name": name}
 
-    unlink_staged_analysis_file(name, context="test")
+    unlink_staged_analysis_file(name)
 
     assert not path.exists()
 
@@ -588,17 +423,14 @@ def test_real_analysis_nwbfile_removed_only_while_unregistered(
     analysis_nwbfile.add(mini_dict["nwb_file_name"], registered)
     registered_path = Path(analysis_nwbfile.get_abs_path(registered))
 
-    unlink_staged_analysis_file(registered, context="test")
+    unlink_staged_analysis_file(registered)
 
     assert registered_path.exists()
 
 
-# Fingerprints of DataJoint's AutoPopulate methods that PopulateMixin
-# overrides, as released in 0.14.5 through 0.14.10 (make changed in 0.14.7).
-DATAJOINT_FINGERPRINTS = {
-    "_populate1": {"88f3ffb936d483c9"},
-    "make": {"a93e3b30b98f088f", "2285991f50529b5c"},
-}
+# Fingerprint of DataJoint's AutoPopulate._populate1, which PopulateMixin
+# overrides, as released in 0.14.5 through 0.14.10.
+DATAJOINT_FINGERPRINTS = {"_populate1": {"88f3ffb936d483c9"}}
 
 
 def _fingerprint(function) -> str:
@@ -619,9 +451,9 @@ def _fingerprint(function) -> str:
 def test_datajoint_methods_match_reviewed_versions(method):
     """Fail if DataJoint changes a method PopulateMixin overrides.
 
-    The overrides of ``_populate1`` and the tri-part ``make`` rely on the
-    step order of these exact versions. If this fails, re-check them against
-    the installed DataJoint, then add its fingerprint.
+    The ``_populate1`` override relies on it returning ``True`` only after the
+    commit. If this fails, re-check that against the installed DataJoint,
+    then add its fingerprint.
     """
     import datajoint as dj
     from datajoint.autopopulate import AutoPopulate
