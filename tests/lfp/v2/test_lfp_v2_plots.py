@@ -17,17 +17,6 @@ def plt(monkeypatch):
 @pytest.fixture(scope="module")
 def make_band(tables, waves, make_lfp, detect_in, add_target):
     """Make a band of ``waves``, with only the first pulse removed."""
-    tables.artifact_params.insert1(
-        {
-            "lfp_artifact_params_name": "mad half",
-            "algorithm": "mad",
-            "params": {
-                "mad_thresh": 6,
-                "proportion_above_thresh": 0.5,
-                "removal_window_ms": 50,
-            },
-        }
-    )
     merge_id, group = make_lfp("LFPV2", waves.name, "plot", waves.electrodes)
     target = add_target(waves.name, "both pulses", [[55, 75]])
 

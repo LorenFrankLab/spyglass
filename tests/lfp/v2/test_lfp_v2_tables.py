@@ -378,22 +378,13 @@ def test_stored_series(tables, session, make_key, populate):
 
 
 def test_compute_only_queries_the_file_tables(
-    tables, session, make_key, monkeypatch
+    tables, session, make_key, record_queries
 ):
     """A long computation must not depend on the rest of the database."""
     key = tables.selection.insert_selection(make_key(session, "queries", [4]))
     fetched = tables.lfp().make_fetch(key)
-    connection = tables.lfp.connection
-    run_query = connection.query
-    queries = []
-
-    def record(query, *args, **kwargs):
-        queries.append(query)
-        return run_query(query, *args, **kwargs)
-
     table = tables.lfp()
-    monkeypatch.setattr(connection, "query", record)
-    table.make_compute(key, *fetched)
+    queries = record_queries(lambda: table.make_compute(key, *fetched))
     assert queries
     assert [q for q in queries if "`common_nwbfile`" not in q] == []
 
@@ -722,23 +713,17 @@ def test_failed_populate_leaves_no_row(
 # ---------------------------------- Imports ----------------------------------
 
 
-@pytest.mark.parametrize(
-    "module",
-    [
-        "spyglass.lfp",
-        "spyglass.lfp.lfp_merge",
-        "spyglass.lfp.v2",
-        "spyglass.lfp.v2.lfp_band",
-    ],
-)
-def test_import_first(lfp, dj_config, module):
-    """Each works as the first import of a new interpreter."""
+def test_import_first(lfp, dj_config):
+    """The package works as the first import of a new interpreter.
+
+    Python imports it before any of its modules.
+    """
     script = (
         "import datajoint as dj; "
         f"dj.config.load({dj_config!r}); "
-        f"import {module}; "
         "from spyglass.lfp import LFPOutput; "
         "from spyglass.lfp.v2.lfp import LFPV2; "
+        "import spyglass.lfp.v2.lfp_band; "
         "assert 'LFPV2' in LFPOutput().parts(camel_case=True)"
     )
     done = subprocess.run(

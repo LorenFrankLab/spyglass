@@ -3,6 +3,7 @@ from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 
+import h5py
 import numpy as np
 import pytest
 from pynwb import NWBHDF5IO
@@ -132,7 +133,10 @@ def make_segments(v2):
 
 @pytest.fixture(scope="session")
 def tables(lfp):
-    """Tables under test, with the shipped parameters."""
+    """Tables under test, with the shipped parameters and "mad half".
+
+    "mad half" only finds artifacts that are on more than half the electrodes.
+    """
     from spyglass.common import AnalysisNwbfile, IntervalList
     from spyglass.lfp.v2.lfp import LFPV2, LFPParams, LFPSelection
     from spyglass.lfp.v2.lfp_artifact import (
@@ -149,6 +153,17 @@ def tables(lfp):
 
     for params in (LFPParams, LFPArtifactParams, LFPBandParams):
         params.insert_default()
+    LFPArtifactParams.insert1(
+        {
+            "lfp_artifact_params_name": "mad half",
+            "algorithm": "mad",
+            "params": {
+                "mad_thresh": 6,
+                "proportion_above_thresh": 0.5,
+                "removal_window_ms": 50,
+            },
+        }
+    )
     return SimpleNamespace(
         params=LFPParams,
         selection=LFPSelection,
@@ -301,8 +316,6 @@ def waves(ingest_recording):
         electrodes=sorted(stored_order),
         analytic=analytic,
         pulses=pulses,
-        start=start,
-        stop=start + duration,
     )
 
 
@@ -408,6 +421,43 @@ def detect_in(tables):
         return key
 
     return detect
+
+
+@pytest.fixture
+def record_queries(tables, monkeypatch):
+    """Run a function and return the queries it sends to the database."""
+    connection = tables.lfp.connection
+
+    def run(use):
+        run_query = connection.query
+        queries = []
+
+        def record(query, *args, **kwargs):
+            queries.append(query)
+            return run_query(query, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(connection, "query", record)
+            use()
+        return queries
+
+    return run
+
+
+@pytest.fixture
+def signal_reads(monkeypatch):
+    """List the shape of every read of signal values from an NWB file."""
+    read = h5py.Dataset.__getitem__
+    shapes = []
+
+    def record(self, *args, **kwargs):
+        values = read(self, *args, **kwargs)
+        if self.ndim == 2 and self.name.endswith("/data"):
+            shapes.append(values.shape)
+        return values
+
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", record)
+    return shapes
 
 
 @pytest.fixture

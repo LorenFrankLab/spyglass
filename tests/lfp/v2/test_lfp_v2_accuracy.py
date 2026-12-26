@@ -34,7 +34,7 @@ TOLERANCE = {"theta": (0.35, 15), "ripple": (0.20, 10)}
 
 
 @pytest.fixture(scope="module")
-def run_all_steps(v2, make_segments):
+def run_all_steps(v2, as_source):
     """Go from raw counts to valid times and phase, as the tables will."""
 
     def run(
@@ -68,10 +68,7 @@ def run_all_steps(v2, make_segments):
         )
 
         # Artifacts
-        n = counts.shape[1]
-        lfp_source = v2.sources.MicrovoltSource(
-            lfp, np.arange(n), np.arange(n), np.ones(n), 0.0
-        )
+        lfp_source = as_source(lfp)
         artifacts = v2.artifacts.detect_artifacts(
             lfp_source,
             lfp_times,

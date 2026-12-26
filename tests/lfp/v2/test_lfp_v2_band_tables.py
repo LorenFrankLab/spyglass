@@ -4,7 +4,6 @@ The recording has known theta and ripple waves, so the right band is known
 without filtering.
 """
 
-import h5py
 import numpy as np
 import pandas as pd
 import pytest
@@ -257,7 +256,7 @@ def test_chosen_electrodes(waves, make_key, populate, add_target):
 
 
 def test_only_chosen_electrodes_are_read(
-    waves, make_key, populate, add_target, monkeypatch
+    waves, make_key, populate, add_target, signal_reads
 ):
     target = add_target(waves.name, "quiet", [[52, 56]])
     electrodes = [2, 5, 9]
@@ -265,19 +264,10 @@ def test_only_chosen_electrodes_are_read(
         make_key(waves.name, electrodes, band_group="three", target=target)
     )
     everything = row.compute_signal_phase()
-    read = h5py.Dataset.__getitem__
-    widths = []
-
-    def record(self, *args, **kwargs):
-        values = read(self, *args, **kwargs)
-        if self.ndim == 2 and self.name.endswith("/data"):
-            widths.append(values.shape[1])
-        return values
-
-    monkeypatch.setattr(h5py.Dataset, "__getitem__", record)
+    signal_reads.clear()
     phase = row.compute_signal_phase([9])
     pair = row.compute_signal_phase([9, 2, 9])
-    assert widths == [1, 2]
+    assert [width for _, width in signal_reads] == [1, 2]
     np.testing.assert_array_equal(phase, everything[[9]])
     np.testing.assert_array_equal(pair, everything[[9, 2, 9]])
 
@@ -498,17 +488,6 @@ def test_only_valid_lfp_is_valid(tables, waves, make_key, populate, add_target):
 
 def test_artifact_on_a_reference(tables, waves, make_key, populate, add_target):
     """It is left out only where the reference is used."""
-    tables.artifact_params.insert1(
-        {
-            "lfp_artifact_params_name": "mad half",
-            "algorithm": "mad",
-            "params": {
-                "mad_thresh": 6,
-                "proportion_above_thresh": 0.5,
-                "removal_window_ms": 50,
-            },
-        }
-    )
     target = add_target(waves.name, "second pulse", [[66, 74]])
     shared = dict(artifacts="mad half", target=target)
     with_9 = make_key(waves.name, [2], {2: 9}, band_group="with 9", **shared)
@@ -688,7 +667,7 @@ def test_selection_can_be_repeated(tables, waves, make_key):
     assert len(tables.band_selection()) == n_rows
 
 
-def test_names_in_another_case(tables, waves, make_key, make_lfp, add_target):
+def test_names_in_another_case(tables, waves, make_key, add_target):
     """insert_selection stores the names it finds. A plain insert may not."""
     target = add_target(waves.name, "Any case", [[52, 56]])
     key = make_key(waves.name, target=target)
@@ -892,28 +871,20 @@ def test_failed_populate_leaves_no_row(
 
 
 def test_compute_only_queries_the_file_tables(
-    tables, waves, make_key, add_target, monkeypatch
+    tables, waves, make_key, add_target, record_queries
 ):
     """A long computation must not depend on the rest of the database."""
     target = add_target(waves.name, "quiet", [[52, 56]])
     key = make_key(waves.name, [2], {2: 9}, band_group="queries", target=target)
     detection = {k: key[k] for k in tables.artifacts.primary_key}
-    connection = tables.band.connection
-    run_query = connection.query
     for table, table_key in (
         (tables.artifacts(), detection),
         (tables.band(), key),
     ):
         fetched = table.make_fetch(table_key)
-        queries = []
-
-        def record(query, *args, **kwargs):
-            queries.append(query)
-            return run_query(query, *args, **kwargs)
-
-        with monkeypatch.context() as patch:
-            patch.setattr(connection, "query", record)
-            table.make_compute(table_key, *fetched)
+        queries = record_queries(
+            lambda: table.make_compute(table_key, *fetched)
+        )
         assert [q for q in queries if "`common_nwbfile`" not in q] == []
 
 

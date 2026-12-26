@@ -259,7 +259,7 @@ def test_bad_requests(v2, make_segments, intervals, message):
         v2.segments.plan_output(times, segments, intervals, 10)
 
 
-def test_stored_segments_round_trip(v2, make_segments):
+def test_stored_segments_round_trip(v2):
     """Segments saved as times come back, even where no gap can be seen."""
     times = np.arange(300) / 1000
     stored = np.array([[times[0], times[99]], [times[100], times[299]]])

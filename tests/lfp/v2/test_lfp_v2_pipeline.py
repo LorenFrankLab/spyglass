@@ -7,7 +7,6 @@ The recording has known theta and ripple waves, a pulse on every electrode at
 import doctest
 import re
 
-import h5py
 import numpy as np
 import pytest
 
@@ -57,17 +56,6 @@ def session(tables, waves, add_target):
             ("out of reach", 4, 5, 11, 12, 700, 1),
             ("theta at 250", 4, 5, 11, 12, 250, 1),
         ]
-    )
-    tables.artifact_params.insert1(
-        {
-            "lfp_artifact_params_name": "mad half",
-            "algorithm": "mad",
-            "params": {
-                "mad_thresh": 6,
-                "proportion_above_thresh": 0.5,
-                "removal_window_ms": 50,
-            },
-        }
     )
     return waves
 
@@ -241,35 +229,25 @@ def test_example_in_the_docstring(pipeline, session, capsys, monkeypatch):
 # --------------------------------- Preflight ---------------------------------
 
 
-def test_preflight_reads_no_signal(pipeline, session, monkeypatch):
-    read = h5py.Dataset.__getitem__
-    signals, n_times = [], []
-
-    def record(self, *args, **kwargs):
-        values = read(self, *args, **kwargs)
-        if self.ndim == 2 and self.name.endswith("/data"):
-            signals.append(self.name)
-        if self.name.endswith("/timestamps"):
-            n_times.append(np.size(values))
-        return values
-
-    monkeypatch.setattr(h5py.Dataset, "__getitem__", record)
+def test_preflight_reads_no_signal(pipeline, session, signal_reads):
     call = (session.name, "good", RAW_TIMES, DEFAULT, "mad_default", BANDS)
-    assert pipeline.preflight_lfp_v2(*call)
-    assert n_times and signals == []
+    report = pipeline.preflight_lfp_v2(*call)
+    assert report and not report.stages[0].is_stored
+    assert signal_reads == []
 
 
 def test_preflight_lists_every_problem(pipeline, session, count_rows):
     before = count_rows()
-    report = pipeline.preflight_lfp_v2(
-        session.name,
-        "ca1",
-        "missing",
+    call = dict(
+        nwb_file_name=session.name,
+        lfp_electrode_group_name="ca1",
+        target_interval_list_name="missing",
         lfp_params="lowpass",
         bands=["delta", "theta_5_11"],
         band_electrodes=[2, 9],
         references={2: 11, 9: 9},
     )
+    report = pipeline.preflight_lfp_v2(**call)
     assert not report
     expected = [
         ("LFP: LFPParams has no parameters named 'lowpass'", "insert_default"),
@@ -287,15 +265,7 @@ def test_preflight_lists_every_problem(pipeline, session, count_rows):
     assert "Ready" not in text
 
     with pytest.raises(ValueError) as error:
-        pipeline.run_lfp_v2(
-            session.name,
-            "ca1",
-            "missing",
-            lfp_params="lowpass",
-            bands=["delta", "theta_5_11"],
-            band_electrodes=[2, 9],
-            references={2: 11, 9: 9},
-        )
+        pipeline.run_lfp_v2(**call)
     assert str(error.value) == text
     assert count_rows() == before
 
@@ -327,9 +297,7 @@ def test_shipped_params_that_were_not_inserted(
     assert pipeline.preflight_lfp_v2(**call)
 
 
-def test_names_to_choose_from(
-    pipeline, tables, second_session, add_target, session
-):
+def test_names_to_choose_from(pipeline, tables, second_session):
     """What a new user needs next is in the message."""
     call = (second_session, "ca1", "sleep")
     no_group, no_target = pipeline.preflight_lfp_v2(*call).problems
@@ -1173,7 +1141,7 @@ def test_find_results_of_two_lfp_params(pipeline, session, add_target):
     ]
 
 
-def test_describe_electrodes(pipeline, tables, session, ingest_recording):
+def test_describe_electrodes(pipeline, tables, session):
     found = pipeline.describe_lfp_electrodes(session.name)
     assert list(found.index) == [2, 5, 9, 11]
     assert list(found.bad_channel) == [False, False, False, True]
