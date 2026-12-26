@@ -1,10 +1,10 @@
-"""Checks shared by the tables of the LFP v2 pipeline."""
+"""Queries and checks shared by the tables of the LFP v2 pipeline."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import datajoint as dj
 import numpy as np
@@ -14,6 +14,7 @@ from spyglass.common.common_ephys import Electrode
 from spyglass.common.common_interval import Interval, IntervalList
 from spyglass.common.common_session import Session
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
+from spyglass.lfp.v2.filtering import check_filter_edges
 from spyglass.lfp.v2.sources import series_electrode_ids
 
 # Interval lists named in a message.
@@ -82,12 +83,38 @@ class FixedRowsMixin:
             If a row is incomplete or not valid, or if its name is already used
             for different values.
         """
-        super().insert(
-            new_parameter_rows(
-                self, rows, self._check_row, ignore_extra_fields
-            ),
-            **kwargs,
-        )
+        super().insert(self._new_rows(rows, ignore_extra_fields), **kwargs)
+
+    def _new_rows(self, rows, ignore_extra_fields: bool) -> list[dict]:
+        """Check rows as ``insert`` does, and leave out the stored ones."""
+        columns = self.heading.names
+        (name_column,) = self.primary_key
+        if isinstance(rows, pd.DataFrame):
+            rows = rows.to_dict("records")
+
+        new_rows = {}
+        for row in rows:
+            row = _row_to_dict(row, columns)
+            missing = [c for c in columns if c not in row]
+            unknown = [c for c in row if c not in columns]
+            if missing or (unknown and not ignore_extra_fields):
+                raise ValueError(
+                    f"{type(self).__name__} needs the columns {columns}. This "
+                    f"row lacks {missing} and has unknown {unknown}: {row}"
+                )
+            name = row[name_column]
+            with naming_row(type(self).__name__, {name_column: name}):
+                row = self._check_row({c: row[c] for c in columns})
+                same_name = str(name).casefold()
+                stored = new_rows.get(same_name) or _fetch_row(self, name)
+                if stored is None:
+                    new_rows[same_name] = row
+                elif {**stored, name_column: name} != row:
+                    raise ValueError(
+                        f"this name is already used for {stored}. Insert the "
+                        "new values under a new name"
+                    )
+        return list(new_rows.values())
 
     def update1(self, row) -> None:
         """Refuse to change a stored row, which existing results depend on."""
@@ -97,66 +124,54 @@ class FixedRowsMixin:
         )
 
 
-def new_parameter_rows(
-    table: dj.Table,
-    rows: Iterable,
-    check_row: Callable[[dict], dict],
-    ignore_extra_fields: bool = False,
-) -> list[dict]:
-    """Check parameter rows and leave out those that are already stored.
+def check_filter_row(
+    row: dict,
+    name_column: str,
+    edge_columns: Sequence[str],
+    *,
+    rate_is_optional: bool = False,
+) -> dict:
+    """Check a parameter row of a filter and give its values as floats.
 
     Parameters
     ----------
-    table : dj.Table
-        Parameter table with one primary key attribute, the name.
-    rows : iterable
-        Rows as dictionaries, numpy records or sequences in column order, or a
-        DataFrame.
-    check_row : callable
-        Takes a row with every column of ``table`` and returns the values to
-        store. Raises ``ValueError`` if they are not valid.
-    ignore_extra_fields : bool, optional
-        Drop fields that are not columns instead of raising.
+    row : dict
+        Name, filter frequencies, ``target_sampling_rate`` and
+        ``min_segment_s``.
+    name_column : str
+        Column of the name.
+    edge_columns : sequence of str
+        Columns of the frequencies, in the order of ``design_filter``.
+    rate_is_optional : bool, optional
+        Whether ``target_sampling_rate`` may be None.
 
     Returns
     -------
-    list of dict
-        Rows to insert.
+    dict
 
     Raises
     ------
     ValueError
-        If a row lacks a column, has an unknown one or is not valid, or if its
-        name is already used for different values.
+        If a value is not a number or is out of range.
     """
-    columns = table.heading.names
-    (name_column,) = table.primary_key
-    if isinstance(rows, pd.DataFrame):
-        rows = rows.to_dict("records")
-
-    new_rows = {}
-    for row in rows:
-        row = _row_to_dict(row, columns)
-        missing = [c for c in columns if c not in row]
-        unknown = [c for c in row if c not in columns]
-        if missing or (unknown and not ignore_extra_fields):
-            raise ValueError(
-                f"{type(table).__name__} needs the columns {columns}. This row "
-                f"lacks {missing} and has unknown {unknown}: {row}"
-            )
-        name = row[name_column]
-        with naming_row(type(table).__name__, {name_column: name}):
-            row = check_row({c: row[c] for c in columns})
-            same_name = str(name).casefold()
-            stored = new_rows.get(same_name) or _fetch_row(table, name)
-            if stored is None:
-                new_rows[same_name] = row
-            elif {**stored, name_column: name} != row:
-                raise ValueError(
-                    f"this name is already used for {stored}. Insert the new "
-                    "values under a new name"
-                )
-    return list(new_rows.values())
+    values = {c: value for c, value in row.items() if c != name_column}
+    rate = values["target_sampling_rate"]
+    has_no_rate = rate_is_optional and rate is None
+    if has_no_rate:
+        del values["target_sampling_rate"]
+    try:
+        values = {column: float(value) for column, value in values.items()}
+    except (TypeError, ValueError) as err:
+        raise ValueError(f"each value must be a number, not {values}") from err
+    check_filter_edges([values[column] for column in edge_columns])
+    if not has_no_rate and not 0 < values["target_sampling_rate"] < np.inf:
+        raise ValueError(
+            "target_sampling_rate must be positive, in Hz"
+            + (", or None" if rate_is_optional else "")
+        )
+    if not 0 <= values["min_segment_s"] < np.inf:
+        raise ValueError("min_segment_s must be 0 or more seconds")
+    return {**row, **values}
 
 
 def _row_to_dict(row, columns: list[str]) -> dict:
@@ -370,13 +385,61 @@ def fetch_group_electrodes(group_key: Mapping) -> dict[int, bool]:
     return electrodes
 
 
-def fetch_times(session_key: Mapping, interval_list_name: str) -> Interval:
+def insert_valid_times(
+    nwb_file_name: str, prefix: str, valid_times: np.ndarray
+) -> dict:
+    """Store the valid times of a result under a new name.
+
+    Parameters
+    ----------
+    nwb_file_name : str
+        Session of the result.
+    prefix : str
+        Start of the name, which says what the times are for.
+    valid_times : np.ndarray, shape (n_valid, 2)
+        In seconds.
+
+    Returns
+    -------
+    dict
+        Primary key of the row in ``IntervalList``.
+    """
+    # A name made from the key of the result would clash with the interval that
+    # stays behind when an earlier result is deleted.
+    interval_key = {
+        "nwb_file_name": nwb_file_name,
+        "interval_list_name": f"{prefix}_{uuid4()}",
+    }
+    IntervalList.insert1(
+        {**interval_key, "valid_times": valid_times, "pipeline": "lfp_v2"}
+    )
+    return interval_key
+
+
+def fetch_valid_times(row: Mapping) -> np.ndarray:
+    """Fetch the valid times that a row of a result table refers to.
+
+    Parameters
+    ----------
+    row : mapping
+        Has ``nwb_file_name`` and ``interval_list_name``. May have more fields.
+
+    Returns
+    -------
+    np.ndarray, shape (n_valid, 2)
+        In seconds.
+    """
+    interval_key = {k: row[k] for k in ("nwb_file_name", "interval_list_name")}
+    return (IntervalList & interval_key).fetch1("valid_times")
+
+
+def fetch_times(nwb_file_name: str, interval_list_name: str) -> Interval:
     """Fetch an interval list that has at least one interval.
 
     Parameters
     ----------
-    session_key : mapping
-        ``nwb_file_name`` of the session.
+    nwb_file_name : str
+        Name of the session.
     interval_list_name : str
         Name of the interval list.
 
@@ -389,6 +452,7 @@ def fetch_times(session_key: Mapping, interval_list_name: str) -> Interval:
     ValueError
         If the interval list does not exist or is empty.
     """
+    session_key = {"nwb_file_name": nwb_file_name}
     # One restriction, because an export logs each one on its own.
     row = IntervalList & {
         **session_key,

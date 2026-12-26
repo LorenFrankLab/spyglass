@@ -322,7 +322,7 @@ def segments_from_valid_times(
 
 def _measure_segments(timestamps, bounds: np.ndarray) -> TimeSegments:
     """Look up the times of segments and their mean rate."""
-    times = np.array([[timestamps[a], timestamps[b - 1]] for a, b in bounds])
+    times = bounds_to_times(timestamps, bounds)
     n_steps = np.sum(bounds[:, 1] - bounds[:, 0] - 1)
     if n_steps == 0:
         raise ValueError("Every timestamp is next to a gap: cannot find a rate")
@@ -472,13 +472,13 @@ def times_to_bounds(timestamps: np.ndarray, times: np.ndarray) -> np.ndarray:
     )
 
 
-def bounds_to_times(timestamps: np.ndarray, bounds: np.ndarray) -> np.ndarray:
+def bounds_to_times(timestamps, bounds: np.ndarray) -> np.ndarray:
     """Return the times of the first and last sample of each bound.
 
     Parameters
     ----------
-    timestamps : np.ndarray, shape (n_time,)
-        Sample times in seconds.
+    timestamps : array-like, shape (n_time,)
+        Sample times in seconds. May be on disk, or a ``RegularTimestamps``.
     bounds : np.ndarray, shape (n_intervals, 2)
         Bounds that each hold at least one sample.
 
@@ -486,9 +486,8 @@ def bounds_to_times(timestamps: np.ndarray, bounds: np.ndarray) -> np.ndarray:
     -------
     np.ndarray, shape (n_intervals, 2)
     """
-    return np.column_stack(
-        [timestamps[bounds[:, 0]], timestamps[bounds[:, 1] - 1]]
-    )
+    times = [[timestamps[a], timestamps[b - 1]] for a, b in bounds]
+    return np.array(times, dtype=float).reshape(-1, 2)
 
 
 def bounds_to_mask(bounds: np.ndarray, n_time: int) -> np.ndarray:

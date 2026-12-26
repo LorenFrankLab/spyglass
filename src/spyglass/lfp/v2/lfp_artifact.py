@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import asdict
-from uuid import uuid4
 
 import datajoint as dj
 import numpy as np
 
-from spyglass.common.common_interval import IntervalList
+from spyglass.common.common_interval import IntervalList  # noqa: F401
 from spyglass.common.common_session import Session  # noqa: F401
 from spyglass.lfp.lfp_merge import LFPOutput  # noqa: F401
 from spyglass.lfp.v2.artifacts import detect_artifacts, parse_artifact_params
@@ -18,6 +17,7 @@ from spyglass.lfp.v2.table_checks import (
     FixedRowsMixin,
     check_key_fields,
     fetch_params,
+    insert_valid_times,
     naming_row,
 )
 from spyglass.lfp.v2.valid_times import artifact_free_times
@@ -258,14 +258,8 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
         artifact_times, times_by_electrode, valid_times
             From ``make_compute``.
         """
-        # A name made from the key would clash with the interval that stays
-        # behind when an earlier row is deleted.
-        interval_key = {
-            "nwb_file_name": key["nwb_file_name"],
-            "interval_list_name": f"lfp_v2_artifact_{uuid4()}",
-        }
-        IntervalList.insert1(
-            {**interval_key, "valid_times": valid_times, "pipeline": "lfp_v2"}
+        interval_key = insert_valid_times(
+            key["nwb_file_name"], "lfp_v2_artifact", valid_times
         )
         self.insert1({**key, **interval_key, "artifact_times": artifact_times})
         self.Electrode.insert(

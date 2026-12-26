@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import numpy as np
+import pynwb
 
 from spyglass.lfp.v2.time_segments import TimeSegments
 
@@ -121,11 +123,6 @@ class BandSource:
         return self.lfp.electrode_ids[self.signal_index]
 
     @property
-    def n_time(self) -> int:
-        """Number of samples."""
-        return self.lfp.n_time
-
-    @property
     def n_electrodes(self) -> int:
         """Number of electrodes."""
         return len(self.signal_index)
@@ -170,6 +167,28 @@ class BandSource:
         block = lfp[:, self.signal_index]
         block[:, has_reference] -= lfp[:, self.reference_index[has_reference]]
         return block
+
+
+@contextmanager
+def open_series(
+    path: str, object_id: str
+) -> Iterator[pynwb.ecephys.ElectricalSeries]:
+    """Open an NWB file and find a series in it.
+
+    Parameters
+    ----------
+    path : str
+        NWB file.
+    object_id : str
+        Object id of the series.
+
+    Yields
+    ------
+    pynwb.ecephys.ElectricalSeries
+        Its data can be read inside the block.
+    """
+    with pynwb.NWBHDF5IO(path, "r", load_namespaces=True) as io:
+        yield io.read().objects[object_id]
 
 
 def make_source(

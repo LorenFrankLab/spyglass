@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import datajoint as dj
 import numpy as np
@@ -13,12 +13,14 @@ import pynwb
 from hdmf.backends.hdf5 import H5DataIO
 
 from spyglass.common.common_ephys import Raw
-from spyglass.common.common_interval import Interval, IntervalList
+from spyglass.common.common_interval import (  # noqa: F401
+    Interval,
+    IntervalList,
+)
 from spyglass.common.common_nwbfile import AnalysisNwbfile, Nwbfile
 from spyglass.common.common_session import Session  # noqa: F401
-from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
+from spyglass.lfp.lfp_electrode import LFPElectrodeGroup  # noqa: F401
 from spyglass.lfp.v2.filtering import (
-    check_filter_edges,
     describe_filter,
     design_filter,
     edge_margin_samples,
@@ -26,15 +28,22 @@ from spyglass.lfp.v2.filtering import (
     plan_decimation,
 )
 from spyglass.lfp.v2.plotting import plot_filter_response
-from spyglass.lfp.v2.sources import make_source, series_electrode_ids
+from spyglass.lfp.v2.sources import (
+    make_source,
+    open_series,
+    series_electrode_ids,
+)
 from spyglass.lfp.v2.table_checks import (
     FixedRowsMixin,
     check_electrode_group,
+    check_filter_row,
     check_key_fields,
     check_session,
     fetch_group_electrodes,
     fetch_params,
     fetch_times,
+    fetch_valid_times,
+    insert_valid_times,
     leftover_entry_message,
     naming_row,
 )
@@ -50,6 +59,8 @@ from spyglass.utils import SpyglassMixin
 from spyglass.utils.nwb_helper_fn import get_electrode_indices
 
 schema = dj.schema("lfp_v2")
+
+_EDGE_COLUMNS = ("pass_hz", "stop_hz")
 
 
 @schema
@@ -80,17 +91,7 @@ class LFPParams(FixedRowsMixin, SpyglassMixin, dj.Lookup):
     @staticmethod
     def _check_row(row: dict) -> dict:
         """Return the row with its values as floats, or raise."""
-        name = row.pop("lfp_params_name")
-        try:
-            values = {column: float(value) for column, value in row.items()}
-        except (TypeError, ValueError) as err:
-            raise ValueError(f"each value must be a number, not {row}") from err
-        check_filter_edges((values["pass_hz"], values["stop_hz"]))
-        if not 0 < values["target_sampling_rate"] < np.inf:
-            raise ValueError("target_sampling_rate must be positive, in Hz")
-        if not 0 <= values["min_segment_s"] < np.inf:
-            raise ValueError("min_segment_s must be 0 or more seconds")
-        return {"lfp_params_name": name, **values}
+        return check_filter_row(row, "lfp_params_name", _EDGE_COLUMNS)
 
     def plot_response(self, sampling_rate: float = 30_000.0):
         """Draw what the filter of one row keeps and how far it reaches.
@@ -108,10 +109,13 @@ class LFPParams(FixedRowsMixin, SpyglassMixin, dj.Lookup):
         self.ensure_single_entry()
         row = self.fetch1()
         return plot_filter_response(
-            (row["pass_hz"], row["stop_hz"]),
-            sampling_rate,
-            row["lfp_params_name"],
+            lowpass_edges(row), sampling_rate, row["lfp_params_name"]
         )
+
+
+def lowpass_edges(params: Mapping) -> list[float]:
+    """Frequencies of a row of ``LFPParams``, as ``design_filter`` needs."""
+    return [params[column] for column in _EDGE_COLUMNS]
 
 
 @schema
@@ -187,13 +191,12 @@ def _fetch_inputs(key: dict) -> list:
         ``LFPOutput`` still has the entry of a deleted LFP with this key.
     """
     check_session(key["nwb_file_name"])
-    session_key = {"nwb_file_name": key["nwb_file_name"]}
     check_no_leftover_entry(key)
 
     params = fetch_params(LFPParams, key["lfp_params_name"])
     electrode_ids = list(fetch_group_electrodes(key))
     raw = fetch_raw(key["nwb_file_name"])
-    target = fetch_times(session_key, key["target_interval_list_name"])
+    target = fetch_times(key["nwb_file_name"], key["target_interval_list_name"])
     return [
         params,
         Nwbfile.get_abs_path(key["nwb_file_name"]),
@@ -240,15 +243,14 @@ def fetch_raw(nwb_file_name: str) -> RawSeries:
     ValueError
         If the session has no raw data, or no valid times for them.
     """
-    session_key = {"nwb_file_name": nwb_file_name}
-    raw = Raw & session_key
+    raw = Raw & {"nwb_file_name": nwb_file_name}
     if not raw:
         raise ValueError(
             "the session has no raw data in Raw. Insert a file that has some, "
             "with insert_sessions"
         )
     object_id, name = raw.fetch1("raw_object_id", "interval_list_name")
-    return RawSeries(object_id, name, fetch_times(session_key, name).times)
+    return RawSeries(object_id, name, fetch_times(nwb_file_name, name).times)
 
 
 def limit_to_raw(target: Interval, raw: RawSeries) -> np.ndarray:
@@ -371,9 +373,8 @@ requested_times
         """
         with (
             naming_row("LFPSelection", key),
-            pynwb.NWBHDF5IO(raw_path, "r", load_namespaces=True) as raw_io,
+            open_series(raw_path, raw_object_id) as raw,
         ):
-            raw = raw_io.read().objects[raw_object_id]
             source = make_source(raw, electrode_ids)
 
             # 1. Split the raw data at time gaps and measure its true rate.
@@ -382,7 +383,7 @@ requested_times
             segments = find_segments(timestamps)
 
             # 2. Design the lowpass filter for that rate.
-            edges_hz = (params["pass_hz"], params["stop_hz"])
+            edges_hz = lowpass_edges(params)
             decimation, lfp_rate = plan_decimation(
                 segments.sampling_rate, params["target_sampling_rate"], edges_hz
             )
@@ -454,14 +455,8 @@ segment_times, requested_times
         """
         from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
 
-        # A name made from the key would clash with the interval that stays
-        # behind when an earlier LFP is deleted.
-        interval_key = {
-            "nwb_file_name": key["nwb_file_name"],
-            "interval_list_name": f"lfp_v2_{uuid4()}",
-        }
-        IntervalList.insert1(
-            {**interval_key, "valid_times": valid_times, "pipeline": "lfp_v2"}
+        interval_key = insert_valid_times(
+            key["nwb_file_name"], "lfp_v2", valid_times
         )
         self.insert1(
             {
@@ -501,14 +496,10 @@ segment_times, requested_times
             )
         finally:
             self.close_nwb()
-        valid_times = (
-            IntervalList
-            & {k: row[k] for k in ("nwb_file_name", "interval_list_name")}
-        ).fetch1("valid_times")
         lfp.attrs["unit"] = "uV"
         # A list, because pandas cannot compare arrays in attrs when it joins
         # frames.
-        lfp.attrs["valid_times"] = valid_times.tolist()
+        lfp.attrs["valid_times"] = fetch_valid_times(row).tolist()
         return lfp
 
     def check_electrodes(self) -> None:

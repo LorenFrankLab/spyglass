@@ -82,6 +82,7 @@ from spyglass.lfp.v2.lfp import (
     check_no_leftover_entry,
     fetch_raw,
     limit_to_raw,
+    lowpass_edges,
 )
 from spyglass.lfp.v2.lfp_artifact import (
     LFPArtifactDetection,
@@ -101,18 +102,19 @@ from spyglass.lfp.v2.lfp_band import (
     fetch_artifact_times,
     pair_references,
 )
-from spyglass.lfp.v2.sources import make_source
-from spyglass.lfp.v2.stored_lfp import open_series
+from spyglass.lfp.v2.sources import make_source, open_series
 from spyglass.lfp.v2.table_checks import (
     check_session,
     fetch_group_electrodes,
     fetch_params,
     fetch_times,
+    fetch_valid_times,
     is_same_name,
     use_stored_names,
 )
 from spyglass.lfp.v2.time_segments import (
     TimeSegments,
+    bounds_to_times,
     check_raw_valid_times,
     evenly_spaced_segments,
     get_timestamps,
@@ -377,7 +379,9 @@ band_electrode_group_name
     session_key = {"nwb_file_name": nwb_file_name}
     lfp_key = use_stored_names(LFPSelection(), {**lfp_key, **session_key})
     members = attempt("LFP", fetch_group_electrodes, lfp_key)
-    target = attempt("LFP", fetch_times, session_key, target_interval_list_name)
+    target = attempt(
+        "LFP", fetch_times, nwb_file_name, target_interval_list_name
+    )
     raw = attempt("LFP", fetch_raw, nwb_file_name)
     attempt("LFP", check_no_leftover_entry, lfp_key)
     requested = None
@@ -398,7 +402,7 @@ band_electrode_group_name
         is_changed = len(problems) > n_problems
         lfp = _LFPTimes(
             *stored_lfp.fetch1("lfp_sampling_rate", "segment_times"),
-            None if is_changed else _valid_times(stored_lfp),
+            None if is_changed else fetch_valid_times(stored_lfp.fetch1()),
         )
     elif lfp_row and raw:
         lfp = _plan_lfp(
@@ -521,7 +525,7 @@ def _plan_lfp(
     _LFPTimes or None
         None if the LFP would have no rate.
     """
-    edges_hz = (params["pass_hz"], params["stop_hz"])
+    edges_hz = lowpass_edges(params)
 
     def design() -> tuple[TimeSegments, int, float, int]:
         check_raw_valid_times(timestamps, raw.valid_times)
@@ -538,8 +542,7 @@ def _plan_lfp(
         valid_times = lfp_valid_times(
             grid, timestamps, margin, params["min_segment_s"]
         )
-        ends = grid.sample_bounds - [0, 1]
-        return np.array([[timestamps[i] for i in e] for e in ends]), valid_times
+        return bounds_to_times(timestamps, grid.sample_bounds), valid_times
 
     path = Nwbfile.get_abs_path(nwb_file_name)
     with open_series(path, raw.object_id) as series:
@@ -927,11 +930,11 @@ class LFPRun:
             found.append(_NOT_CHECKED)
         references = self.references
         members = fetch_group_electrodes(self.lfp_key)
-        session_key = {"nwb_file_name": self.lfp_key["nwb_file_name"]}
+        nwb_file_name = self.lfp_key["nwb_file_name"]
         target = fetch_times(
-            session_key, self.lfp_key["target_interval_list_name"]
+            nwb_file_name, self.lfp_key["target_interval_list_name"]
         )
-        raw = fetch_raw(session_key["nwb_file_name"])
+        raw = fetch_raw(nwb_file_name)
         covered = target.intersect(raw.valid_times).times
         if missing := _describe_missing(target, covered):
             found.append(missing)
@@ -956,7 +959,10 @@ class LFPRun:
         The valid times leave out the artifacts that were removed, so what is
         left was only on too few signal electrodes.
         """
-        valid = [_valid_times(self.band(name)) for name in self.band_keys]
+        valid = [
+            fetch_valid_times(self.band(name).fetch1())
+            for name in self.band_keys
+        ]
         if not valid:
             return {}
         rows = (LFPArtifactDetection.Electrode & self.artifact_key).fetch(
@@ -996,14 +1002,14 @@ class LFPRun:
         Shares are of all the time that was requested, including any that the
         recording does not cover.
         """
-        session_key = {"nwb_file_name": self.lfp_key["nwb_file_name"]}
         target = fetch_times(
-            session_key, self.lfp_key["target_interval_list_name"]
+            self.lfp_key["nwb_file_name"],
+            self.lfp_key["target_interval_list_name"],
         )
         requested_s = _duration(target.times)
 
         def row(stage, params_name, table, *details):
-            share = _duration(_valid_times(table)) / requested_s
+            share = _duration(fetch_valid_times(table.fetch1())) / requested_s
             return (
                 stage,
                 "computed" if stage in self.computed else "reused",
@@ -1258,14 +1264,6 @@ def describe_lfp_electrodes(nwb_file_name: str) -> pd.DataFrame:
 
 
 # ----------------------------------- Times -----------------------------------
-
-
-def _valid_times(row) -> np.ndarray:
-    """Valid times of one row of a result table, shape (n, 2), in seconds."""
-    key = row.fetch1("nwb_file_name", "interval_list_name")
-    return (
-        IntervalList & dict(zip(("nwb_file_name", "interval_list_name"), key))
-    ).fetch1("valid_times")
 
 
 def _duration(times: np.ndarray) -> float:

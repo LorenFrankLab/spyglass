@@ -60,11 +60,8 @@ def lfp_valid_times(
     last = last + np.minimum(stop - last, 0) // step * step
     is_valid = first <= last
     _raise_if_none_left(is_valid, "the filter margin at gaps and ends")
-    times = [
-        [timestamps[a], timestamps[b]]
-        for a, b in zip(first[is_valid], last[is_valid])
-    ]
-    return _long_enough(np.array(times), min_segment_s)
+    bounds = np.column_stack([first, last + 1])[is_valid]
+    return _long_enough(bounds_to_times(timestamps, bounds), min_segment_s)
 
 
 def artifact_free_times(

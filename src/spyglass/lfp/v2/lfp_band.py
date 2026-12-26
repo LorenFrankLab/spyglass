@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from operator import index
-from uuid import uuid4
 
 import datajoint as dj
 import numpy as np
 import pandas as pd
 
-from spyglass.common.common_interval import Interval, IntervalList
+from spyglass.common.common_interval import (  # noqa: F401
+    Interval,
+    IntervalList,
+)
 from spyglass.common.common_nwbfile import AnalysisNwbfile
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
 from spyglass.lfp.v2.analytic import (
@@ -20,7 +22,6 @@ from spyglass.lfp.v2.analytic import (
 )
 from spyglass.lfp.v2.artifacts import ArtifactTimes, band_artifact_bounds
 from spyglass.lfp.v2.filtering import (
-    check_filter_edges,
     describe_filter,
     design_filter,
     edge_margin_samples,
@@ -34,11 +35,14 @@ from spyglass.lfp.v2.sources import make_band_source, series_electrode_ids
 from spyglass.lfp.v2.stored_lfp import StoredLFP, fetch_stored_lfp
 from spyglass.lfp.v2.table_checks import (
     FixedRowsMixin,
+    check_filter_row,
     check_key_fields,
     check_session,
     fetch_group_electrodes,
     fetch_params,
     fetch_times,
+    fetch_valid_times,
+    insert_valid_times,
     is_same_name,
     naming_row,
     use_stored_names,
@@ -366,27 +370,9 @@ class LFPBandParams(FixedRowsMixin, SpyglassMixin, dj.Lookup):
     @staticmethod
     def _check_row(row: dict) -> dict:
         """Return the row with its values as floats, or raise."""
-        name = row.pop("lfp_band_params_name")
-        try:
-            values = {
-                column: (
-                    None
-                    if value is None and column == "target_sampling_rate"
-                    else float(value)
-                )
-                for column, value in row.items()
-            }
-        except (TypeError, ValueError) as err:
-            raise ValueError(f"each value must be a number, not {row}") from err
-        check_filter_edges(band_edges(values))
-        rate = values["target_sampling_rate"]
-        if rate is not None and not 0 < rate < np.inf:
-            raise ValueError(
-                "target_sampling_rate must be positive, in Hz, or None"
-            )
-        if not 0 <= values["min_segment_s"] < np.inf:
-            raise ValueError("min_segment_s must be 0 or more seconds")
-        return {"lfp_band_params_name": name, **values}
+        return check_filter_row(
+            row, "lfp_band_params_name", _EDGE_COLUMNS, rate_is_optional=True
+        )
 
     def plot_response(self, sampling_rate: float = 1000.0):
         """Draw what the filter of one row keeps and how far it reaches.
@@ -504,10 +490,7 @@ def _fetch_inputs(key: dict) -> list:
     check_band_electrodes(key, references)
 
     artifacts = fetch_artifact_times(key, references.values())
-    target = fetch_times(
-        {"nwb_file_name": key["nwb_file_name"]},
-        key["target_interval_list_name"],
-    )
+    target = fetch_times(key["nwb_file_name"], key["target_interval_list_name"])
     check_target_has_lfp(target, stored_lfp.valid_times)
     return [params, stored_lfp, references, artifacts, target.times]
 
@@ -770,14 +753,8 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
 edge_margin_s, valid_times, segment_times, target_times
             From ``make_compute``.
         """
-        # A name made from the key would clash with the interval that stays
-        # behind when an earlier band is deleted.
-        interval_key = {
-            "nwb_file_name": key["nwb_file_name"],
-            "interval_list_name": f"lfp_v2_band_{uuid4()}",
-        }
-        IntervalList.insert1(
-            {**interval_key, "valid_times": valid_times, "pipeline": "lfp_v2"}
+        interval_key = insert_valid_times(
+            key["nwb_file_name"], "lfp_v2_band", valid_times
         )
         self.insert1(
             {
@@ -962,7 +939,7 @@ edge_margin_s, valid_times, segment_times, target_times
         artifact_times = np.vstack(
             [found.group, *(found.by_electrode[e] for e in used_as_reference)]
         )
-        valid_times = _fetch_valid_times(row)
+        valid_times = fetch_valid_times(row)
 
         if duration_s is None:
             duration_s = max(2.0, 4 * row["edge_margin_s"])
@@ -1056,7 +1033,7 @@ edge_margin_s, valid_times, segment_times, target_times
         finally:
             self.close_nwb()
 
-        valid_times = _fetch_valid_times(row)
+        valid_times = fetch_valid_times(row)
         values = compute(band, times_to_bounds(times, row["segment_times"]))
         if not include_invalid:
             values[~samples_in_intervals(times, valid_times)] = np.nan
@@ -1114,11 +1091,3 @@ def _choose_start(
             center = a if is_before else b
         return center - duration_s / 2
     return starts[0]
-
-
-def _fetch_valid_times(row: Mapping) -> np.ndarray:
-    """Valid times of a row of ``LFPBandV2``, shape (n, 2), in seconds."""
-    return (
-        IntervalList
-        & {k: row[k] for k in ("nwb_file_name", "interval_list_name")}
-    ).fetch1("valid_times")

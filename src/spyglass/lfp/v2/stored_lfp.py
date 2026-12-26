@@ -8,15 +8,18 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import numpy as np
-import pynwb
 
 from spyglass.common.common_ephys import Raw
-from spyglass.common.common_interval import IntervalList
 from spyglass.common.common_nwbfile import AnalysisNwbfile, Nwbfile
 from spyglass.lfp.lfp_merge import LFPOutput
-from spyglass.lfp.v2.sources import MicrovoltSource, make_source
+from spyglass.lfp.v2.sources import (
+    MicrovoltSource,
+    make_source,
+    open_series,
+)
 from spyglass.lfp.v2.table_checks import (
     check_electrode_group,
+    fetch_valid_times,
     is_same_name,
     leftover_entry_message,
 )
@@ -146,7 +149,6 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
     if not part:
         raise ValueError(leftover_entry_message(source, lfp_merge_id))
     row = (LFPOutput().merge_get_parent_class(source) & part.fetch1()).fetch1()
-    session_key = {"nwb_file_name": row["nwb_file_name"]}
     if not is_same_name(row["nwb_file_name"], nwb_file_name):
         raise ValueError(
             f"the LFP belongs to session '{row['nwb_file_name']}', not to "
@@ -164,7 +166,9 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
     if source == "LFPV1":
         # Its files hold raw counts but label them as volts.
         file["scaling_path"] = Nwbfile.get_abs_path(nwb_file_name)
-        file["scaling_object_id"] = (Raw & session_key).fetch1("raw_object_id")
+        file["scaling_object_id"] = (
+            Raw & {"nwb_file_name": row["nwb_file_name"]}
+        ).fetch1("raw_object_id")
     if source == "LFPV2":
         file["segment_times"] = row["segment_times"]
         file["sampling_rate"] = row["lfp_sampling_rate"]
@@ -175,32 +179,7 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
     return StoredLFP(
         source=source,
         lfp_electrode_group_name=row["lfp_electrode_group_name"],
-        valid_times=(
-            IntervalList
-            & {**session_key, "interval_list_name": row["interval_list_name"]}
-        ).fetch1("valid_times"),
+        valid_times=fetch_valid_times(row),
         object_id=row["lfp_object_id"],
         **file,
     )
-
-
-@contextmanager
-def open_series(
-    path: str, object_id: str
-) -> Iterator[pynwb.ecephys.ElectricalSeries]:
-    """Open an NWB file and find a series in it.
-
-    Parameters
-    ----------
-    path : str
-        NWB file.
-    object_id : str
-        Object id of the series.
-
-    Yields
-    ------
-    pynwb.ecephys.ElectricalSeries
-        Its data can be read inside the block.
-    """
-    with pynwb.NWBHDF5IO(path, "r", load_namespaces=True) as io:
-        yield io.read().objects[object_id]
