@@ -109,11 +109,6 @@ class LFPParams(FixedRowsMixin, SpyglassMixin, dj.Lookup):
         )
 
 
-def lowpass_edges(params: Mapping) -> list[float]:
-    """Frequencies of a row of ``LFPParams``, as ``design_filter`` needs."""
-    return [params[column] for column in _EDGE_COLUMNS]
-
-
 @schema
 class LFPSelection(SpyglassMixin, dj.Manual):
     """Which electrodes and times to make an LFP from, and how."""
@@ -155,143 +150,6 @@ class LFPSelection(SpyglassMixin, dj.Manual):
                 made.check_times(requested_times)
         cls().insert1(key, skip_duplicates=True)
         return key
-
-
-def _fetch_inputs(key: dict) -> list:
-    """Fetch what is needed to make an LFP, and check that it fits together.
-
-    Parameters
-    ----------
-    key : dict
-        Primary key of ``LFPSelection``. The row need not exist.
-
-    Returns
-    -------
-    params : dict
-        Row of ``LFPParams``.
-    raw_path : str
-        Path of the raw NWB file.
-    raw_object_id : str
-        Object id of the raw series in that file.
-    electrode_ids : list of int
-        Electrodes of the group, in increasing order.
-    raw_valid_times : np.ndarray, shape (n_raw_intervals, 2)
-        Valid times stored for the raw series, in seconds.
-    requested_times : np.ndarray, shape (n_intervals, 2)
-        Target times that lie inside the raw valid times, in seconds.
-
-    Raises
-    ------
-    ValueError
-        If something is missing, if the target has no valid raw data, or if
-        ``LFPOutput`` still has the entry of a deleted LFP with this key.
-    """
-    check_session(key["nwb_file_name"])
-    check_no_leftover_entry(key)
-
-    params = fetch_params(LFPParams, key["lfp_params_name"])
-    electrode_ids = list(fetch_group_electrodes(key))
-    raw = fetch_raw(key["nwb_file_name"])
-    target = fetch_times(key["nwb_file_name"], key["target_interval_list_name"])
-    return [
-        params,
-        Nwbfile.get_abs_path(key["nwb_file_name"]),
-        raw["raw_object_id"],
-        electrode_ids,
-        raw["valid_times"],
-        limit_to_raw(target, raw),
-    ]
-
-
-def fetch_raw(nwb_file_name: str) -> dict:
-    """Look up the raw data of a session.
-
-    Parameters
-    ----------
-    nwb_file_name : str
-        Name of the session.
-
-    Returns
-    -------
-    dict
-        ``raw_object_id``, ``interval_list_name`` of its valid times, and
-        ``valid_times``, shape (n_intervals, 2), in seconds.
-
-    Raises
-    ------
-    ValueError
-        If the session has no raw data, or no valid times for them.
-    """
-    raw = Raw & {"nwb_file_name": nwb_file_name}
-    if not raw:
-        raise ValueError(
-            "the session has no raw data in Raw. Insert a file that has some, "
-            "with insert_sessions"
-        )
-    object_id, name = raw.fetch1("raw_object_id", "interval_list_name")
-    return {
-        "raw_object_id": object_id,
-        "interval_list_name": name,
-        "valid_times": fetch_times(nwb_file_name, name).times,
-    }
-
-
-def limit_to_raw(target: Interval, raw: Mapping) -> np.ndarray:
-    """Return the part of the target times that has valid raw data.
-
-    Parameters
-    ----------
-    target : Interval
-        Requested times.
-    raw : mapping
-        From ``fetch_raw``.
-
-    Returns
-    -------
-    np.ndarray, shape (n_intervals, 2)
-        In seconds.
-
-    Raises
-    ------
-    ValueError
-        If there is none.
-    """
-    valid_times = raw["valid_times"]
-    requested = target.intersect(valid_times)
-    if not len(requested):
-        raise ValueError(
-            f"the target interval ({target.times.min()} to "
-            f"{target.times.max()} s) has no valid raw data. The valid times "
-            f"'{raw['interval_list_name']}' run from {valid_times.min()} to "
-            f"{valid_times.max()} s. Choose another interval. If the file "
-            "stores a starting_time that these valid times ignore, correct "
-            "them in IntervalList first"
-        )
-    return requested.times
-
-
-def check_no_leftover_entry(key: dict) -> None:
-    """Raise if ``LFPOutput`` has an entry for this key without its part.
-
-    It would block the registration, after the LFP was computed.
-
-    Parameters
-    ----------
-    key : dict
-        Primary key of ``LFPSelection``.
-
-    Raises
-    ------
-    ValueError
-        If there is such an entry. The message has the command to delete it.
-    """
-    from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
-
-    # As the merge table makes it from the key of the LFP.
-    merge_id = UUID(dj.hash.key_hash({**key, "source": "LFPV2"}))
-    entry = {"merge_id": merge_id}
-    if LFPOutput & entry and not LFPOutput.LFPV2 & entry:
-        raise ValueError(leftover_entry_message("LFPV2", merge_id))
 
 
 @schema
@@ -520,6 +378,148 @@ segment_times, requested_times
                 "new times to an interval with a new name, or delete the LFP "
                 f"with (LFPV2 & {key}).delete() and make it again"
             )
+
+
+def lowpass_edges(params: Mapping) -> list[float]:
+    """Frequencies of a row of ``LFPParams``, as ``design_filter`` needs."""
+    return [params[column] for column in _EDGE_COLUMNS]
+
+
+def _fetch_inputs(key: dict) -> list:
+    """Fetch what is needed to make an LFP, and check that it fits together.
+
+    Parameters
+    ----------
+    key : dict
+        Primary key of ``LFPSelection``. The row need not exist.
+
+    Returns
+    -------
+    params : dict
+        Row of ``LFPParams``.
+    raw_path : str
+        Path of the raw NWB file.
+    raw_object_id : str
+        Object id of the raw series in that file.
+    electrode_ids : list of int
+        Electrodes of the group, in increasing order.
+    raw_valid_times : np.ndarray, shape (n_raw_intervals, 2)
+        Valid times stored for the raw series, in seconds.
+    requested_times : np.ndarray, shape (n_intervals, 2)
+        Target times that lie inside the raw valid times, in seconds.
+
+    Raises
+    ------
+    ValueError
+        If something is missing, if the target has no valid raw data, or if
+        ``LFPOutput`` still has the entry of a deleted LFP with this key.
+    """
+    check_session(key["nwb_file_name"])
+    check_no_leftover_entry(key)
+
+    params = fetch_params(LFPParams, key["lfp_params_name"])
+    electrode_ids = list(fetch_group_electrodes(key))
+    raw = fetch_raw(key["nwb_file_name"])
+    target = fetch_times(key["nwb_file_name"], key["target_interval_list_name"])
+    return [
+        params,
+        Nwbfile.get_abs_path(key["nwb_file_name"]),
+        raw["raw_object_id"],
+        electrode_ids,
+        raw["valid_times"],
+        limit_to_raw(target, raw),
+    ]
+
+
+def fetch_raw(nwb_file_name: str) -> dict:
+    """Look up the raw data of a session.
+
+    Parameters
+    ----------
+    nwb_file_name : str
+        Name of the session.
+
+    Returns
+    -------
+    dict
+        ``raw_object_id``, ``interval_list_name`` of its valid times, and
+        ``valid_times``, shape (n_intervals, 2), in seconds.
+
+    Raises
+    ------
+    ValueError
+        If the session has no raw data, or no valid times for them.
+    """
+    raw = Raw & {"nwb_file_name": nwb_file_name}
+    if not raw:
+        raise ValueError(
+            "the session has no raw data in Raw. Insert a file that has some, "
+            "with insert_sessions"
+        )
+    object_id, name = raw.fetch1("raw_object_id", "interval_list_name")
+    return {
+        "raw_object_id": object_id,
+        "interval_list_name": name,
+        "valid_times": fetch_times(nwb_file_name, name).times,
+    }
+
+
+def limit_to_raw(target: Interval, raw: Mapping) -> np.ndarray:
+    """Return the part of the target times that has valid raw data.
+
+    Parameters
+    ----------
+    target : Interval
+        Requested times.
+    raw : mapping
+        From ``fetch_raw``.
+
+    Returns
+    -------
+    np.ndarray, shape (n_intervals, 2)
+        In seconds.
+
+    Raises
+    ------
+    ValueError
+        If there is none.
+    """
+    valid_times = raw["valid_times"]
+    requested = target.intersect(valid_times)
+    if not len(requested):
+        raise ValueError(
+            f"the target interval ({target.times.min()} to "
+            f"{target.times.max()} s) has no valid raw data. The valid times "
+            f"'{raw['interval_list_name']}' run from {valid_times.min()} to "
+            f"{valid_times.max()} s. Choose another interval. If the file "
+            "stores a starting_time that these valid times ignore, correct "
+            "them in IntervalList first"
+        )
+    return requested.times
+
+
+def check_no_leftover_entry(key: dict) -> None:
+    """Raise if ``LFPOutput`` has an entry for this key without its part.
+
+    It would block the registration, after the LFP was computed.
+
+    Parameters
+    ----------
+    key : dict
+        Primary key of ``LFPSelection``.
+
+    Raises
+    ------
+    ValueError
+        If there is such an entry. The message has the command to delete it.
+    """
+    from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
+
+    # As the merge table makes it from the key of the LFP.
+    merge_id = UUID(dj.hash.key_hash({**key, "source": "LFPV2"}))
+    entry = {"merge_id": merge_id}
+    if LFPOutput & entry and not LFPOutput.LFPV2 & entry:
+        raise ValueError(leftover_entry_message("LFPV2", merge_id))
 
 
 def describe_times(times: np.ndarray) -> str:

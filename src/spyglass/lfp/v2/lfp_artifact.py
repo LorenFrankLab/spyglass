@@ -133,36 +133,6 @@ class LFPArtifactSelection(SpyglassMixin, dj.Manual):
         return key
 
 
-def _fetch_inputs(key: dict) -> list:
-    """Fetch what is needed to find artifacts, and check that it fits together.
-
-    Parameters
-    ----------
-    key : dict
-        Primary key of ``LFPArtifactSelection``. The row need not exist.
-
-    Returns
-    -------
-    algorithm : str
-        Name of the algorithm.
-    params : dict
-        Its parameters.
-    stored_lfp : StoredLFP
-        Where the LFP is, and its valid times.
-
-    Raises
-    ------
-    ValueError
-        If something is missing or does not belong to the session.
-    """
-    params = fetch_params(LFPArtifactParams, key["lfp_artifact_params_name"])
-    return [
-        params["algorithm"],
-        params["params"],
-        fetch_stored_lfp(key["nwb_file_name"], key["lfp_merge_id"]),
-    ]
-
-
 @schema
 class LFPArtifactDetection(SpyglassMixin, dj.Computed):
     """Times of large transients in an LFP. The LFP itself is not changed.
@@ -266,3 +236,33 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
             {**key, "electrode_id": electrode, "artifact_times": times}
             for electrode, times in times_by_electrode.items()
         )
+
+
+def _fetch_inputs(key: dict) -> list:
+    """Fetch what is needed to find artifacts, and check that it fits together.
+
+    Parameters
+    ----------
+    key : dict
+        Primary key of ``LFPArtifactSelection``. The row need not exist.
+
+    Returns
+    -------
+    algorithm : str
+        Name of the algorithm.
+    params : dict
+        Its parameters.
+    stored_lfp : StoredLFP
+        Where the LFP is, and its valid times.
+
+    Raises
+    ------
+    ValueError
+        If something is missing or does not belong to the session.
+    """
+    params = fetch_params(LFPArtifactParams, key["lfp_artifact_params_name"])
+    return [
+        params["algorithm"],
+        params["params"],
+        fetch_stored_lfp(key["nwb_file_name"], key["lfp_merge_id"]),
+    ]

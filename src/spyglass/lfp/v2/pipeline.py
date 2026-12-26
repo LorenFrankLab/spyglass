@@ -137,117 +137,387 @@ def initialize_lfp_v2_defaults() -> None:
         table.insert_default()
 
 
-# --------------------------------- Preflight ---------------------------------
+# ------------------------------------ Run ------------------------------------
 
 
-@dataclass(frozen=True)
-class StageCheck:
-    """What a run would do in one stage.
+def run_lfp_v2(
+    nwb_file_name: str,
+    lfp_electrode_group_name: str,
+    target_interval_list_name: str,
+    lfp_params: str = "lowpass_400_1khz",
+    artifact_params: str | None = None,
+    bands: Sequence[str] | str | None = None,
+    band_electrodes: Sequence[int] | None = None,
+    references: Mapping[int, int] | None = None,
+    band_electrode_group_name: str | None = None,
+) -> LFPRun:
+    """Make an LFP, find its artifacts and filter it to bands.
+
+    Runs ``preflight_lfp_v2``, then inserts the selection of each stage and
+    populates it. Results that already exist are reused, so the same call
+    gives the same ids and adds no rows. What to look at before using the
+    results is logged as warnings.
 
     Parameters
     ----------
-    stage : str
-        ``LFP``, ``Artifacts`` or the name of the band parameters.
-    params_name : str
-        Name of its parameters.
-    is_stored : bool
-        Whether the result already exists and would be reused.
-    sampling_rate : float, optional
-        True output rate in Hz.
-    margin_s : float, optional
-        Time beside a gap, artifact or end that is not valid, in seconds.
-    """
+    nwb_file_name : str
+        Session, as named in ``Session``.
+    lfp_electrode_group_name : str
+        Electrodes of the LFP. The group must exist: see
+        ``describe_lfp_electrodes`` and
+        ``LFPElectrodeGroup.create_lfp_electrode_group``.
+    target_interval_list_name : str
+        Times to keep, for the LFP and the bands. A band loses its edge margin
+        at each end of the LFP, so choose a longer interval than you need.
+    lfp_params : str, optional
+        Name in ``LFPParams``.
+    artifact_params : str, optional
+        Name in ``LFPArtifactParams``. Needed for bands; ``"none"`` keeps the
+        artifacts.
+    bands : sequence of str, optional
+        Names in ``LFPBandParams``. By default only the LFP is made.
+    band_electrodes : sequence of int, optional
+        Electrodes to filter to bands. By default all in the group.
+    references : mapping of int to int, optional
+        Electrode to subtract from each band electrode. Those left out are not
+        referenced.
+    band_electrode_group_name : str, optional
+        Name of the ``LFPBandElectrodeGroup``. On its own it uses that stored
+        group. With ``band_electrodes`` or ``references`` it names the group
+        they make. By default a group with the same electrodes and references
+        is reused, or else ``electrodes_1``, ``electrodes_2``, ... is made.
 
-    stage: str
-    params_name: str
-    is_stored: bool
-    sampling_rate: float | None = None
-    margin_s: float | None = None
+    Returns
+    -------
+    LFPRun
+        Keys of the results. ``summary()`` says what was made and what to
+        look at, ``lfp()`` gives the LFP and ``band(name)`` a band.
+
+    Raises
+    ------
+    ValueError
+        If the preflight found problems. Nothing was inserted.
+    RuntimeError
+        If a stage failed. The message names it and what was kept. If this
+        call inserted the selection of that stage, it is deleted again.
+    """
+    report = preflight_lfp_v2(
+        nwb_file_name,
+        lfp_electrode_group_name,
+        target_interval_list_name,
+        lfp_params=lfp_params,
+        artifact_params=artifact_params,
+        bands=bands,
+        band_electrodes=band_electrodes,
+        references=references,
+        band_electrode_group_name=band_electrode_group_name,
+    )
+    if not report:
+        raise ValueError(report.summary())
+
+    kept, computed = [], set()
+
+    def make(stage, selection, table, key) -> dict:
+        is_new = not selection & key
+        key = selection.insert_selection(key)
+        if table & key:
+            return key
+        try:
+            table.populate(key)
+        except Exception:
+            # Or a later populate of the whole table would stop here too.
+            if is_new:
+                (selection & key).delete_quick()
+            raise
+        computed.add(stage)
+        return key
+
+    lfp_key = report.lfp_key
+    with _stage("LFP", kept):
+        make("LFP", LFPSelection, LFPV2, lfp_key)
+        # Someone may have deleted the entry and kept the LFP.
+        if not LFPOutput.LFPV2 & lfp_key:
+            LFPOutput.insert1(lfp_key, part_name="LFPV2")
+        lfp_merge_id = (LFPOutput.LFPV2 & lfp_key).fetch1("merge_id")
+
+    artifact_key, band_keys = None, {}
+    if artifact_params is not None:
+        artifact_key = _artifact_key(
+            lfp_key, lfp_merge_id, report.artifact_params
+        )
+        with _stage("Artifacts", kept):
+            artifact_key = make(
+                "Artifacts",
+                LFPArtifactSelection,
+                LFPArtifactDetection,
+                artifact_key,
+            )
+
+    if report.bands:
+        with _stage("Band electrodes", kept):
+            LFPBandElectrodeGroup.create_group(
+                lfp_key["nwb_file_name"],
+                lfp_key["lfp_electrode_group_name"],
+                report.band_electrode_group_name,
+                list(report.references),
+                report.references,
+            )
+    for band in report.bands:
+        band_key = _band_key(
+            artifact_key, lfp_key, report.band_electrode_group_name, band
+        )
+        with _stage(band, kept):
+            band_keys[band] = make(band, LFPBandSelection, LFPBandV2, band_key)
+
+    warnings = list(report.warnings)
+    if left := _count_artifacts_left(
+        artifact_key, band_keys, report.references
+    ):
+        warnings.append(
+            "some electrodes have artifacts of their own that were not "
+            "removed from the bands, because too few other electrodes had "
+            f"them. Electrode (number of artifacts): {_counts(left)}. "
+            "Look at some with plot_example, because large sharp waves and "
+            "dentate spikes can be among them. Leave out the electrodes "
+            "with real artifacts"
+        )
+    for warning in warnings:
+        logger.warning(f"run_lfp_v2: {warning}")
+    return LFPRun(
+        lfp_key=lfp_key,
+        lfp_merge_id=lfp_merge_id,
+        artifact_key=artifact_key,
+        band_keys=band_keys,
+        computed=frozenset(computed),
+        references=report.references,
+        made_band_electrode_group=report.makes_band_electrode_group,
+        warnings=warnings,
+    )
 
 
 @dataclass(frozen=True)
-class LFPPreflight:
-    """Result of ``preflight_lfp_v2``. True if the run can start.
+class LFPRun:
+    """What ``run_lfp_v2`` made or reused.
 
     Parameters
     ----------
     lfp_key : dict
-        Primary key of the LFP.
-    artifact_params, bands
-        As given to ``preflight_lfp_v2``. These and the names in ``lfp_key``
-        are spelled as they are stored.
-    band_electrode_group_name : str or None
-        Band electrode group that would be used. None without bands.
-    makes_band_electrode_group : bool
-        Whether that group would be new.
+        Primary key of ``LFPV2``.
+    lfp_merge_id : UUID
+        ``merge_id`` of the LFP in ``LFPOutput``.
+    artifact_key : dict or None
+        Primary key of ``LFPArtifactDetection``. None if no artifacts were
+        searched for.
+    band_keys : dict of str to dict
+        Primary key of ``LFPBandV2`` for each band, by the name of its
+        parameters.
+    computed : frozenset of str
+        Stages that were computed by this call: ``LFP``, ``Artifacts`` or the
+        name of a band. The others were reused.
     references : dict of int to int or None
         Electrodes of the bands and the reference of each.
-    problems : list of str
-        What would stop the run, each with its fix.
+    made_band_electrode_group : bool
+        Whether this call made the band electrode group.
     warnings : list of str
-        What would not stop it but may be a mistake.
-    stages : list of StageCheck
-        The stages that could be worked out.
+        What to look at before using the results, as found by this call.
     """
 
     lfp_key: dict
-    artifact_params: str | None
-    bands: list[str]
-    band_electrode_group_name: str | None = None
-    makes_band_electrode_group: bool = False
+    lfp_merge_id: UUID
+    artifact_key: dict | None = None
+    band_keys: dict[str, dict] = field(default_factory=dict)
+    computed: frozenset[str] = frozenset()
     references: dict[int, int | None] = field(default_factory=dict)
-    problems: list[str] = field(default_factory=list)
+    made_band_electrode_group: bool = False
     warnings: list[str] = field(default_factory=list)
-    stages: list[StageCheck] = field(default_factory=list)
 
-    def __bool__(self) -> bool:
-        return not self.problems
+    def lfp(self) -> LFPV2:
+        """Return ``LFPV2`` restricted to the LFP of this run."""
+        return LFPV2 & self.lfp_key
 
-    def summary(self) -> str:
-        """Say what a run would do, or what to fix first."""
-        rows = [
-            (
-                s.stage,
-                "stored" if s.is_stored else "to make",
-                s.params_name if s.stage != s.params_name else "",
-                "" if s.sampling_rate is None else f"{s.sampling_rate:.2f} Hz",
-                "" if s.margin_s is None else f"margin {s.margin_s:.3g} s",
-            )
-            for s in self.stages
-        ]
-        lines = [_title("LFP v2 check", self.lfp_key), *_align(rows)]
-        if self.references:
-            lines.append(
-                _band_electrodes_line(
-                    self.band_electrode_group_name,
-                    self.makes_band_electrode_group,
-                    self.references,
-                )
-            )
-        lines += _bullets("Warnings", self.warnings)
-        if self.problems:
-            lines += _bullets("Fix before running", self.problems)
-        else:
-            lines.append("  Ready to run")
-        return "\n".join(lines)
+    def band(self, name: str) -> LFPBandV2:
+        """Return ``LFPBandV2`` restricted to one band of this run.
 
-
-class _Problems(list):
-    """Messages of the checks that failed, each starting with its stage."""
-
-    def attempt(self, stage: str, check: Callable, *args) -> Any:
-        """Run a check, and keep its message if it fails.
+        Parameters
+        ----------
+        name : str
+            Name of its parameters, such as ``"theta_5_11"``.
 
         Returns
         -------
-        Any
-            What the check returned, or None if it failed.
+        LFPBandV2
         """
-        try:
-            return check(*args)
-        except ValueError as err:
-            self.append(f"{stage}: {err}")
-            return None
+        for stored_name, key in self.band_keys.items():
+            if is_same_name(stored_name, name):
+                return LFPBandV2 & key
+        raise ValueError(
+            f"This run has no band '{name}'. It has {list(self.band_keys)}"
+        )
+
+    def _count_reference_artifacts(self) -> dict[int, int]:
+        """Count the artifacts of each reference that the LFP as a whole lacks.
+
+        One that is in both can last a little longer on the reference, so what
+        counts is its middle.
+        """
+        if not self.band_keys:
+            return {}
+        found = fetch_artifact_times(self.artifact_key)
+        counts = {}
+        for reference in sorted(set(self.references.values()) - {None}):
+            middles = found.by_electrode[reference].mean(axis=1)
+            is_in_group = samples_in_intervals(middles, found.group)
+            counts[reference] = int(np.sum(~is_in_group))
+        return {electrode: n for electrode, n in counts.items() if n}
+
+    def summary(self) -> str:
+        """Say what was made or reused, how much is valid and what to check.
+
+        Shares are of all the time that was requested, including any that the
+        recording does not cover.
+        """
+        target = fetch_times(
+            self.lfp_key["nwb_file_name"],
+            self.lfp_key["target_interval_list_name"],
+        )
+        requested_s = _duration(target.times)
+
+        def row(stage, params_name, table, *details):
+            share = _duration(fetch_valid_times(table.fetch1())) / requested_s
+            return (
+                stage,
+                "computed" if stage in self.computed else "reused",
+                *details,
+                f"valid {share:.1%} of {requested_s:.1f} s",
+                params_name,
+            )
+
+        lfp = self.lfp()
+        rate = lfp.fetch1("lfp_sampling_rate")
+        rows = [
+            row("LFP", self.lfp_key["lfp_params_name"], lfp, f"{rate:.2f} Hz")
+        ]
+        if self.artifact_key:
+            detection = LFPArtifactDetection & self.artifact_key
+            found = "not searched"
+            if _searches(self.artifact_key):
+                found = f"{len(detection.fetch1('artifact_times'))} found"
+            params_name = self.artifact_key["lfp_artifact_params_name"]
+            rows.append(row("Artifacts", params_name, detection, found))
+        for name in self.band_keys:
+            band = self.band(name)
+            rate, margin_s = band.fetch1(
+                "lfp_band_sampling_rate", "edge_margin_s"
+            )
+            rows.append(
+                row(name, f"margin {margin_s:.3g} s", band, f"{rate:.2f} Hz")
+            )
+
+        lines = [_title("LFP v2", self.lfp_key), *_align(rows)]
+        electrodes = fetch_group_electrodes(self.lfp_key)
+        lines.append(f"  LFP electrodes: {_ranges(electrodes)}")
+        if self.band_keys:
+            band_key = next(iter(self.band_keys.values()))
+            lines.append(
+                _band_electrodes_line(
+                    band_key["lfp_band_electrode_group_name"],
+                    self.made_band_electrode_group,
+                    self.references,
+                )
+            )
+        if removed := self._count_reference_artifacts():
+            lines.append(
+                f"  Artifacts on reference {_counts(removed)} were also removed "
+                "from the bands"
+            )
+        lines.append(f"  LFP merge id: {self.lfp_merge_id}")
+
+        lines += _bullets("Warnings", self.warnings)
+        if self.band_keys:
+            lines.append(
+                "  These bands cannot be used for ripple detection yet"
+            )
+        return "\n".join(lines)
+
+
+_NOT_CHECKED = (
+    "artifacts were not searched for, so valid times may contain some. Choose "
+    "artifact_params, such as 'mad_default', to leave them out"
+)
+
+
+@contextmanager
+def _stage(name: str, kept: list[str]) -> Iterator[None]:
+    """Name the stage in any error, and note it as kept if there is none."""
+    try:
+        yield
+    except Exception as err:
+        raise RuntimeError(
+            f"run_lfp_v2 failed at the stage '{name}': {err}\n"
+            f"Finished stages were kept: {', '.join(kept) or 'none'}. If the "
+            "settings are the reason, change them. Otherwise repeat the same "
+            "call after a fix, to go on from there"
+        ) from err
+    kept.append(name)
+
+
+def _artifact_key(lfp_key: dict, merge_id: UUID, params_name: str) -> dict:
+    """Primary key of ``LFPArtifactDetection``."""
+    return {
+        "nwb_file_name": lfp_key["nwb_file_name"],
+        "lfp_merge_id": merge_id,
+        "lfp_artifact_params_name": params_name,
+    }
+
+
+def _band_key(
+    artifact_key: dict, lfp_key: dict, group_name: str, params_name: str
+) -> dict:
+    """Primary key of ``LFPBandV2``, for the times of the LFP."""
+    return {
+        **artifact_key,
+        "lfp_electrode_group_name": lfp_key["lfp_electrode_group_name"],
+        "lfp_band_electrode_group_name": group_name,
+        "lfp_band_params_name": params_name,
+        "target_interval_list_name": lfp_key["target_interval_list_name"],
+    }
+
+
+def _count_artifacts_left(
+    artifact_key: dict | None,
+    band_keys: Mapping[str, dict],
+    electrodes: Iterable[int],
+) -> dict[int, int]:
+    """Count the artifacts of each electrode that reach valid band times.
+
+    The valid times leave out the artifacts that were removed, so what is left
+    was only on too few signal electrodes.
+    """
+    if not band_keys:
+        return {}
+    valid = [
+        fetch_valid_times((LFPBandV2 & key).fetch1())
+        for key in band_keys.values()
+    ]
+    found = fetch_artifact_times(artifact_key).by_electrode
+    left = {
+        electrode: int(
+            np.any(
+                [_overlaps(found[electrode], v) for v in valid], axis=0
+            ).sum()
+        )
+        for electrode in electrodes
+    }
+    return {electrode: n for electrode, n in left.items() if n}
+
+
+def _searches(artifact_key: dict) -> bool:
+    """Whether these artifact parameters search for anything."""
+    name = artifact_key["lfp_artifact_params_name"]
+    return fetch_params(LFPArtifactParams, name)["algorithm"] != "none"
+
+
+# --------------------------------- Preflight ---------------------------------
 
 
 def preflight_lfp_v2(
@@ -478,6 +748,116 @@ band_electrode_group_name
     )
 
 
+@dataclass(frozen=True)
+class LFPPreflight:
+    """Result of ``preflight_lfp_v2``. True if the run can start.
+
+    Parameters
+    ----------
+    lfp_key : dict
+        Primary key of the LFP.
+    artifact_params, bands
+        As given to ``preflight_lfp_v2``. These and the names in ``lfp_key``
+        are spelled as they are stored.
+    band_electrode_group_name : str or None
+        Band electrode group that would be used. None without bands.
+    makes_band_electrode_group : bool
+        Whether that group would be new.
+    references : dict of int to int or None
+        Electrodes of the bands and the reference of each.
+    problems : list of str
+        What would stop the run, each with its fix.
+    warnings : list of str
+        What would not stop it but may be a mistake.
+    stages : list of StageCheck
+        The stages that could be worked out.
+    """
+
+    lfp_key: dict
+    artifact_params: str | None
+    bands: list[str]
+    band_electrode_group_name: str | None = None
+    makes_band_electrode_group: bool = False
+    references: dict[int, int | None] = field(default_factory=dict)
+    problems: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    stages: list[StageCheck] = field(default_factory=list)
+
+    def __bool__(self) -> bool:
+        return not self.problems
+
+    def summary(self) -> str:
+        """Say what a run would do, or what to fix first."""
+        rows = [
+            (
+                s.stage,
+                "stored" if s.is_stored else "to make",
+                s.params_name if s.stage != s.params_name else "",
+                "" if s.sampling_rate is None else f"{s.sampling_rate:.2f} Hz",
+                "" if s.margin_s is None else f"margin {s.margin_s:.3g} s",
+            )
+            for s in self.stages
+        ]
+        lines = [_title("LFP v2 check", self.lfp_key), *_align(rows)]
+        if self.references:
+            lines.append(
+                _band_electrodes_line(
+                    self.band_electrode_group_name,
+                    self.makes_band_electrode_group,
+                    self.references,
+                )
+            )
+        lines += _bullets("Warnings", self.warnings)
+        if self.problems:
+            lines += _bullets("Fix before running", self.problems)
+        else:
+            lines.append("  Ready to run")
+        return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class StageCheck:
+    """What a run would do in one stage.
+
+    Parameters
+    ----------
+    stage : str
+        ``LFP``, ``Artifacts`` or the name of the band parameters.
+    params_name : str
+        Name of its parameters.
+    is_stored : bool
+        Whether the result already exists and would be reused.
+    sampling_rate : float, optional
+        True output rate in Hz.
+    margin_s : float, optional
+        Time beside a gap, artifact or end that is not valid, in seconds.
+    """
+
+    stage: str
+    params_name: str
+    is_stored: bool
+    sampling_rate: float | None = None
+    margin_s: float | None = None
+
+
+class _Problems(list):
+    """Messages of the checks that failed, each starting with its stage."""
+
+    def attempt(self, stage: str, check: Callable, *args) -> Any:
+        """Run a check, and keep its message if it fails.
+
+        Returns
+        -------
+        Any
+            What the check returned, or None if it failed.
+        """
+        try:
+            return check(*args)
+        except ValueError as err:
+            self.append(f"{stage}: {err}")
+            return None
+
+
 def _shipped_names(table) -> list[str]:
     """Names of the parameters that ``initialize_lfp_v2_defaults`` inserts."""
     return [row[0] for row in table._default_rows]
@@ -663,386 +1043,6 @@ def _choose_band_group(
     return name, wanted, name not in stored
 
 
-# ------------------------------------ Run ------------------------------------
-
-
-def run_lfp_v2(
-    nwb_file_name: str,
-    lfp_electrode_group_name: str,
-    target_interval_list_name: str,
-    lfp_params: str = "lowpass_400_1khz",
-    artifact_params: str | None = None,
-    bands: Sequence[str] | str | None = None,
-    band_electrodes: Sequence[int] | None = None,
-    references: Mapping[int, int] | None = None,
-    band_electrode_group_name: str | None = None,
-) -> LFPRun:
-    """Make an LFP, find its artifacts and filter it to bands.
-
-    Runs ``preflight_lfp_v2``, then inserts the selection of each stage and
-    populates it. Results that already exist are reused, so the same call
-    gives the same ids and adds no rows. What to look at before using the
-    results is logged as warnings.
-
-    Parameters
-    ----------
-    nwb_file_name : str
-        Session, as named in ``Session``.
-    lfp_electrode_group_name : str
-        Electrodes of the LFP. The group must exist: see
-        ``describe_lfp_electrodes`` and
-        ``LFPElectrodeGroup.create_lfp_electrode_group``.
-    target_interval_list_name : str
-        Times to keep, for the LFP and the bands. A band loses its edge margin
-        at each end of the LFP, so choose a longer interval than you need.
-    lfp_params : str, optional
-        Name in ``LFPParams``.
-    artifact_params : str, optional
-        Name in ``LFPArtifactParams``. Needed for bands; ``"none"`` keeps the
-        artifacts.
-    bands : sequence of str, optional
-        Names in ``LFPBandParams``. By default only the LFP is made.
-    band_electrodes : sequence of int, optional
-        Electrodes to filter to bands. By default all in the group.
-    references : mapping of int to int, optional
-        Electrode to subtract from each band electrode. Those left out are not
-        referenced.
-    band_electrode_group_name : str, optional
-        Name of the ``LFPBandElectrodeGroup``. On its own it uses that stored
-        group. With ``band_electrodes`` or ``references`` it names the group
-        they make. By default a group with the same electrodes and references
-        is reused, or else ``electrodes_1``, ``electrodes_2``, ... is made.
-
-    Returns
-    -------
-    LFPRun
-        Keys of the results. ``summary()`` says what was made and what to
-        look at, ``lfp()`` gives the LFP and ``band(name)`` a band.
-
-    Raises
-    ------
-    ValueError
-        If the preflight found problems. Nothing was inserted.
-    RuntimeError
-        If a stage failed. The message names it and what was kept. If this
-        call inserted the selection of that stage, it is deleted again.
-    """
-    report = preflight_lfp_v2(
-        nwb_file_name,
-        lfp_electrode_group_name,
-        target_interval_list_name,
-        lfp_params=lfp_params,
-        artifact_params=artifact_params,
-        bands=bands,
-        band_electrodes=band_electrodes,
-        references=references,
-        band_electrode_group_name=band_electrode_group_name,
-    )
-    if not report:
-        raise ValueError(report.summary())
-
-    kept, computed = [], set()
-
-    def make(stage, selection, table, key) -> dict:
-        is_new = not selection & key
-        key = selection.insert_selection(key)
-        if table & key:
-            return key
-        try:
-            table.populate(key)
-        except Exception:
-            # Or a later populate of the whole table would stop here too.
-            if is_new:
-                (selection & key).delete_quick()
-            raise
-        computed.add(stage)
-        return key
-
-    lfp_key = report.lfp_key
-    with _stage("LFP", kept):
-        make("LFP", LFPSelection, LFPV2, lfp_key)
-        # Someone may have deleted the entry and kept the LFP.
-        if not LFPOutput.LFPV2 & lfp_key:
-            LFPOutput.insert1(lfp_key, part_name="LFPV2")
-        lfp_merge_id = (LFPOutput.LFPV2 & lfp_key).fetch1("merge_id")
-
-    artifact_key, band_keys = None, {}
-    if artifact_params is not None:
-        artifact_key = _artifact_key(
-            lfp_key, lfp_merge_id, report.artifact_params
-        )
-        with _stage("Artifacts", kept):
-            artifact_key = make(
-                "Artifacts",
-                LFPArtifactSelection,
-                LFPArtifactDetection,
-                artifact_key,
-            )
-
-    if report.bands:
-        with _stage("Band electrodes", kept):
-            LFPBandElectrodeGroup.create_group(
-                lfp_key["nwb_file_name"],
-                lfp_key["lfp_electrode_group_name"],
-                report.band_electrode_group_name,
-                list(report.references),
-                report.references,
-            )
-    for band in report.bands:
-        band_key = _band_key(
-            artifact_key, lfp_key, report.band_electrode_group_name, band
-        )
-        with _stage(band, kept):
-            band_keys[band] = make(band, LFPBandSelection, LFPBandV2, band_key)
-
-    warnings = list(report.warnings)
-    if left := _count_artifacts_left(
-        artifact_key, band_keys, report.references
-    ):
-        warnings.append(
-            "some electrodes have artifacts of their own that were not "
-            "removed from the bands, because too few other electrodes had "
-            f"them. Electrode (number of artifacts): {_counts(left)}. "
-            "Look at some with plot_example, because large sharp waves and "
-            "dentate spikes can be among them. Leave out the electrodes "
-            "with real artifacts"
-        )
-    for warning in warnings:
-        logger.warning(f"run_lfp_v2: {warning}")
-    return LFPRun(
-        lfp_key=lfp_key,
-        lfp_merge_id=lfp_merge_id,
-        artifact_key=artifact_key,
-        band_keys=band_keys,
-        computed=frozenset(computed),
-        references=report.references,
-        made_band_electrode_group=report.makes_band_electrode_group,
-        warnings=warnings,
-    )
-
-
-def _count_artifacts_left(
-    artifact_key: dict | None,
-    band_keys: Mapping[str, dict],
-    electrodes: Iterable[int],
-) -> dict[int, int]:
-    """Count the artifacts of each electrode that reach valid band times.
-
-    The valid times leave out the artifacts that were removed, so what is left
-    was only on too few signal electrodes.
-    """
-    if not band_keys:
-        return {}
-    valid = [
-        fetch_valid_times((LFPBandV2 & key).fetch1())
-        for key in band_keys.values()
-    ]
-    found = fetch_artifact_times(artifact_key).by_electrode
-    left = {
-        electrode: int(
-            np.any(
-                [_overlaps(found[electrode], v) for v in valid], axis=0
-            ).sum()
-        )
-        for electrode in electrodes
-    }
-    return {electrode: n for electrode, n in left.items() if n}
-
-
-@contextmanager
-def _stage(name: str, kept: list[str]) -> Iterator[None]:
-    """Name the stage in any error, and note it as kept if there is none."""
-    try:
-        yield
-    except Exception as err:
-        raise RuntimeError(
-            f"run_lfp_v2 failed at the stage '{name}': {err}\n"
-            f"Finished stages were kept: {', '.join(kept) or 'none'}. If the "
-            "settings are the reason, change them. Otherwise repeat the same "
-            "call after a fix, to go on from there"
-        ) from err
-    kept.append(name)
-
-
-def _artifact_key(lfp_key: dict, merge_id: UUID, params_name: str) -> dict:
-    """Primary key of ``LFPArtifactDetection``."""
-    return {
-        "nwb_file_name": lfp_key["nwb_file_name"],
-        "lfp_merge_id": merge_id,
-        "lfp_artifact_params_name": params_name,
-    }
-
-
-def _band_key(
-    artifact_key: dict, lfp_key: dict, group_name: str, params_name: str
-) -> dict:
-    """Primary key of ``LFPBandV2``, for the times of the LFP."""
-    return {
-        **artifact_key,
-        "lfp_electrode_group_name": lfp_key["lfp_electrode_group_name"],
-        "lfp_band_electrode_group_name": group_name,
-        "lfp_band_params_name": params_name,
-        "target_interval_list_name": lfp_key["target_interval_list_name"],
-    }
-
-
-@dataclass(frozen=True)
-class LFPRun:
-    """What ``run_lfp_v2`` made or reused.
-
-    Parameters
-    ----------
-    lfp_key : dict
-        Primary key of ``LFPV2``.
-    lfp_merge_id : UUID
-        ``merge_id`` of the LFP in ``LFPOutput``.
-    artifact_key : dict or None
-        Primary key of ``LFPArtifactDetection``. None if no artifacts were
-        searched for.
-    band_keys : dict of str to dict
-        Primary key of ``LFPBandV2`` for each band, by the name of its
-        parameters.
-    computed : frozenset of str
-        Stages that were computed by this call: ``LFP``, ``Artifacts`` or the
-        name of a band. The others were reused.
-    references : dict of int to int or None
-        Electrodes of the bands and the reference of each.
-    made_band_electrode_group : bool
-        Whether this call made the band electrode group.
-    warnings : list of str
-        What to look at before using the results, as found by this call.
-    """
-
-    lfp_key: dict
-    lfp_merge_id: UUID
-    artifact_key: dict | None = None
-    band_keys: dict[str, dict] = field(default_factory=dict)
-    computed: frozenset[str] = frozenset()
-    references: dict[int, int | None] = field(default_factory=dict)
-    made_band_electrode_group: bool = False
-    warnings: list[str] = field(default_factory=list)
-
-    def lfp(self) -> LFPV2:
-        """Return ``LFPV2`` restricted to the LFP of this run."""
-        return LFPV2 & self.lfp_key
-
-    def band(self, name: str) -> LFPBandV2:
-        """Return ``LFPBandV2`` restricted to one band of this run.
-
-        Parameters
-        ----------
-        name : str
-            Name of its parameters, such as ``"theta_5_11"``.
-
-        Returns
-        -------
-        LFPBandV2
-        """
-        for stored_name, key in self.band_keys.items():
-            if is_same_name(stored_name, name):
-                return LFPBandV2 & key
-        raise ValueError(
-            f"This run has no band '{name}'. It has {list(self.band_keys)}"
-        )
-
-    def _count_reference_artifacts(self) -> dict[int, int]:
-        """Count the artifacts of each reference that the LFP as a whole lacks.
-
-        One that is in both can last a little longer on the reference, so what
-        counts is its middle.
-        """
-        if not self.band_keys:
-            return {}
-        found = fetch_artifact_times(self.artifact_key)
-        counts = {}
-        for reference in sorted(set(self.references.values()) - {None}):
-            middles = found.by_electrode[reference].mean(axis=1)
-            is_in_group = samples_in_intervals(middles, found.group)
-            counts[reference] = int(np.sum(~is_in_group))
-        return {electrode: n for electrode, n in counts.items() if n}
-
-    def summary(self) -> str:
-        """Say what was made or reused, how much is valid and what to check.
-
-        Shares are of all the time that was requested, including any that the
-        recording does not cover.
-        """
-        target = fetch_times(
-            self.lfp_key["nwb_file_name"],
-            self.lfp_key["target_interval_list_name"],
-        )
-        requested_s = _duration(target.times)
-
-        def row(stage, params_name, table, *details):
-            share = _duration(fetch_valid_times(table.fetch1())) / requested_s
-            return (
-                stage,
-                "computed" if stage in self.computed else "reused",
-                *details,
-                f"valid {share:.1%} of {requested_s:.1f} s",
-                params_name,
-            )
-
-        lfp = self.lfp()
-        rate = lfp.fetch1("lfp_sampling_rate")
-        rows = [
-            row("LFP", self.lfp_key["lfp_params_name"], lfp, f"{rate:.2f} Hz")
-        ]
-        if self.artifact_key:
-            detection = LFPArtifactDetection & self.artifact_key
-            found = "not searched"
-            if _searches(self.artifact_key):
-                found = f"{len(detection.fetch1('artifact_times'))} found"
-            params_name = self.artifact_key["lfp_artifact_params_name"]
-            rows.append(row("Artifacts", params_name, detection, found))
-        for name in self.band_keys:
-            band = self.band(name)
-            rate, margin_s = band.fetch1(
-                "lfp_band_sampling_rate", "edge_margin_s"
-            )
-            rows.append(
-                row(name, f"margin {margin_s:.3g} s", band, f"{rate:.2f} Hz")
-            )
-
-        lines = [_title("LFP v2", self.lfp_key), *_align(rows)]
-        electrodes = fetch_group_electrodes(self.lfp_key)
-        lines.append(f"  LFP electrodes: {_ranges(electrodes)}")
-        if self.band_keys:
-            band_key = next(iter(self.band_keys.values()))
-            lines.append(
-                _band_electrodes_line(
-                    band_key["lfp_band_electrode_group_name"],
-                    self.made_band_electrode_group,
-                    self.references,
-                )
-            )
-        if removed := self._count_reference_artifacts():
-            lines.append(
-                f"  Artifacts on reference {_counts(removed)} were also removed "
-                "from the bands"
-            )
-        lines.append(f"  LFP merge id: {self.lfp_merge_id}")
-
-        lines += _bullets("Warnings", self.warnings)
-        if self.band_keys:
-            lines.append(
-                "  These bands cannot be used for ripple detection yet"
-            )
-        return "\n".join(lines)
-
-
-_NOT_CHECKED = (
-    "artifacts were not searched for, so valid times may contain some. Choose "
-    "artifact_params, such as 'mad_default', to leave them out"
-)
-
-
-def _searches(artifact_key: dict) -> bool:
-    """Whether these artifact parameters search for anything."""
-    name = artifact_key["lfp_artifact_params_name"]
-    return fetch_params(LFPArtifactParams, name)["algorithm"] != "none"
-
-
 def _describe_missing(target: Interval, covered: np.ndarray) -> str | None:
     """Say how much of the target the recording does not cover, if any."""
     requested_s = _duration(target.times)
@@ -1069,11 +1069,6 @@ def _describe_bad(
 
 
 # ---------------------------------- Look up ----------------------------------
-
-
-def _look_up(table, restriction):
-    """Restrict a table without adding the rows to an export in progress."""
-    return table().restrict(restriction, log_export=False)
 
 
 def find_lfp_results(nwb_file_name: str) -> pd.DataFrame:
@@ -1221,6 +1216,11 @@ def describe_lfp_electrodes(nwb_file_name: str) -> pd.DataFrame:
     return electrodes.set_index("electrode_id")
 
 
+def _look_up(table, restriction):
+    """Restrict a table without adding the rows to an export in progress."""
+    return table().restrict(restriction, log_export=False)
+
+
 # ----------------------------------- Times -----------------------------------
 
 
@@ -1254,7 +1254,7 @@ def _overlaps(times: np.ndarray, others: np.ndarray) -> np.ndarray:
     return starts[following] <= times[:, 1]
 
 
-# ----------------------------------- Text ------------------------------------
+# ------------------------------------ Text -----------------------------------
 
 
 def _title(what: str, lfp_key: dict) -> str:
