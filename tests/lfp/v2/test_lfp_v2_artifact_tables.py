@@ -141,6 +141,20 @@ def test_read_lfp_of_each_source(stored_lfp, waves, make_lfp, source):
     assert np.all(np.abs(found.valid_times - [[50, 80]]) < 0.1)
 
 
+def test_lookup_does_not_read_the_whole_file(
+    stored_lfp, waves, make_lfp, monkeypatch
+):
+    import datajoint.external
+
+    merge_id, _ = make_lfp("LFPV2", waves.name, "read", waves.electrodes)
+    monkeypatch.setattr(
+        datajoint.external,
+        "uuid_from_file",
+        lambda *args, **kwargs: pytest.fail("checksum of the file"),
+    )
+    assert stored_lfp.fetch_stored_lfp(waves.name, merge_id)
+
+
 def test_unknown_lfp(stored_lfp, waves):
     with pytest.raises(ValueError, match="part_name='ImportedLFP'"):
         stored_lfp.fetch_stored_lfp(waves.name, uuid4())

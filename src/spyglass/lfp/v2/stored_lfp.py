@@ -159,8 +159,12 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
     if source == "ImportedLFP":
         file = {"path": Nwbfile.get_abs_path(nwb_file_name)}
     else:
+        # Without from_schema, each lookup reads the whole file for a checksum.
+        path = AnalysisNwbfile.get_abs_path(
+            row["analysis_file_name"], from_schema=True
+        )
         file = {
-            "path": AnalysisNwbfile.get_abs_path(row["analysis_file_name"]),
+            "path": path,
             "analysis_file_name": row["analysis_file_name"],
         }
     if source == "LFPV1":
