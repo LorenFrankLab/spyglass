@@ -15,7 +15,10 @@ from spyglass.common.common_interval import IntervalList
 from spyglass.common.common_nwbfile import AnalysisNwbfile, Nwbfile
 from spyglass.lfp.lfp_merge import LFPOutput
 from spyglass.lfp.v2.sources import MicrovoltSource, make_source
-from spyglass.lfp.v2.table_checks import check_electrode_group
+from spyglass.lfp.v2.table_checks import (
+    check_electrode_group,
+    leftover_entry_message,
+)
 from spyglass.lfp.v2.time_segments import (
     TimeSegments,
     find_segments,
@@ -137,12 +140,7 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
         )
     part = getattr(LFPOutput, source) & entry.fetch1("KEY")
     if not part:
-        # DataJoint leaves these when one delete reaches LFPs of two sources.
-        raise ValueError(
-            f"the {source} row of this lfp_merge_id was deleted. Delete the "
-            "entry too, with (LFPOutput & {'merge_id': lfp_merge_id})"
-            ".super_delete()"
-        )
+        raise ValueError(leftover_entry_message(source, lfp_merge_id))
     row = (LFPOutput().merge_get_parent_class(source) & part.fetch1()).fetch1()
     session_key = {"nwb_file_name": row["nwb_file_name"]}
     if row["nwb_file_name"] != nwb_file_name:

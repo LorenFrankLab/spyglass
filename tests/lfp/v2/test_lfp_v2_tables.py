@@ -7,6 +7,7 @@ of 0.195 uV with a 40 uV offset, so the right LFP is known without filtering.
 import subprocess
 import sys
 
+import datajoint as dj
 import numpy as np
 import pandas as pd
 import pytest
@@ -536,6 +537,47 @@ def test_delete_and_make_with_other_electrodes(
     merge_id = (lfp.LFPOutput.LFPV2 & key).fetch1("merge_id")
     merged = (lfp.LFPOutput & {"merge_id": merge_id}).fetch1_dataframe()
     np.testing.assert_array_equal(merged, df)
+
+
+def test_leftover_merge_entry_is_named(
+    tables, session, make_key, populate, lfp, firfilters_table, monkeypatch
+):
+    """Deleting a group shared with an LFPV1 leaves the entry of the LFPV2."""
+    firfilters_table.create_standard_filters()
+    key = make_key(session, "leftover", [4])
+    populate(key)
+    merge_id = (lfp.LFPOutput.LFPV2 & key).fetch1("merge_id")
+    v1_key = {k: v for k, v in key.items() if k != "lfp_params_name"}
+    v1_key.update(filter_name="LFP 0-400 Hz", filter_sampling_rate=30_000)
+    lfp.v1.LFPSelection.insert1(v1_key)
+    lfp.v1.LFPV1.populate(v1_key)
+
+    (tables.group & key).delete(safemode=False)
+    assert not lfp.LFPOutput.LFPV2 & key
+    assert lfp.LFPOutput & {"merge_id": merge_id}
+
+    make_key(session, "leftover", [4])
+    command = f"(LFPOutput & {{'merge_id': '{merge_id}'}}).super_delete()"
+    with pytest.raises(ValueError) as error:
+        tables.selection.insert_selection(key)
+    assert command in str(error.value)
+    assert not tables.selection & key
+
+    # A plain insert skips that check, so populate stops before it computes.
+    tables.selection.insert1(key)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            tables.lfp, "make_compute", lambda *args: pytest.fail("computed")
+        )
+        with pytest.raises(ValueError) as error:
+            tables.lfp.populate(key)
+    assert command in str(error.value)
+
+    with dj.config(safemode=False):
+        exec(command, {"LFPOutput": lfp.LFPOutput})
+    assert not lfp.LFPOutput & {"merge_id": merge_id}
+    assert len(populate(key)) == 1
+    assert (lfp.LFPOutput.LFPV2 & key).fetch1("merge_id") == merge_id
 
 
 def test_group_that_gained_an_electrode_is_refused(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import datajoint as dj
 import numpy as np
@@ -30,6 +30,7 @@ from spyglass.lfp.v2.table_checks import (
     check_electrode_group,
     check_key_fields,
     fetch_times,
+    leftover_entry_message,
     naming_row,
 )
 from spyglass.lfp.v2.time_segments import (
@@ -153,9 +154,12 @@ def _fetch_inputs(key: dict) -> list:
     Raises
     ------
     ValueError
-        If something is missing, or the target has no valid raw data.
+        If something is missing, if the target has no valid raw data, or if
+        ``LFPOutput`` still has the entry of a deleted LFP with this key.
     """
     session_key = {"nwb_file_name": key["nwb_file_name"]}
+
+    check_no_leftover_entry(key)
 
     raw = Raw & session_key
     if not raw:
@@ -207,6 +211,30 @@ def _fetch_inputs(key: dict) -> list:
         raw_times.times,
         requested.times,
     ]
+
+
+def check_no_leftover_entry(key: dict) -> None:
+    """Raise if ``LFPOutput`` has an entry for this key without its part.
+
+    It would block the registration, after the LFP was computed.
+
+    Parameters
+    ----------
+    key : dict
+        Primary key of ``LFPSelection``.
+
+    Raises
+    ------
+    ValueError
+        If there is such an entry. The message has the command to delete it.
+    """
+    from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
+
+    # As the merge table makes it from the key of the LFP.
+    merge_id = UUID(dj.hash.key_hash({**key, "source": "LFPV2"}))
+    entry = {"merge_id": merge_id}
+    if LFPOutput & entry and not LFPOutput.LFPV2 & entry:
+        raise ValueError(leftover_entry_message("LFPV2", merge_id))
 
 
 @schema

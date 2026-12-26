@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from uuid import UUID
 
 import datajoint as dj
 import numpy as np
@@ -226,6 +227,29 @@ def fetch_times(session_key: Mapping, interval_list_name: str) -> Interval:
             "empty. Choose one from IntervalList"
         )
     return times
+
+
+def leftover_entry_message(source: str, merge_id: UUID | str) -> str:
+    """Say how to delete an entry of ``LFPOutput`` whose LFP was deleted.
+
+    DataJoint leaves such entries when one delete reaches LFPs of two sources.
+
+    Parameters
+    ----------
+    source : str
+        Name of the part table that the entry belonged to.
+    merge_id : UUID or str
+        Its ``merge_id``.
+
+    Returns
+    -------
+    str
+    """
+    return (
+        f"the {source} row of this LFP was deleted, but its entry in LFPOutput "
+        "was left behind. Delete the entry, and anything still attached to it, "
+        f"with (LFPOutput & {{'merge_id': '{merge_id}'}}).super_delete()"
+    )
 
 
 def check_electrode_group(lfp_key: Mapping, lfp_series) -> None:
