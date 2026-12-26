@@ -17,24 +17,6 @@ RAW_TIMES = "raw data valid times"
 
 
 @pytest.fixture(scope="module")
-def add_target(tables):
-    """Store an interval list. Returns its name."""
-
-    def add(nwb_file_name, name, times):
-        tables.intervals.insert1(
-            {
-                "nwb_file_name": nwb_file_name,
-                "interval_list_name": name,
-                "valid_times": np.array(times, dtype=float),
-            },
-            skip_duplicates=True,
-        )
-        return name
-
-    return add
-
-
-@pytest.fixture(scope="module")
 def make_key(tables, make_lfp, detect_in):
     """Make everything a band needs. Returns the key of its selection."""
 
@@ -584,16 +566,6 @@ def test_bad_selections(tables, waves, make_key, make_lfp, add_target):
         with pytest.raises(ValueError, match=message):
             tables.band_selection.insert_selection({**key, **changes})
     assert len(tables.band_selection()) == n_rows
-
-
-@pytest.fixture(scope="module")
-def second_session(ingest_recording):
-    """Another recording with the same electrodes as ``waves``."""
-    times = np.arange(100_000) / 10_000
-    wave = 100 * np.sin(2 * np.pi * 8 * times)[:, None]
-    return ingest_recording(
-        "lfpv2second", wave * [1, 2, 3, 4], [2, 5, 9, 11], timestamps=times
-    )
 
 
 def test_group_of_another_session_is_refused(

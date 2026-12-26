@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from uuid import uuid4
 
 import datajoint as dj
@@ -28,6 +28,7 @@ from spyglass.lfp.v2.filtering import (
 )
 from spyglass.lfp.v2.lfp import add_empty_series
 from spyglass.lfp.v2.lfp_artifact import LFPArtifactDetection
+from spyglass.lfp.v2.plotting import plot_band_window, plot_filter_response
 from spyglass.lfp.v2.sources import make_band_source, series_electrode_ids
 from spyglass.lfp.v2.stored_lfp import StoredLFP, fetch_stored_lfp
 from spyglass.lfp.v2.table_checks import (
@@ -358,7 +359,7 @@ class LFPBandParams(FixedRowsMixin, SpyglassMixin, dj.Lookup):
             }
         except (TypeError, ValueError) as err:
             raise ValueError(f"each value must be a number, not {row}") from err
-        check_filter_edges([values[column] for column in _EDGE_COLUMNS])
+        check_filter_edges(band_edges(values))
         rate = values["target_sampling_rate"]
         if rate is not None and not 0 < rate < np.inf:
             raise ValueError(
@@ -367,6 +368,30 @@ class LFPBandParams(FixedRowsMixin, SpyglassMixin, dj.Lookup):
         if not 0 <= values["min_segment_s"] < np.inf:
             raise ValueError("min_segment_s must be 0 or more seconds")
         return {"lfp_band_params_name": name, **values}
+
+    def plot_response(self, sampling_rate: float = 1000.0):
+        """Draw what the filter of one row keeps and how far it reaches.
+
+        Parameters
+        ----------
+        sampling_rate : float, optional
+            Rate of the LFP, in Hz.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            Gain by frequency, and coefficients by time with the edge margin.
+        """
+        self.ensure_single_entry()
+        row = self.fetch1()
+        return plot_filter_response(
+            band_edges(row), sampling_rate, row["lfp_band_params_name"]
+        )
+
+
+def band_edges(params: Mapping) -> list[float]:
+    """Frequencies of a row of ``LFPBandParams``, as ``design_filter`` needs."""
+    return [params[column] for column in _EDGE_COLUMNS]
 
 
 @schema
@@ -608,7 +633,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             stored_lfp.open() as (lfp, timestamps, segments),
         ):
             # 1. Design the bandpass filter for the true rate of the LFP.
-            edges_hz = [params[column] for column in _EDGE_COLUMNS]
+            edges_hz = band_edges(params)
             decimation, band_rate = plan_decimation(
                 segments.sampling_rate, params["target_sampling_rate"], edges_hz
             )
@@ -820,6 +845,106 @@ edge_margin_s, valid_times, segment_times
             electrode_list,
         )
 
+    def plot_example(
+        self,
+        electrode: int | None = None,
+        start: float | None = None,
+        duration_s: float | None = None,
+    ):
+        """Draw a short stretch of one row under the LFP it was made from.
+
+        Parameters
+        ----------
+        electrode : int, optional
+            Electrode of the band. By default the first.
+        start : float, optional
+            Time of the first sample, in seconds. By default the first removed
+            artifact beside valid times is in the middle, or the plot starts
+            with the valid times if there is none.
+        duration_s : float, optional
+            By default 2 s, or four edge margins if that is longer.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            The LFP minus its reference above, and the band below. Artifacts
+            that were removed are shaded, and so are the other times that are
+            not valid.
+
+        Raises
+        ------
+        ValueError
+            If the electrode is not in the band, or there are no samples in the
+            chosen time.
+        """
+        self.ensure_single_entry()
+        row = self.fetch1()
+        references = LFPBandElectrodeGroup.fetch_references(row)
+        if electrode is None:
+            electrode = next(iter(references))
+        if electrode not in references:
+            raise ValueError(
+                f"Electrode {electrode} is not in this band, which has "
+                f"{list(references)}"
+            )
+        reference = references[electrode]
+        removed = fetch_artifact_times(row, references.values())
+        artifact_times = np.vstack(
+            [removed.group, *removed.by_electrode.values()]
+        )
+        valid_times, _ = _fetch_valid_and_target_times(row)
+
+        if duration_s is None:
+            duration_s = max(2.0, 4 * row["edge_margin_s"])
+        if start is None:
+            # Valid times start a margin and one sample after an artifact.
+            reach = 1.5 * row["edge_margin_s"]
+            beside = [
+                (a + b) / 2
+                for a, b in artifact_times[np.argsort(artifact_times[:, 0])]
+                if np.any(
+                    (valid_times[:, 0] <= b + reach)
+                    & (valid_times[:, 1] >= a - reach)
+                )
+            ]
+            start = beside[0] - duration_s / 2 if beside else valid_times[0, 0]
+        window = np.array([[start, start + duration_s]])
+
+        try:
+            series = self.fetch_nwb()[0]["lfp_band"]
+            band_times = series.timestamps[:]
+            ((a, b),) = times_to_bounds(band_times, window)
+            if a == b:
+                raise ValueError(
+                    f"The band has no samples from {start} to "
+                    f"{start + duration_s} s. It runs from {band_times[0]} to "
+                    f"{band_times[-1]} s"
+                )
+            band_times = band_times[a:b]
+            column = list(series_electrode_ids(series)).index(electrode)
+            band = series.data[a:b, column]
+        finally:
+            self.close_nwb()
+
+        needed = [electrode] if reference is None else [electrode, reference]
+        stored_lfp = fetch_stored_lfp(row["nwb_file_name"], row["lfp_merge_id"])
+        with stored_lfp.open() as (source, lfp_times, _):
+            ((a, b),) = times_to_bounds(lfp_times, window)
+            lfp_times = lfp_times[a:b]
+            lfp = source.select(needed).read(a, b)
+
+        minus = "" if reference is None else f" minus electrode {reference}"
+        return plot_band_window(
+            lfp_times,
+            lfp[:, 0] if reference is None else lfp[:, 0] - lfp[:, 1],
+            band_times,
+            band,
+            artifact_times,
+            valid_times,
+            f"LFP, electrode {electrode}{minus}",
+            f"{row['lfp_band_params_name']}, electrode {electrode}{minus}",
+        )
+
     def _fetch_frame(
         self,
         compute: Callable[[np.ndarray, np.ndarray, int], np.ndarray],
@@ -868,19 +993,7 @@ edge_margin_s, valid_times, segment_times
         finally:
             self.close_nwb()
 
-        valid_times, target_times = (
-            (
-                IntervalList
-                & {
-                    "nwb_file_name": row["nwb_file_name"],
-                    "interval_list_name": name,
-                }
-            ).fetch1("valid_times")
-            for name in (
-                row["interval_list_name"],
-                row["target_interval_list_name"],
-            )
-        )
+        valid_times, target_times = _fetch_valid_and_target_times(row)
         margin = _margin_in_output(
             row["edge_margin_s"] * row["lfp_band_sampling_rate"]
         )
@@ -906,6 +1019,18 @@ edge_margin_s, valid_times, segment_times
         # frames.
         frame.attrs["valid_times"] = np.asarray(valid_times).tolist()
         return frame
+
+
+def _fetch_valid_and_target_times(row: Mapping) -> Iterator[np.ndarray]:
+    """Valid times and target times of a row, each shape (n, 2), in seconds."""
+    for column in ("interval_list_name", "target_interval_list_name"):
+        yield (
+            IntervalList
+            & {
+                "nwb_file_name": row["nwb_file_name"],
+                "interval_list_name": row[column],
+            }
+        ).fetch1("valid_times")
 
 
 def _margin_in_output(margin: float, decimation: int = 1) -> int:

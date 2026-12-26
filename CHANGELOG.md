@@ -186,6 +186,9 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
         a reference electrode, are left out of the valid times, and phase is
         right up to the edges of the requested interval. These bands cannot be
         used for ripple detection yet
+    - Add `plot_response` to `LFPParams` and `LFPBandParams`, which draws a
+        filter and its edge margin, and `LFPBandV2.plot_example`, which draws a
+        band under its LFP with the artifacts and margins shaded
 
 - Position
 

@@ -25,6 +25,7 @@ from spyglass.lfp.v2.filtering import (
     filter_and_decimate,
     plan_decimation,
 )
+from spyglass.lfp.v2.plotting import plot_filter_response
 from spyglass.lfp.v2.sources import make_source, series_electrode_ids
 from spyglass.lfp.v2.table_checks import (
     FixedRowsMixin,
@@ -90,6 +91,27 @@ class LFPParams(FixedRowsMixin, SpyglassMixin, dj.Lookup):
         if not 0 <= values["min_segment_s"] < np.inf:
             raise ValueError("min_segment_s must be 0 or more seconds")
         return {"lfp_params_name": name, **values}
+
+    def plot_response(self, sampling_rate: float = 30_000.0):
+        """Draw what the filter of one row keeps and how far it reaches.
+
+        Parameters
+        ----------
+        sampling_rate : float, optional
+            Rate of the raw data, in Hz.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            Gain by frequency, and coefficients by time with the edge margin.
+        """
+        self.ensure_single_entry()
+        row = self.fetch1()
+        return plot_filter_response(
+            (row["pass_hz"], row["stop_hz"]),
+            sampling_rate,
+            row["lfp_params_name"],
+        )
 
 
 @schema
