@@ -159,7 +159,8 @@ def check_raw_valid_times(timestamps, raw_valid_times: np.ndarray) -> None:
 
     ``Raw`` writes ``[[0, duration]]`` for a file that stores a rate, even when
     the recording starts at another time. Intervals chosen from those valid
-    times would select the wrong samples.
+    times would select the wrong samples. Valid times that were shortened
+    afterwards are accepted if they lie inside the recording.
 
     Parameters
     ----------
@@ -171,18 +172,28 @@ def check_raw_valid_times(timestamps, raw_valid_times: np.ndarray) -> None:
     Raises
     ------
     ValueError
-        If the file stores a rate and the valid times start elsewhere.
+        If the file stores a rate and the valid times fit a recording that
+        starts at 0 s, but not this one.
     """
     if not isinstance(timestamps, RegularTimestamps):
         return
     start = timestamps.starting_time
     step = 1 / timestamps.sampling_rate
-    found = np.min(raw_valid_times)
-    if abs(found - start) > step:
-        stop = start + len(timestamps) * step
+    duration = len(timestamps) * step
+    first, last = np.min(raw_valid_times), np.max(raw_valid_times)
+
+    def fits(recording_start: float) -> bool:
+        return (
+            first >= recording_start - step
+            and last <= recording_start + duration + step
+        )
+
+    if fits(0) and not fits(start):
+        stop = start + duration
         raise ValueError(
-            f"The raw series starts at {start} s, but its valid times start "
-            f"at {found} s because the starting_time of the file was ignored. "
+            f"The raw series runs from {start} to {stop} s, but its valid "
+            f"times run from {first} to {last} s because the starting_time of "
+            "the file was ignored. "
             "Set the valid_times of the 'raw data valid times' interval list "
             f"to [[{start}, {stop}]], and shift any interval made from it by "
             f"{start} s."

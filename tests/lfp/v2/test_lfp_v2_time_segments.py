@@ -109,11 +109,22 @@ def test_ignored_starting_time_is_refused(v2):
     check = v2.segments.check_raw_valid_times
     with pytest.raises(ValueError, match=r"\[\[5.0, 15.0\]\]"):
         check(regular(10_000, 1000.0, 5.0), np.array([[0, 10]]))
-    with pytest.raises(ValueError, match="starts at -5.0 s"):
+    with pytest.raises(ValueError, match="runs from -5.0 to 5.0 s"):
         check(regular(10_000, 1000.0, -5.0), np.array([[0, 10]]))
+    with pytest.raises(ValueError, match="starting_time"):
+        # Shortened, but still counted from zero.
+        check(regular(10_000, 1000.0, 50.0), np.array([[2, 3], [4, 8]]))
     check(regular(10_000, 1000.0, 5.0), np.array([[5, 15]]))
     check(regular(10_000, 1000.0, 0.0), np.array([[0, 10]]))
     check(5 + np.arange(10_000) / 1000, np.array([[0, 10]]))
+
+
+@pytest.mark.parametrize("start", [-5.0, 0.0, 5.0, 50.0])
+def test_shortened_valid_times_are_accepted(v2, start):
+    """Someone left out a noisy start, a noisy end and a middle part."""
+    times = v2.segments.RegularTimestamps(10_000, 1000.0, start)
+    shortened = start + np.array([[1.5, 4.0], [6.0, 9.5]])
+    v2.segments.check_raw_valid_times(times, shortened)
 
 
 def test_output_grid_starts_at_the_segment(v2, make_segments):
