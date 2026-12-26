@@ -328,28 +328,12 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
     ) -> list:
         """Filter the LFP and write the band to an analysis file.
 
-        Parameters
-        ----------
-        key : dict
-            Primary key of ``LFPBandSelection``.
-        params, stored_lfp, references, removed_times, target_times
-            From ``_fetch_inputs``.
-
-        Returns
-        -------
-        analysis_file_name : str
-        lfp_band_object_id : str
-        lfp_band_sampling_rate : float
-        edge_margin_s : float
-        valid_times : np.ndarray, shape (n_valid, 2)
-        segment_times : np.ndarray, shape (n_pieces, 2)
-        target_times : np.ndarray, shape (n_targets, 2)
+        Takes what ``_fetch_inputs`` returns.
         """
         with (
             naming_row("LFPBandSelection", key),
             stored_lfp.open() as (lfp, timestamps, segments),
         ):
-            # 1. Design the bandpass filter for the true rate of the LFP.
             bandpass = plan_filter(
                 band_edges(params),
                 segments.sampling_rate,
@@ -357,7 +341,6 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             )
             margin, decimation = bandpass.margin_samples, bandpass.decimation
 
-            # 2. Subtract the references, then bridge the artifacts.
             artifact_bounds = band_artifact_bounds(
                 removed_times, timestamps, segments
             )
@@ -365,7 +348,6 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
                 lfp, references, artifact_bounds, segments
             )
 
-            # 3. Find the valid times.
             valid_times = band_valid_times(
                 timestamps,
                 segments,
@@ -376,7 +358,6 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
                 params["min_segment_s"],
             )
 
-            # 4. Filter each segment and store the target with its margins.
             # Whole output samples, or the first target sample lacks a phase.
             stored_margin = -(-margin // decimation) * decimation
             target_bounds = mask_to_bounds(
@@ -442,16 +423,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         segment_times: np.ndarray,
         target_times: np.ndarray,
     ) -> None:
-        """Insert the valid times and the row.
-
-        Parameters
-        ----------
-        key : dict
-            Primary key of ``LFPBandSelection``.
-        analysis_file_name, lfp_band_object_id, lfp_band_sampling_rate, \
-edge_margin_s, valid_times, segment_times, target_times
-            From ``make_compute``.
-        """
+        """Insert the valid times and the row."""
         interval_key = insert_valid_times(
             key["nwb_file_name"], "lfp_v2_band", valid_times
         )
@@ -559,11 +531,6 @@ edge_margin_s, valid_times, segment_times, target_times
             Target interval as it is now, in seconds.
         lfp_valid_times : np.ndarray, shape (n_valid, 2)
             Valid times of the LFP, in seconds.
-
-        Raises
-        ------
-        ValueError
-            If the band of this one row was made for other times.
         """
         key, made_for = self.fetch1("KEY", "target_times", log_export=False)
         old, new = (
@@ -681,22 +648,9 @@ edge_margin_s, valid_times, segment_times, target_times
     ) -> pd.DataFrame:
         """Apply a function to the stored band and cut it to the target.
 
-        Parameters
-        ----------
-        compute : callable
-            Takes the band, shape (n_stored, n_electrodes), and the bounds of
-            its segments, shape (n_segments, 2). Returns values of the shape of
-            the band.
-        unit : str
-            Unit of the values.
-        electrode_list : sequence of int, optional
-            Electrodes to use, in this order. By default all.
-        include_invalid : bool, optional
-            Keep the values outside the valid times.
-
-        Returns
-        -------
-        pd.DataFrame, shape (n_time, n_electrodes)
+        ``compute`` takes the band, shape (n_stored, n_electrodes), and the
+        bounds of its segments, shape (n_segments, 2). It returns values in
+        ``unit``, in the shape of the band.
         """
         try:
             row = self.fetch_nwb()[0]
@@ -737,8 +691,7 @@ edge_margin_s, valid_times, segment_times, target_times
                 "outside the valid times"
             )
         frame.attrs["unit"] = unit
-        # A list, because pandas cannot compare arrays in attrs when it joins
-        # frames.
+        # A list: pandas cannot compare arrays in attrs when it joins frames.
         frame.attrs["valid_times"] = np.asarray(valid_times).tolist()
         return frame
 
@@ -753,18 +706,13 @@ def pair_references(
     electrodes : sequence of int
         Electrodes to filter.
     references : mapping of int to int, optional
-        Electrode to subtract from each of ``electrodes``.
+        Electrode to subtract from each of ``electrodes``. Raises if it names
+        others.
 
     Returns
     -------
     dict of int to int or None
         Reference of each electrode, in increasing order of electrodes.
-
-    Raises
-    ------
-    ValueError
-        If there are no electrodes, if either argument is not as described, or
-        if ``references`` names an electrode that is not in ``electrodes``.
     """
     try:
         electrodes = sorted({index(e) for e in electrodes})
@@ -809,7 +757,7 @@ def check_group_name(name: str) -> None:
 def check_band_electrodes(
     lfp_group_key: Mapping, references: Mapping[int, int | None]
 ) -> list[int]:
-    """Check electrodes and references against the electrode group of an LFP.
+    """Raise the first of ``band_electrode_problems``, if there is any.
 
     Parameters
     ----------
@@ -823,13 +771,6 @@ def check_band_electrodes(
     -------
     list of int
         Band electrodes that are marked as bad, which is allowed.
-
-    Raises
-    ------
-    ValueError
-        If the group does not exist or has no electrodes, if an electrode or
-        its reference is not in it, or if a reference is marked as bad or
-        subtracted from itself.
     """
     is_bad = fetch_group_electrodes(lfp_group_key)
     if problems := band_electrode_problems(references, is_bad):
@@ -878,18 +819,7 @@ def band_electrode_problems(
 def check_same_references(
     stored: Mapping[int, int | None], wanted: Mapping[int, int | None]
 ) -> None:
-    """Raise if a stored band electrode group differs from the one wanted.
-
-    Parameters
-    ----------
-    stored, wanted : mapping of int to int or None
-        Reference of each electrode.
-
-    Raises
-    ------
-    ValueError
-        If they have other electrodes or references.
-    """
+    """Raise if a stored band electrode group differs from the one wanted."""
     if stored != wanted:
         raise ValueError(
             "this name is already used for the electrodes and references "
@@ -905,10 +835,7 @@ def band_edges(params: Mapping) -> list[float]:
 def _fetch_inputs(key: dict) -> list:
     """Fetch what is needed to make a band, and check that it fits together.
 
-    Parameters
-    ----------
-    key : dict
-        Primary key of ``LFPBandSelection``. The row need not exist.
+    The row of ``LFPBandSelection`` need not exist yet.
 
     Returns
     -------
@@ -922,12 +849,6 @@ def _fetch_inputs(key: dict) -> list:
         Artifacts to remove, in seconds.
     target_times : np.ndarray, shape (n_targets, 2)
         Requested times in seconds.
-
-    Raises
-    ------
-    ValueError
-        If something is missing or does not fit together, or if the target has
-        no valid LFP.
     """
     params = fetch_params(LFPBandParams, key["lfp_band_params_name"])
     stored_lfp = fetch_stored_lfp(key["nwb_file_name"], key["lfp_merge_id"])
@@ -955,7 +876,7 @@ def _fetch_inputs(key: dict) -> list:
 
 
 def fetch_artifact_times(key: Mapping) -> ArtifactTimes:
-    """Fetch the artifacts that were found in an LFP.
+    """Fetch the artifacts of an LFP, or raise if it was not searched.
 
     Parameters
     ----------
@@ -965,11 +886,6 @@ def fetch_artifact_times(key: Mapping) -> ArtifactTimes:
     Returns
     -------
     ArtifactTimes
-
-    Raises
-    ------
-    ValueError
-        If the LFP was not searched for artifacts.
     """
     detection = LFPArtifactDetection & {
         k: key[k] for k in LFPArtifactDetection.primary_key
@@ -992,20 +908,7 @@ def fetch_artifact_times(key: Mapping) -> ArtifactTimes:
 
 
 def check_target_has_lfp(target: Interval, lfp_valid_times: np.ndarray) -> None:
-    """Raise if none of the target times are valid times of the LFP.
-
-    Parameters
-    ----------
-    target : Interval
-        Requested times.
-    lfp_valid_times : np.ndarray, shape (n_valid, 2)
-        In seconds.
-
-    Raises
-    ------
-    ValueError
-        If they do not overlap.
-    """
+    """Raise if no target time is in the valid times of the LFP."""
     if not len(target.intersect(lfp_valid_times)):
         raise ValueError(
             f"the target interval ({target.times.min()} to "
@@ -1023,19 +926,7 @@ def _choose_start(
 ) -> float:
     """Choose a window that shows an artifact with valid times beside it.
 
-    Parameters
-    ----------
-    artifact_times : np.ndarray, shape (n_artifacts, 2)
-        In seconds, in any order.
-    valid_times : np.ndarray, shape (n_valid, 2)
-        In seconds.
-    margin_s, duration_s : float
-        Edge margin of the band and length of the window.
-
-    Returns
-    -------
-    float
-        Start of the window, in seconds.
+    Times are in seconds, shape (n, 2). Returns the start of the window.
     """
     # Valid times start a margin and one sample after an artifact.
     reach = 1.5 * margin_s

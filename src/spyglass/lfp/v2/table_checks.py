@@ -23,15 +23,7 @@ _MAX_NAMES = 20
 
 @contextmanager
 def naming_row(table_name: str, key: Mapping) -> Iterator[None]:
-    """Start the message of any ``ValueError`` raised inside with the row.
-
-    Parameters
-    ----------
-    table_name : str
-        Name of the table the row belongs to.
-    key : mapping
-        Primary key of the row.
-    """
+    """Start the message of any ``ValueError`` raised inside with the row."""
     try:
         yield
     except ValueError as err:
@@ -144,15 +136,6 @@ def check_filter_row(
         Columns of the frequencies, in the order of ``design_filter``.
     rate_is_optional : bool, optional
         Whether ``target_sampling_rate`` may be None.
-
-    Returns
-    -------
-    dict
-
-    Raises
-    ------
-    ValueError
-        If a value is not a number or is out of range.
     """
     values = {c: value for c, value in row.items() if c != name_column}
     rate = values["target_sampling_rate"]
@@ -236,21 +219,6 @@ def check_key_fields(table: dj.Table, key: Mapping) -> dict:
     """Return a key in column order if it has exactly the primary key fields.
 
     Its names are spelled as they are stored.
-
-    Parameters
-    ----------
-    table : dj.Table
-        Table that the key is for.
-    key : mapping
-
-    Returns
-    -------
-    dict
-
-    Raises
-    ------
-    ValueError
-        If ``key`` has missing or unknown fields.
     """
     if set(key) != set(table.primary_key):
         raise ValueError(
@@ -261,23 +229,7 @@ def check_key_fields(table: dj.Table, key: Mapping) -> dict:
 
 
 def fetch_params(table: type[dj.Table], name: str) -> dict:
-    """Fetch the row of a parameter table with this name.
-
-    Parameters
-    ----------
-    table : type of dj.Table
-        Parameter table with one primary key attribute, the name.
-    name : str
-
-    Returns
-    -------
-    dict
-
-    Raises
-    ------
-    ValueError
-        If there is no such row.
-    """
+    """Fetch the row of a parameter table by name, or raise."""
     row = _fetch_row(table, name)
     if row is None:
         names = table().fetch(table.primary_key[0], log_export=False)
@@ -294,23 +246,7 @@ def fetch_params(table: type[dj.Table], name: str) -> dict:
 
 
 def check_session(nwb_file_name: str) -> str:
-    """Raise if a session does not exist.
-
-    Parameters
-    ----------
-    nwb_file_name : str
-        Name of the session.
-
-    Returns
-    -------
-    str
-        The name as it is stored.
-
-    Raises
-    ------
-    ValueError
-        If ``Session`` has no such row.
-    """
+    """Return the name of a session as it is stored, or raise."""
     session = Session & {"nwb_file_name": nwb_file_name}
     if not session:
         raise ValueError(
@@ -322,7 +258,7 @@ def check_session(nwb_file_name: str) -> str:
 
 
 def fetch_group_electrodes(group_key: Mapping) -> dict[int, bool]:
-    """Fetch the electrodes of an LFP electrode group.
+    """Fetch the electrodes of an LFP electrode group, or raise if it has none.
 
     Parameters
     ----------
@@ -335,11 +271,6 @@ def fetch_group_electrodes(group_key: Mapping) -> dict[int, bool]:
     dict of int to bool
         Whether each electrode is marked as bad, in increasing order of
         electrodes.
-
-    Raises
-    ------
-    ValueError
-        If the group does not exist or has no electrodes.
     """
     session_key = {"nwb_file_name": group_key["nwb_file_name"]}
     name = group_key["lfp_electrode_group_name"]
@@ -434,24 +365,7 @@ def fetch_valid_times(row: Mapping) -> np.ndarray:
 
 
 def fetch_times(nwb_file_name: str, interval_list_name: str) -> Interval:
-    """Fetch an interval list that has at least one interval.
-
-    Parameters
-    ----------
-    nwb_file_name : str
-        Name of the session.
-    interval_list_name : str
-        Name of the interval list.
-
-    Returns
-    -------
-    Interval
-
-    Raises
-    ------
-    ValueError
-        If the interval list does not exist or is empty.
-    """
+    """Fetch an interval list, or raise if it does not exist or is empty."""
     session_key = {"nwb_file_name": nwb_file_name}
     # One restriction, because an export logs each one on its own.
     row = IntervalList & {
@@ -484,17 +398,6 @@ def leftover_entry_message(source: str, merge_id: UUID | str) -> str:
     """Say how to delete an entry of ``LFPOutput`` whose LFP was deleted.
 
     DataJoint leaves such entries when one delete reaches LFPs of two sources.
-
-    Parameters
-    ----------
-    source : str
-        Name of the part table that the entry belonged to.
-    merge_id : UUID or str
-        Its ``merge_id``.
-
-    Returns
-    -------
-    str
     """
     return (
         f"the {source} row of this LFP was deleted, but not its entry in "
@@ -516,11 +419,6 @@ def check_electrode_group(lfp_key: Mapping, lfp_series) -> None:
         ``lfp_electrode_group_name``.
     lfp_series : pynwb.ecephys.ElectricalSeries
         The stored LFP.
-
-    Raises
-    ------
-    ValueError
-        If the group and the stored LFP have different electrodes.
     """
     group_key = {
         k: lfp_key[k] for k in ("nwb_file_name", "lfp_electrode_group_name")

@@ -847,13 +847,7 @@ class _Problems(list):
     """Messages of the checks that failed, each starting with its stage."""
 
     def attempt(self, stage: str, check: Callable, *args) -> Any:
-        """Run a check, and keep its message if it fails.
-
-        Returns
-        -------
-        Any
-            What the check returned, or None if it failed.
-        """
+        """Return what a check returns, or keep its message and return None."""
         try:
             return check(*args)
         except ValueError as err:
@@ -888,19 +882,7 @@ def _plan_lfp(
 ) -> tuple[float | None, np.ndarray | None, np.ndarray | None]:
     """Work out the rate and times of an LFP that was not made yet.
 
-    Parameters
-    ----------
-    problems : _Problems
-        Gets the reasons why ``LFPV2`` could not make it.
-    nwb_file_name : str
-    electrodes : iterable of int
-        Electrodes of the LFP.
-    params : dict
-        Row of ``LFPParams``.
-    raw : dict
-        From ``fetch_raw``.
-    requested_times : np.ndarray, shape (n_intervals, 2), or None
-        Target times with valid raw data, if there are any.
+    ``problems`` gets the reasons why ``LFPV2`` could not make it.
 
     Returns
     -------
@@ -978,16 +960,8 @@ def _choose_band_group(
 ) -> tuple[str | None, dict[int, int | None], bool]:
     """Find the band electrode group to use, or a name for a new one.
 
-    Parameters
-    ----------
-    problems : _Problems
-        Gets the problems found here.
-    lfp_key : dict
-        Key with ``nwb_file_name`` and ``lfp_electrode_group_name``.
-    members : dict of int to bool
-        Electrodes of the LFP, and whether each is marked as bad.
-    band_electrodes, references, name
-        As given to ``run_lfp_v2``.
+    ``members`` has the electrodes of the LFP, and whether each is marked as
+    bad. ``problems`` gets the problems found here.
 
     Returns
     -------
@@ -1228,29 +1202,15 @@ def _look_up(table, restriction):
 
 
 def _duration(times: np.ndarray) -> float:
-    """Total time inside any of the intervals, in seconds.
-
-    Parameters
-    ----------
-    times : np.ndarray, shape (n, 2)
-        Intervals in any order, which may overlap.
-    """
+    """Total time inside any of the intervals, shape (n, 2), in seconds."""
     merged = Interval(np.asarray(times), warn=False).union([])
     return float(np.sum(np.diff(merged.times)))
 
 
 def _overlaps(times: np.ndarray, others: np.ndarray) -> np.ndarray:
-    """Mark the intervals that share a time with any of the others.
+    """Mark the intervals, shape (n, 2), that share a time with any others.
 
-    Parameters
-    ----------
-    times : np.ndarray, shape (n, 2)
-    others : np.ndarray, shape (m, 2)
-        Separate and in order.
-
-    Returns
-    -------
-    np.ndarray of bool, shape (n,)
+    ``others``, shape (m, 2), are separate and in order.
     """
     following = np.searchsorted(others[:, 1], times[:, 0])
     starts = np.r_[others[:, 0], np.inf]

@@ -181,24 +181,12 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
     ) -> list:
         """Search the LFP, holding one electrode in memory at a time.
 
-        Parameters
-        ----------
-        key : dict
-            Primary key of ``LFPArtifactSelection``.
-        algorithm, params, stored_lfp
-            From ``_fetch_inputs``.
-
-        Returns
-        -------
-        artifact_times : np.ndarray, shape (n_artifacts, 2)
-        times_by_electrode : dict of int to np.ndarray, shape (n_artifacts, 2)
-        valid_times : np.ndarray, shape (n_valid, 2)
+        Takes what ``_fetch_inputs`` returns.
         """
         with (
             naming_row("LFPArtifactSelection", key),
             stored_lfp.open() as (lfp, timestamps, segments),
         ):
-            # 1. Search each electrode, one time segment at a time.
             artifacts = detect_artifacts(
                 lfp,
                 timestamps,
@@ -206,7 +194,6 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
                 parse_artifact_params(algorithm, params),
             )
 
-            # 2. Remove the artifacts from the valid times of the LFP.
             valid_times = artifact_free_times(
                 timestamps, segments, stored_lfp.valid_times, artifacts.group
             )
@@ -219,15 +206,7 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
         times_by_electrode: dict[int, np.ndarray],
         valid_times: np.ndarray,
     ) -> None:
-        """Insert the artifact-free times, the row and its electrodes.
-
-        Parameters
-        ----------
-        key : dict
-            Primary key of ``LFPArtifactSelection``.
-        artifact_times, times_by_electrode, valid_times
-            From ``make_compute``.
-        """
+        """Insert the artifact-free times, the row and its electrodes."""
         interval_key = insert_valid_times(
             key["nwb_file_name"], "lfp_v2_artifact", valid_times
         )
@@ -241,24 +220,15 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
 def _fetch_inputs(key: dict) -> list:
     """Fetch what is needed to find artifacts, and check that it fits together.
 
-    Parameters
-    ----------
-    key : dict
-        Primary key of ``LFPArtifactSelection``. The row need not exist.
+    The row of ``LFPArtifactSelection`` need not exist yet.
 
     Returns
     -------
     algorithm : str
-        Name of the algorithm.
     params : dict
-        Its parameters.
+        Parameters of the algorithm.
     stored_lfp : StoredLFP
         Where the LFP is, and its valid times.
-
-    Raises
-    ------
-    ValueError
-        If something is missing or does not belong to the session.
     """
     params = fetch_params(LFPArtifactParams, key["lfp_artifact_params_name"])
     return [

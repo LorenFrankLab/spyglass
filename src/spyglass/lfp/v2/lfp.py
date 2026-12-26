@@ -173,7 +173,7 @@ class LFPV2(SpyglassMixin, dj.Computed):
     lfp_object_id: varchar(40)  # object ID of the LFP in the file
     lfp_sampling_rate: double  # true rate, not rounded, in Hz
     segment_times: longblob    # first and last sample time of each stored stretch without gaps, shape (n, 2), in s
-    requested_times: longblob  # target times with valid raw data when the LFP was made, to notice later edits of the interval, shape (n, 2), in s
+    requested_times: longblob  # target times with valid raw data when the LFP was made, shape (n, 2), in s
     """
 
     def make_fetch(self, key: dict) -> list:
@@ -197,22 +197,7 @@ class LFPV2(SpyglassMixin, dj.Computed):
     ) -> list:
         """Filter the raw data and write the LFP to an analysis file.
 
-        Parameters
-        ----------
-        key : dict
-            Primary key of ``LFPSelection``.
-        params, raw_path, raw_object_id, electrode_ids, raw_valid_times, \
-requested_times
-            From ``_fetch_inputs``.
-
-        Returns
-        -------
-        analysis_file_name : str
-        lfp_object_id : str
-        lfp_sampling_rate : float
-        valid_times : np.ndarray, shape (n_valid, 2)
-        segment_times : np.ndarray, shape (n_pieces, 2)
-        requested_times : np.ndarray, shape (n_intervals, 2)
+        Takes what ``_fetch_inputs`` returns.
         """
         with (
             naming_row("LFPSelection", key),
@@ -220,19 +205,16 @@ requested_times
         ):
             source = make_source(raw, electrode_ids)
 
-            # 1. Split the raw data at time gaps and measure its true rate.
             timestamps = get_timestamps(raw)
             check_raw_valid_times(timestamps, raw_valid_times)
             segments = find_segments(timestamps)
 
-            # 2. Design the lowpass filter for that rate.
             lowpass = plan_filter(
                 lowpass_edges(params),
                 segments.sampling_rate,
                 params["target_sampling_rate"],
             )
 
-            # 3. Choose the samples to keep, and find which are valid.
             grid = plan_output(
                 timestamps, segments, requested_times, lowpass.decimation
             )
@@ -244,7 +226,6 @@ requested_times
                 params["min_segment_s"],
             )
 
-            # 4. Filter each segment and store the kept samples.
             with self.analysis_table.build(key["nwb_file_name"]) as builder:
                 series = add_empty_series(
                     builder,
@@ -281,16 +262,7 @@ requested_times
         segment_times: np.ndarray,
         requested_times: np.ndarray,
     ) -> None:
-        """Insert the valid times, the row and its entry in ``LFPOutput``.
-
-        Parameters
-        ----------
-        key : dict
-            Primary key of ``LFPSelection``.
-        analysis_file_name, lfp_object_id, lfp_sampling_rate, valid_times, \
-segment_times, requested_times
-            From ``make_compute``.
-        """
+        """Insert the valid times, the row and its entry in ``LFPOutput``."""
         from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
 
         interval_key = insert_valid_times(
@@ -335,19 +307,12 @@ segment_times, requested_times
         finally:
             self.close_nwb()
         lfp.attrs["unit"] = "uV"
-        # A list, because pandas cannot compare arrays in attrs when it joins
-        # frames.
+        # A list: pandas cannot compare arrays in attrs when it joins frames.
         lfp.attrs["valid_times"] = fetch_valid_times(row).tolist()
         return lfp
 
     def check_electrodes(self) -> None:
-        """Raise if the electrode group changed after any of these LFPs.
-
-        Raises
-        ------
-        ValueError
-            If a group and the LFP made from it have different electrodes.
-        """
+        """Raise if an electrode group changed after its LFP was made."""
         try:
             for row in self.fetch_nwb(log_export=False):
                 check_electrode_group(row, row["lfp"])
@@ -360,13 +325,8 @@ segment_times, requested_times
         Parameters
         ----------
         requested_times : np.ndarray, shape (n_intervals, 2)
-            Times that an LFP with this key would be made for now, in seconds,
-            from ``limit_to_raw``.
-
-        Raises
-        ------
-        ValueError
-            If the LFP of this one row was made for other times.
+            Times that this LFP would be made for now, in seconds, from
+            ``limit_to_raw``.
         """
         key, made_for = self.fetch1("KEY", "requested_times", log_export=False)
         if not np.array_equal(made_for, requested_times):
@@ -388,10 +348,7 @@ def lowpass_edges(params: Mapping) -> list[float]:
 def _fetch_inputs(key: dict) -> list:
     """Fetch what is needed to make an LFP, and check that it fits together.
 
-    Parameters
-    ----------
-    key : dict
-        Primary key of ``LFPSelection``. The row need not exist.
+    The row of ``LFPSelection`` need not exist yet.
 
     Returns
     -------
@@ -407,12 +364,6 @@ def _fetch_inputs(key: dict) -> list:
         Valid times stored for the raw series, in seconds.
     requested_times : np.ndarray, shape (n_intervals, 2)
         Target times that lie inside the raw valid times, in seconds.
-
-    Raises
-    ------
-    ValueError
-        If something is missing, if the target has no valid raw data, or if
-        ``LFPOutput`` still has the entry of a deleted LFP with this key.
     """
     check_session(key["nwb_file_name"])
     check_no_leftover_entry(key)
@@ -432,23 +383,13 @@ def _fetch_inputs(key: dict) -> list:
 
 
 def fetch_raw(nwb_file_name: str) -> dict:
-    """Look up the raw data of a session.
-
-    Parameters
-    ----------
-    nwb_file_name : str
-        Name of the session.
+    """Look up the raw data of a session, or raise if it has none.
 
     Returns
     -------
     dict
         ``raw_object_id``, ``interval_list_name`` of its valid times, and
         ``valid_times``, shape (n_intervals, 2), in seconds.
-
-    Raises
-    ------
-    ValueError
-        If the session has no raw data, or no valid times for them.
     """
     raw = Raw & {"nwb_file_name": nwb_file_name}
     if not raw:
@@ -465,7 +406,7 @@ def fetch_raw(nwb_file_name: str) -> dict:
 
 
 def limit_to_raw(target: Interval, raw: Mapping) -> np.ndarray:
-    """Return the part of the target times that has valid raw data.
+    """Return the target times that have valid raw data, or raise if none do.
 
     Parameters
     ----------
@@ -478,11 +419,6 @@ def limit_to_raw(target: Interval, raw: Mapping) -> np.ndarray:
     -------
     np.ndarray, shape (n_intervals, 2)
         In seconds.
-
-    Raises
-    ------
-    ValueError
-        If there is none.
     """
     valid_times = raw["valid_times"]
     requested = target.intersect(valid_times)
@@ -498,19 +434,9 @@ def limit_to_raw(target: Interval, raw: Mapping) -> np.ndarray:
 
 
 def check_no_leftover_entry(key: dict) -> None:
-    """Raise if ``LFPOutput`` has an entry for this key without its part.
+    """Raise if ``LFPOutput`` has an entry for this LFP key without its part.
 
     It would block the registration, after the LFP was computed.
-
-    Parameters
-    ----------
-    key : dict
-        Primary key of ``LFPSelection``.
-
-    Raises
-    ------
-    ValueError
-        If there is such an entry. The message has the command to delete it.
     """
     from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
 

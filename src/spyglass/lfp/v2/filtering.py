@@ -18,6 +18,7 @@ MARGIN_TAIL_FRACTION = 0.1
 # measured: it only has to allow for recording rates that are not quite round.
 MAX_RATE_ERROR = 0.05
 
+# As in ``FirFilterParameters``.
 _SPLINE_POWER = 2
 
 
@@ -81,6 +82,8 @@ def plan_filter(
 ) -> FilterPlan:
     """Design a filter for the rate of the data and choose the output rate.
 
+    Raises what ``plan_decimation`` and ``design_filter`` raise.
+
     Parameters
     ----------
     edges_hz : sequence of float
@@ -93,11 +96,6 @@ def plan_filter(
     Returns
     -------
     FilterPlan
-
-    Raises
-    ------
-    ValueError
-        As ``plan_decimation`` and ``design_filter`` do.
     """
     decimation, output_rate = plan_decimation(
         sampling_rate, target_rate, edges_hz
@@ -302,19 +300,12 @@ def plan_decimation(
 
 
 def check_filter_edges(edges_hz: Sequence[float]) -> None:
-    """Raise unless the edges describe a lowpass or a bandpass filter.
+    """Raise unless the edges are positive, finite and increasing.
 
     Parameters
     ----------
     edges_hz : sequence of float
-        ``(pass, stop)`` for a lowpass filter, or
-        ``(low_stop, low_pass, high_pass, high_stop)`` for a bandpass filter.
-
-    Raises
-    ------
-    ValueError
-        If there are not 2 or 4 edges, or they are not positive, finite and
-        strictly increasing.
+        As in ``design_filter``.
     """
     edges = np.asarray(edges_hz, dtype=float)
     if edges.shape not in ((2,), (4,)):
