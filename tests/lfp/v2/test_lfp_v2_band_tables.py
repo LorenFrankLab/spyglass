@@ -1,0 +1,713 @@
+"""Tables that make bands, from raw data to phase, for every source of LFP.
+
+The recording has known theta and ripple waves, so the right band is known
+without filtering.
+"""
+
+import numpy as np
+import pytest
+
+SOURCES = ["LFPV1", "LFPV2", "ImportedLFP"]
+EDGES = {"theta_5_11": (4, 5, 11, 12), "ripple_150_250": (140, 150, 250, 260)}
+# Edge margin at 1 kHz in samples, found from the coefficients by hand.
+MARGIN = {"theta_5_11": 553, "ripple_150_250": 53}
+RAW_TIMES = "raw data valid times"
+
+
+@pytest.fixture(scope="module")
+def add_target(tables):
+    """Store an interval list. Returns its name."""
+
+    def add(nwb_file_name, name, times):
+        tables.intervals.insert1(
+            {
+                "nwb_file_name": nwb_file_name,
+                "interval_list_name": name,
+                "valid_times": np.array(times, dtype=float),
+            },
+            skip_duplicates=True,
+        )
+        return name
+
+    return add
+
+
+@pytest.fixture(scope="module")
+def make_key(tables, make_lfp, detect_in):
+    """Make everything a band needs. Returns the key of its selection."""
+
+    def make(
+        name,
+        electrodes=(2, 5),
+        references=None,
+        *,
+        source="LFPV2",
+        lfp_group="band lfp",
+        lfp_electrodes=(2, 5, 9, 11),
+        band_group="group",
+        artifacts="mad_default",
+        params="theta_5_11",
+        target=RAW_TIMES,
+    ):
+        merge_id, lfp_group = make_lfp(
+            source, name, lfp_group, list(lfp_electrodes)
+        )
+        return {
+            **detect_in(name, merge_id, artifacts),
+            **tables.band_group.create_group(
+                name, lfp_group, band_group, electrodes, references
+            ),
+            "lfp_band_params_name": params,
+            "target_interval_list_name": target,
+        }
+
+    return make
+
+
+@pytest.fixture(scope="module")
+def populate(tables):
+    """Select and populate. Returns the restricted table."""
+
+    def run(key):
+        key = tables.band_selection.insert_selection(key)
+        tables.band.populate(key)
+        return tables.band & key
+
+    return run
+
+
+def _phase_error(phase, analytic):
+    """Largest difference from the expected phase, in degrees.
+
+    The expected phase is 0 at the lowest point of the wave.
+    """
+    expected = np.angle(analytic) + np.pi
+    difference = np.angle(np.exp(1j * (phase - expected)))
+    return np.degrees(np.nanmax(np.abs(difference)))
+
+
+# --------------------------------- The chain ---------------------------------
+
+
+@pytest.mark.parametrize("params", EDGES)
+@pytest.mark.parametrize("source", SOURCES)
+def test_raw_to_band(
+    tables,
+    waves,
+    make_key,
+    populate,
+    add_target,
+    design_reference,
+    source,
+    params,
+):
+    """Amplitude, phase and power are right in uV, and artifacts are left out."""
+    references = {2: 9, 5: None}
+    target = add_target(waves.name, "both pulses", [[55.0005, 75.0]])
+    key = make_key(
+        waves.name,
+        [5, 2],
+        {2: 9},
+        source=source,
+        band_group="2 to 9",
+        params=params,
+        target=target,
+    )
+    row = populate(key)
+    band = row.fetch1_dataframe()
+    phase = row.compute_signal_phase()
+    power = row.compute_signal_power()
+
+    # Only the target, at the LFP's own samples.
+    times = band.index.to_numpy()
+    np.testing.assert_allclose(times, 55.001 + np.arange(20_000) / 1000)
+    assert list(band.columns) == [2, 5]
+    assert band.attrs["unit"] == "uV"
+    assert row.fetch1("lfp_band_sampling_rate") == pytest.approx(1000, abs=1e-6)
+    margin = MARGIN[params] / 1000
+    assert row.fetch1("edge_margin_s") == pytest.approx(margin)
+
+    # NaN from a margin before each artifact to a margin after it.
+    artifacts = (tables.artifacts & key).fetch1("artifact_times")
+    distance = np.min(
+        [np.maximum(start - times, times - stop) for start, stop in artifacts],
+        axis=0,
+    )
+    is_valid = distance > margin + 1e-4
+    assert 0.01 < np.mean(~is_valid) < 0.15
+    for frame in (band, phase, power):
+        np.testing.assert_array_equal(
+            frame.notna(), np.column_stack([is_valid, is_valid])
+        )
+        assert frame.attrs["valid_times"] == band.attrs["valid_times"]
+    edges = np.flatnonzero(np.diff(np.r_[False, is_valid, False]))
+    np.testing.assert_allclose(
+        band.attrs["valid_times"],
+        np.column_stack([times[edges[::2]], times[edges[1::2] - 1]]),
+    )
+
+    # Beyond half the filter, nothing is left of an artifact.
+    half_filter = len(design_reference(EDGES[params], 1000)) // 2 / 1000
+    is_clean = distance > half_filter
+    assert np.mean(is_clean) > 0.3
+    name = params.split("_")[0]
+    for electrode, reference in references.items():
+        analytic = waves.analytic(name, electrode, reference, times)
+        amplitude = np.abs(analytic[0])
+        error = np.abs(band[electrode] - analytic.real).to_numpy()
+        assert error[is_clean].max() < 0.01 * amplitude + 0.2
+        assert np.nanmax(error) < 0.1 * amplitude
+        assert _phase_error(phase[electrode], analytic) < 6
+        np.testing.assert_allclose(
+            power[electrode][is_clean], amplitude**2, rtol=0.05
+        )
+
+    # The interval that others can use holds the same valid times.
+    interval = (tables.intervals & row.fetch1()).fetch1()
+    assert interval["interval_list_name"].startswith("lfp_v2_band_")
+    assert interval["valid_times"].tolist() == band.attrs["valid_times"]
+
+
+def test_stored_series(tables, waves, make_key, populate, add_target):
+    """The file says that some samples are not data, and holds them."""
+    key = make_key(
+        waves.name,
+        [2, 5],
+        {2: 9},
+        band_group="2 to 9",
+        target=add_target(waves.name, "first pulse", [[58, 62]]),
+    )
+    row = populate(key)
+    try:
+        series = row.fetch_nwb()[0]["lfp_band"]
+        assert series.data.dtype == np.float32
+        assert series.conversion == 1e-6
+        times, values = series.timestamps[:], series.data[:]
+        for text in ("straight line", "not data", "mad_default", "{2: 9, 5"):
+            assert text in series.description
+        for text in ("bandpass", "4.0 Hz", "5.0 to 11.0 Hz", "12.0 Hz"):
+            assert text in series.filtering
+    finally:
+        row.close_nwb()
+    # The target and a margin on each side.
+    assert times[0] == pytest.approx(58 - 0.553)
+    assert times[-1] == pytest.approx(62 + 0.553)
+    np.testing.assert_array_equal(
+        row.fetch1("segment_times"), [[times[0], times[-1]]]
+    )
+
+    everything = row.fetch1_dataframe(include_invalid=True)
+    np.testing.assert_array_equal(everything, values[553:-553])
+    valid = row.fetch1_dataframe()
+    assert everything.notna().all(axis=None)
+    assert valid.isna().any(axis=None)
+    np.testing.assert_array_equal(
+        valid, everything.where(valid.notna(), np.nan)
+    )
+
+
+def test_says_how_many_samples_are_nan(
+    tables, waves, make_key, populate, add_target, monkeypatch
+):
+    target = add_target(waves.name, "first pulse", [[58, 62]])
+    row = populate(make_key(waves.name, target=target))
+    messages = []
+    monkeypatch.setattr(
+        tables.band, "_info_msg", lambda self, message: messages.append(message)
+    )
+    n_nan = row.fetch1_dataframe().isna().any(axis=1).sum()
+    assert messages == [
+        f"{n_nan} of 4001 samples are NaN because they are outside the valid "
+        "times"
+    ]
+    row.fetch1_dataframe(include_invalid=True)
+    assert len(messages) == 1
+
+
+def test_chosen_electrodes(waves, make_key, populate, add_target):
+    """Columns follow the request, each with its own electrode's values."""
+    target = add_target(waves.name, "quiet", [[52, 56]])
+    row = populate(make_key(waves.name, target=target))
+    everything = row.compute_analytic_signal()
+    chosen = row.compute_analytic_signal([5, 2])
+    assert list(chosen.columns) == [5, 2]
+    for electrode in (2, 5):
+        np.testing.assert_array_equal(chosen[electrode], everything[electrode])
+        expected = waves.analytic("theta", electrode, None, chosen.index)
+        np.testing.assert_allclose(chosen[electrode], expected, atol=2)
+    with pytest.raises(ValueError, match=r"\[9\] are not in this band"):
+        row.compute_signal_phase([2, 9])
+
+
+@pytest.mark.parametrize("rate", [None, 250.0])
+def test_phase_at_the_edges_of_the_target(
+    tables, waves, make_key, populate, add_target, rate
+):
+    """A target inside a longer LFP has a right phase at both of its ends."""
+    name = f"theta at {rate}"
+    tables.band_params.insert1((name, 4, 5, 11, 12, rate, 1.0))
+    # Starts between two samples, and holds less than 20 waves.
+    target = add_target(waves.name, "short", [[51.7534, 54.0021]])
+    row = populate(make_key(waves.name, params=name, target=target))
+    phase = row.compute_signal_phase()
+    assert phase.attrs["unit"] == "rad"
+    assert phase.notna().all(axis=None)
+    step = 1 / (rate or 1000)
+    times = phase.index.to_numpy()
+    assert 0 <= times[0] - 51.7534 < step
+    assert 0 <= 54.0021 - times[-1] < step
+    np.testing.assert_allclose(np.diff(times), step)
+    for electrode in (2, 5):
+        analytic = waves.analytic("theta", electrode, None, times)
+        assert _phase_error(phase[electrode], analytic) < 1
+    assert phase.to_numpy().min() >= 0
+    assert phase.to_numpy().max() <= 2 * np.pi
+    if rate:
+        with pytest.raises(ValueError, match="alias into the passband"):
+            tables.band_params.insert1(
+                ("ripple at 250", 140, 150, 250, 260, rate, 1.0)
+            )
+            populate(
+                make_key(waves.name, params="ripple at 250", target=target)
+            )
+
+
+def test_gap_is_carried_to_the_band(
+    tables,
+    ingest_recording,
+    make_key,
+    populate,
+    design_reference,
+    filter_with_padding,
+):
+    """Five lost raw samples split the band, though 1 kHz times hide the gap."""
+    index = np.r_[0:80_000, 80_005:200_000]
+    times = index / 10_000
+    # The wave restarts at the gap, so filtering across it would show.
+    wave = 200 * np.sin(2 * np.pi * 8 * times + 2 * (index >= 80_005))
+    name = ingest_recording(
+        "lfpv2bandgap", wave[:, None], [3], timestamps=times
+    )
+    row = populate(make_key(name, [3], lfp_electrodes=[3], artifacts="none"))
+    band = row.fetch1_dataframe(include_invalid=True)
+    lfp_row = tables.lfp & {"nwb_file_name": name}
+    lfp = lfp_row.fetch1_dataframe()
+    np.testing.assert_array_equal(band.index, lfp.index)
+
+    sides = [slice(0, 8000), slice(8000, None)]
+    taps = design_reference(EDGES["theta_5_11"], 1000)
+    expected = [
+        filter_with_padding(lfp.to_numpy(dtype=float)[side], taps)
+        for side in sides
+    ]
+    np.testing.assert_allclose(band, np.concatenate(expected), atol=1e-3)
+    ends = [band.index[side][[0, -1]].tolist() for side in sides]
+    assert row.fetch1("segment_times").tolist() == ends
+    # The margin of the band covers that of the LFP.
+    inside = [band.index[side][[553, -554]].tolist() for side in sides]
+    assert band.attrs["valid_times"] == inside
+    phase = row.compute_signal_phase()
+    is_valid = np.zeros(len(band), dtype=bool)
+    is_valid[553 : 8000 - 553] = True
+    is_valid[8000 + 553 : len(band) - 553] = True
+    np.testing.assert_array_equal(phase[3].notna(), is_valid)
+
+
+# --------------------------------- Artifacts ---------------------------------
+
+
+def test_artifact_on_a_reference(tables, waves, make_key, populate, add_target):
+    """It is left out only where the reference is used."""
+    tables.artifact_params.insert1(
+        {
+            "lfp_artifact_params_name": "mad half",
+            "algorithm": "mad",
+            "params": {
+                "mad_thresh": 6,
+                "proportion_above_thresh": 0.5,
+                "removal_window_ms": 50,
+            },
+        }
+    )
+    target = add_target(waves.name, "second pulse", [[66, 74]])
+    shared = dict(artifacts="mad half", target=target)
+    with_9 = make_key(waves.name, [2], {2: 9}, band_group="with 9", **shared)
+    with_5 = make_key(waves.name, [2], {2: 5}, band_group="with 5", **shared)
+    assert not np.any(
+        np.abs((tables.artifacts & with_9).fetch1("artifact_times") - 70) < 1
+    )
+
+    band = populate(with_9).fetch1_dataframe()[2]
+    before, after = band.attrs["valid_times"]
+    assert before[1] < 70 - 0.55 and after[0] > 70.02 + 0.55
+    analytic = waves.analytic("theta", 2, 9, band.index.to_numpy())
+    assert np.nanmax(np.abs(band - analytic.real)) < 0.1 * np.abs(analytic[0])
+
+    band = populate(with_5).fetch1_dataframe()[2]
+    assert band.notna().all()
+    expected = waves.analytic("theta", 2, 5, band.index.to_numpy()).real
+    np.testing.assert_allclose(band, expected, atol=3)
+
+    # Other references are another group, and so another row.
+    keys = [(tables.band & key).fetch1("KEY") for key in (with_9, with_5)]
+    differ = [field for field in keys[0] if keys[0][field] != keys[1][field]]
+    assert differ == ["lfp_band_electrode_group_name"]
+
+
+def test_nothing_left(tables, waves, make_key, add_target):
+    target = add_target(waves.name, "in the pulse", [[59.9, 60.1]])
+    key = tables.band_selection.insert_selection(
+        make_key(waves.name, target=target)
+    )
+    with pytest.raises(
+        ValueError, match="LFPBandSelection row.*No valid times.*the artifacts"
+    ):
+        tables.band.populate(key)
+    assert not tables.band & key
+
+
+# ----------------------------- Electrode groups -----------------------------
+
+
+@pytest.fixture
+def group_args(waves, make_lfp):
+    """Session and electrode group of an LFP."""
+    _, group = make_lfp("LFPV2", waves.name, "band lfp", waves.electrodes)
+    return waves.name, group
+
+
+def test_group_can_be_repeated(tables, group_args):
+    args = (*group_args, "repeat")
+    create = tables.band_group.create_group
+    key = create(*args, [5, 2], {2: 9})
+    assert key == dict(zip(tables.band_group.primary_key, args))
+    assert create(*args, np.array([2, 5]), {np.int64(2): 9, 5: None}) == key
+    assert tables.band_group.fetch_references(key) == {2: 9, 5: None}
+    for electrodes, references in (
+        ([2], {2: 9}),
+        ([2, 5], None),
+        ([2, 5], {2: 9, 5: 9}),
+        ([2, 5], {5: 9}),
+    ):
+        with pytest.raises(ValueError, match="repeat.*already used.*new name"):
+            create(*args, electrodes, references)
+    assert tables.band_group.fetch_references(key) == {2: 9, 5: None}
+
+
+@pytest.mark.parametrize(
+    "electrodes, references, message",
+    [
+        ([2, 99], None, r"\[99\] are not in the LFP electrode group"),
+        ([2], {2: 99}, r"\[99\] are not in the LFP electrode group"),
+        ([2], {2: -1}, r"\[-1\] are not in the LFP electrode group"),
+        ([2], {5: 9}, r"references has electrodes \[5\]"),
+        ([2, 9], {2: 9, 9: 9}, r"\[9\] are their own reference"),
+        ([2], {2: 11}, r"reference electrodes \[11\] are marked as bad"),
+        ([], None, "has no electrodes"),
+    ],
+)
+def test_bad_groups(tables, group_args, electrodes, references, message):
+    with pytest.raises(ValueError, match=message):
+        tables.band_group.create_group(
+            *group_args, "bad", electrodes, references
+        )
+    assert not tables.band_group & {"lfp_band_electrode_group_name": "bad"}
+
+
+def test_bad_signal_electrode_warns(tables, group_args, monkeypatch):
+    messages = []
+    monkeypatch.setattr(
+        tables.band_group,
+        "_warn_msg",
+        lambda self, message: messages.append(message),
+    )
+    tables.band_group.create_group(*group_args, "good one", [2, 5])
+    assert messages == []
+    tables.band_group.create_group(*group_args, "bad one", [2, 11])
+    assert len(messages) == 1
+    assert "[11] are marked as bad" in messages[0]
+
+
+# -------------------------------- Parameters --------------------------------
+
+
+def test_params(tables):
+    rows = tables.band_params.fetch(as_dict=True)
+    shipped = {r.pop("lfp_band_params_name"): tuple(r.values()) for r in rows}
+    assert shipped["theta_5_11"] == (4, 5, 11, 12, None, 1)
+    assert shipped["ripple_150_250"] == (140, 150, 250, 260, None, 1)
+    tables.band_params.insert_default()
+    assert len(tables.band_params()) == len(rows)
+
+    row = ("band once", 1, 2, 4, 5, None, 0.5)
+    tables.band_params.insert1(row)
+    tables.band_params.insert1(row)
+    with pytest.raises(ValueError, match="already used"):
+        tables.band_params.insert1((*row[:5], 500, 0.5), skip_duplicates=True)
+    with pytest.raises(NotImplementedError, match="LFPBandParams.*new name"):
+        tables.band_params.update1({"lfp_band_params_name": "band once"})
+
+
+@pytest.mark.parametrize(
+    "values, message",
+    [
+        ((5, 4, 11, 12, None, 1), "increasing"),
+        ((0, 4, 11, 12, None, 1), "positive"),
+        ((4, 5, None, 12, None, 1), "must be a number"),
+        ((4, 5, 11, 12, 0, 1), "target_sampling_rate"),
+        ((4, 5, 11, 12, np.nan, 1), "target_sampling_rate"),
+        ((4, 5, 11, 12, None, -1), "min_segment_s"),
+    ],
+)
+def test_bad_params(tables, values, message):
+    with pytest.raises(ValueError, match=message):
+        tables.band_params.insert([("bad", *values)])
+    assert not tables.band_params & {"lfp_band_params_name": "bad"}
+
+
+# --------------------------------- Selection ---------------------------------
+
+
+def test_selection_can_be_repeated(tables, waves, make_key):
+    key = make_key(waves.name)
+    assert set(tables.band_selection.insert_selection(key)) == set(key)
+    n_rows = len(tables.band_selection())
+    assert tables.band_selection.insert_selection(key) == key
+    assert len(tables.band_selection()) == n_rows
+
+
+def test_bad_selections(tables, waves, make_key, make_lfp, add_target):
+    key = make_key(waves.name)
+    _, other_group = make_lfp("LFPV2", waves.name, "other lfp", [2, 5])
+    tables.band_group.create_group(waves.name, other_group, "group", [2, 5])
+    outside = add_target(waves.name, "outside", [[100, 200]])
+    n_rows = len(tables.band_selection())
+    for changes, message in (
+        ({"lfp_band_params_name": "x"}, "LFPBandParams.insert_default"),
+        (
+            {"lfp_electrode_group_name": other_group},
+            "made from the electrode group 'band lfp', not from this one",
+        ),
+        ({"lfp_band_electrode_group_name": "x"}, "create_group"),
+        ({"lfp_artifact_params_name": "x"}, "LFPArtifactDetection.populate"),
+        ({"target_interval_list_name": "x"}, "'x' does not exist"),
+        ({"target_interval_list_name": outside}, r"\(100.0 to 200.0 s\)"),
+        ({"interval_list_name": "x"}, "needs exactly"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            tables.band_selection.insert_selection({**key, **changes})
+    assert len(tables.band_selection()) == n_rows
+
+
+@pytest.fixture(scope="module")
+def second_session(ingest_recording):
+    """Another recording with the same electrodes as ``waves``."""
+    times = np.arange(100_000) / 10_000
+    wave = 100 * np.sin(2 * np.pi * 8 * times)[:, None]
+    return ingest_recording(
+        "lfpv2second", wave * [1, 2, 3, 4], [2, 5, 9, 11], timestamps=times
+    )
+
+
+def test_group_of_another_session_is_refused(
+    tables, waves, second_session, make_key
+):
+    key = make_key(waves.name)
+    make_key(second_session, band_group="only second")
+    with pytest.raises(ValueError, match="does not exist in this session"):
+        tables.band_selection.insert_selection(
+            {**key, "lfp_band_electrode_group_name": "only second"}
+        )
+    with pytest.raises(ValueError, match=f"belongs to session '{waves.name}'"):
+        tables.band_selection.insert_selection(
+            {**key, "nwb_file_name": second_session}
+        )
+
+
+def test_restrict_by_session(
+    tables, waves, second_session, make_key, populate, add_target
+):
+    """The merge id alone would let every session match."""
+    target = add_target(waves.name, "quiet", [[52, 56]])
+    populate(make_key(waves.name, target=target))
+    populate(make_key(second_session))
+    for table in (
+        tables.artifact_selection,
+        tables.artifacts,
+        tables.artifacts.Electrode,
+        tables.band_group,
+        tables.band_group.Electrode,
+        tables.band_selection,
+        tables.band,
+    ):
+        counts = []
+        for name in (waves.name, second_session):
+            rows = table & {"nwb_file_name": name}
+            assert set(rows.fetch("nwb_file_name")) == {name}
+            counts.append(len(rows))
+        others = table - [
+            {"nwb_file_name": n} for n in (waves.name, second_session)
+        ]
+        assert sum(counts) + len(others) == len(table())
+
+
+@pytest.mark.parametrize("fault", ["other group", "bad reference", "no group"])
+def test_plain_insert_is_checked_by_make(
+    tables, waves, make_key, make_lfp, fault
+):
+    """insert1 skips the checks of insert_selection, so populate repeats them."""
+    key = make_key(waves.name, artifacts="none")
+    group = {k: key[k] for k in ("nwb_file_name", "lfp_electrode_group_name")}
+    if fault == "other group":
+        _, other = make_lfp("LFPV2", waves.name, "other lfp", [2, 5])
+        key["lfp_electrode_group_name"] = other
+        tables.band_group.create_group(waves.name, other, "plain", [2])
+        message = "made from the electrode group"
+    else:
+        tables.band_group.insert1(
+            {**group, "lfp_band_electrode_group_name": "plain"}
+        )
+        message = "has no electrodes"
+    if fault == "bad reference":
+        member = tables.group.LFPElectrode & group & {"electrode_id": 2}
+        tables.band_group.Electrode.insert1(
+            {
+                **member.fetch1("KEY"),
+                "lfp_band_electrode_group_name": "plain",
+                "reference_electrode_id": 11,
+            }
+        )
+        message = r"\[11\] are marked as bad"
+    key["lfp_band_electrode_group_name"] = "plain"
+    tables.band_selection.insert1(key)
+    try:
+        with pytest.raises(ValueError, match=f"LFPBandSelection.*{message}"):
+            tables.band.populate(key)
+        assert not tables.band & key
+    finally:
+        (tables.band_group & {"lfp_band_electrode_group_name": "plain"}).delete(
+            safemode=False
+        )
+
+
+def test_electrode_group_that_grew_is_refused(tables, waves, make_key):
+    key = make_key(waves.name, lfp_group="grown band", lfp_electrodes=[2, 5])
+    tables.band_selection.insert_selection(key)
+    tables.group.create_lfp_electrode_group(
+        waves.name, "grown band", [2, 5, 9], skip_duplicates=True
+    )
+    for use in (
+        lambda: tables.band_selection.insert_selection(key),
+        lambda: tables.band.populate(key),
+    ):
+        with pytest.raises(ValueError, match=r"\[2, 5, 9\].*LFP has \[2, 5\]"):
+            use()
+
+
+# --------------------------------- Populate ---------------------------------
+
+
+def test_failed_populate_leaves_no_row(
+    tables, waves, make_key, add_target, monkeypatch
+):
+    target = add_target(waves.name, "quiet", [[52, 56]])
+    key = tables.band_selection.insert_selection(
+        make_key(waves.name, [5], band_group="fails", target=target)
+    )
+
+    def refuse(self, *args, **kwargs):
+        raise RuntimeError("no row")
+
+    monkeypatch.setattr(tables.band, "insert1", refuse)
+    before = len(tables.intervals())
+    with pytest.raises(RuntimeError, match="no row"):
+        tables.band.populate(key)
+    assert not tables.band & key
+    assert len(tables.intervals()) == before
+
+
+def test_compute_only_queries_the_file_tables(
+    tables, waves, make_key, add_target, monkeypatch
+):
+    """A long computation must not depend on the rest of the database."""
+    target = add_target(waves.name, "quiet", [[52, 56]])
+    key = make_key(waves.name, [2], {2: 9}, band_group="queries", target=target)
+    detection = {k: key[k] for k in tables.artifacts.primary_key}
+    connection = tables.band.connection
+    run_query = connection.query
+    for table, table_key in (
+        (tables.artifacts(), detection),
+        (tables.band(), key),
+    ):
+        fetched = table.make_fetch(table_key)
+        queries = []
+
+        def record(query, *args, **kwargs):
+            queries.append(query)
+            return run_query(query, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(connection, "query", record)
+            table.make_compute(table_key, *fetched)
+        assert [q for q in queries if "`common_nwbfile`" not in q] == []
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_sharing_follows_the_lfp_file(
+    tables, waves, make_key, populate, add_target, monkeypatch, source
+):
+    """A band is never shared more widely than the LFP it comes from."""
+    build = tables.files.build
+    parents = []
+
+    def record(self, nwb_file_name, share_parents=None):
+        parents.append(share_parents)
+        return build(self, nwb_file_name, share_parents=share_parents)
+
+    monkeypatch.setattr(tables.files, "build", record)
+    target = add_target(waves.name, "share", [[52, 57]])
+    key = make_key(
+        waves.name, [5], source=source, band_group="share", target=target
+    )
+    populate(key)
+    if source == "ImportedLFP":
+        assert parents == [None]
+    else:
+        part = getattr(tables.output, source) & {
+            "merge_id": key["lfp_merge_id"]
+        }
+        parent = tables.output().merge_get_parent_class(source) & part.fetch1()
+        assert parents == [[parent.fetch1("analysis_file_name")]]
+
+
+def test_deleting_the_lfp_deletes_what_was_made_from_it(
+    tables, waves, make_key, populate, add_target
+):
+    target = add_target(waves.name, "quiet", [[52, 56]])
+    keys = [
+        make_key(waves.name, lfp_group=group, target=target)
+        for group in ("deleted", "band lfp")
+    ]
+    for key in keys:
+        populate(key)
+    lfp_key = (
+        tables.output.LFPV2 & {"merge_id": keys[0]["lfp_merge_id"]}
+    ).fetch1()
+    (tables.lfp & lfp_key).delete(safemode=False)
+    for table in (
+        tables.artifact_selection,
+        tables.artifacts,
+        tables.artifacts.Electrode,
+        tables.band_selection,
+        tables.band,
+    ):
+        left = [
+            bool(table & {k: key[k] for k in key if k in table.primary_key})
+            for key in keys
+        ]
+        assert left == [False, True]
+    assert not tables.output & {"merge_id": keys[0]["lfp_merge_id"]}
+
+    # The same calls work again, although old interval lists stay behind.
+    again = make_key(waves.name, lfp_group="deleted", target=target)
+    assert len(populate(again)) == 1

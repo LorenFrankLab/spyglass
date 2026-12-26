@@ -139,8 +139,14 @@ def tables(lfp):
         LFPArtifactParams,
         LFPArtifactSelection,
     )
+    from spyglass.lfp.v2.lfp_band import (
+        LFPBandElectrodeGroup,
+        LFPBandParams,
+        LFPBandSelection,
+        LFPBandV2,
+    )
 
-    for params in (LFPParams, LFPArtifactParams):
+    for params in (LFPParams, LFPArtifactParams, LFPBandParams):
         params.insert_default()
     return SimpleNamespace(
         params=LFPParams,
@@ -149,6 +155,10 @@ def tables(lfp):
         artifact_params=LFPArtifactParams,
         artifact_selection=LFPArtifactSelection,
         artifacts=LFPArtifactDetection,
+        band_group=LFPBandElectrodeGroup,
+        band_params=LFPBandParams,
+        band_selection=LFPBandSelection,
+        band=LFPBandV2,
         group=lfp.LFPElectrodeGroup,
         output=lfp.LFPOutput,
         intervals=IntervalList,
