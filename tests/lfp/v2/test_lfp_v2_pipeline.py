@@ -210,7 +210,8 @@ def test_lfp_only(pipeline, tables, session):
     assert run.computed == {"LFP"}
     assert run.artifact_key is None and run.band_keys == {}
     assert run.references == {}
-    lfp = (tables.lfp & run.lfp_key).fetch1_dataframe()
+    assert run.lfp().fetch1("KEY") == run.lfp_key
+    lfp = run.lfp().fetch1_dataframe()
     assert list(lfp.columns) == [2, 5, 9]
     text = run.summary()
     assert "LFP electrodes: 2, 5, 9" in text
@@ -218,16 +219,22 @@ def test_lfp_only(pipeline, tables, session):
     assert "ripple detection" not in text
 
 
-def test_example_in_the_docstring(pipeline, session, capsys):
-    """It runs as written."""
-    names = {**vars(pipeline), "nwb_file_name": session.name}
+def test_example_in_the_docstring(pipeline, session, capsys, monkeypatch):
+    """It runs as written, with no other imports."""
+    import matplotlib.pyplot as plt
+
+    monkeypatch.setattr(plt, "show", lambda *args, **kwargs: None)
+    names = {"nwb_file_name": session.name}
     for example in doctest.DocTestParser().get_examples(pipeline.__doc__):
         exec(example.source, names)
     printed = capsys.readouterr().out
     assert "Ready to run" in printed
     assert "Band electrodes: 2, 5 minus 9; 9, 11 without reference" in printed
-    assert list(names["theta"].columns) == [2, 5, 9, 11]
-    assert names["theta"].attrs["unit"] == "uV"
+    for frame in ("lfp", "theta"):
+        assert list(names[frame].columns) == [2, 5, 9, 11]
+        assert names[frame].attrs["unit"] == "uV"
+    assert len(plt.get_fignums()) == 1
+    plt.close("all")
 
 
 # --------------------------------- Preflight ---------------------------------
@@ -267,7 +274,7 @@ def test_preflight_lists_every_problem(pipeline, session, count_rows):
         ("LFP: LFPParams has no parameters named 'lowpass'", "insert_default"),
         ("delta: LFPBandParams has no parameters", "Choose one of"),
         ("Artifacts: artifact_params is needed", "'mad_default'"),
-        ("LFP: the interval list 'missing' does not", "Choose one from"),
+        ("LFP: the interval list 'missing' does not", "Choose one of ['"),
         ("Band electrodes: electrodes [9] are their own", "Leave them out"),
         ("Band electrodes: reference electrodes [11]", "Choose other"),
     ]
@@ -290,6 +297,68 @@ def test_preflight_lists_every_problem(pipeline, session, count_rows):
         )
     assert str(error.value) == text
     assert count_rows() == before
+
+
+def test_shipped_params_that_were_not_inserted(
+    pipeline, tables, session, monkeypatch
+):
+    """One instruction for every table, which is enough."""
+    for table, row in (
+        (tables.params, ("new lfp", 400, 500, 1000, 1)),
+        (tables.artifact_params, ("new none", "none", {})),
+        (tables.band_params, ("new ripple", 140, 150, 250, 260, None, 1)),
+    ):
+        monkeypatch.setattr(table, "_default_rows", [row])
+    call = dict(
+        nwb_file_name=session.name,
+        lfp_electrode_group_name="good",
+        target_interval_list_name="quiet",
+        lfp_params="new lfp",
+        bands=["new ripple", "ripple_150_250"],
+    )
+    problem, _ = pipeline.preflight_lfp_v2(**call).problems
+    assert "'new lfp', 'new ripple'" in problem
+    call["artifact_params"] = "new none"
+    (problem,) = pipeline.preflight_lfp_v2(**call).problems
+    assert "'new lfp', 'new none', 'new ripple'" in problem
+    assert "initialize_lfp_v2_defaults()" in problem
+    pipeline.initialize_lfp_v2_defaults()
+    assert pipeline.preflight_lfp_v2(**call)
+
+
+def test_names_to_choose_from(
+    pipeline, tables, second_session, add_target, session
+):
+    """What a new user needs next is in the message."""
+    call = (second_session, "ca1", "sleep")
+    no_group, no_target = pipeline.preflight_lfp_v2(*call).problems
+    assert "'ca1' does not exist" in no_group
+    assert "has no LFP electrode groups yet. Make it with" in no_group
+    command = re.search(r"LFPElectrodeGroup\.create.*\)", no_group)[0]
+    assert no_target.endswith(f"Choose one of ['{RAW_TIMES}']")
+    exec(
+        command.replace("[...]", "[2, 5]"), {"LFPElectrodeGroup": tables.group}
+    )
+    (problem,) = pipeline.preflight_lfp_v2(*call[:1], "ca2", RAW_TIMES).problems
+    assert "which has ['ca1']. Choose one of those, or make it" in problem
+
+    # Names that a pipeline made come last, whatever their first letter.
+    made_by = {**{f"a_{i}": "lfp_v2" for i in range(30)}, "z": ""}
+    tables.intervals.insert(
+        [
+            {
+                "nwb_file_name": second_session,
+                "interval_list_name": name,
+                "valid_times": np.array([[1, 2]]),
+                "pipeline": pipeline_name,
+            }
+            for name, pipeline_name in made_by.items()
+        ]
+    )
+    (problem,) = pipeline.preflight_lfp_v2(*call).problems
+    assert f"['{RAW_TIMES}', 'z', 'a_0'," in problem
+    assert problem.endswith("] or the 12 others in IntervalList")
+    (tables.group & {"nwb_file_name": second_session}).delete(safemode=False)
 
 
 def test_artifact_params_have_to_be_chosen(pipeline, session):
@@ -322,7 +391,7 @@ GOOD = dict(
         (dict(target="1.5 s"), None),
         (dict(session="none_.nwb"), "insert_sessions"),
         (dict(group="none"), "create_lfp_electrode_group"),
-        (dict(target="none"), "does not exist or is empty"),
+        (dict(target="none"), "'none' does not exist in this session"),
         (dict(target="outside"), "no valid raw data"),
         (dict(target="0.5 s"), "LFP: No valid times.*shorter than 1.0 s"),
         (dict(target="1.5 s", band="theta_5_11"), "theta.*shorter than 1.0 s"),

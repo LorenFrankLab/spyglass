@@ -16,6 +16,9 @@ from spyglass.common.common_session import Session
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
 from spyglass.lfp.v2.sources import series_electrode_ids
 
+# Interval lists named in a message.
+_MAX_NAMES = 20
+
 
 @contextmanager
 def naming_row(table_name: str, key: Mapping) -> Iterator[None]:
@@ -333,10 +336,18 @@ def fetch_group_electrodes(group_key: Mapping) -> dict[int, bool]:
         names = (LFPElectrodeGroup & session_key).fetch(
             "lfp_electrode_group_name", log_export=False
         )
+        choose = (
+            f"which has {list(names)}. Choose one of those, or make"
+            if len(names)
+            else "which has no LFP electrode groups yet. Make"
+        )
         raise ValueError(
             f"the LFP electrode group '{name}' does not exist in this "
-            f"session, which has {list(names)}. Choose one of those, or make "
-            "it with LFPElectrodeGroup.create_lfp_electrode_group"
+            f"session, {choose} it with "
+            "LFPElectrodeGroup.create_lfp_electrode_group("
+            f"nwb_file_name='{session_key['nwb_file_name']}', "
+            f"group_name='{name}', electrode_list=[...]), using electrodes "
+            "from describe_lfp_electrodes"
         )
     # Restricted before the join, because an export logs what was joined.
     members = (LFPElectrodeGroup.LFPElectrode & group.fetch1("KEY")) * (
@@ -383,11 +394,24 @@ def fetch_times(session_key: Mapping, interval_list_name: str) -> Interval:
         **session_key,
         "interval_list_name": interval_list_name,
     }
-    times = row.fetch_interval() if row else None
-    if times is None or len(times) == 0:
+    if not row:
+        # Names that no pipeline made come first.
+        names = (IntervalList & session_key).fetch(
+            "interval_list_name",
+            order_by="pipeline, interval_list_name",
+            log_export=False,
+        )
+        others = len(names) - _MAX_NAMES
         raise ValueError(
-            f"the interval list '{interval_list_name}' does not exist or is "
-            "empty. Choose one from IntervalList"
+            f"the interval list '{interval_list_name}' does not exist in this "
+            f"session. Choose one of {list(names[:_MAX_NAMES])}"
+            + (f" or the {others} others in IntervalList" if others > 0 else "")
+        )
+    times = row.fetch_interval()
+    if len(times) == 0:
+        raise ValueError(
+            f"the interval list '{interval_list_name}' is empty. Choose "
+            "another, or give it times"
         )
     return times
 

@@ -11,10 +11,32 @@ Everything here only calls public methods of the tables in ``lfp``,
 
 Examples
 --------
+Once for each database, insert the shipped parameters.
+
+>>> from spyglass.lfp import LFPElectrodeGroup
+>>> from spyglass.lfp.v2.pipeline import (
+...     describe_lfp_electrodes,
+...     initialize_lfp_v2_defaults,
+...     preflight_lfp_v2,
+...     run_lfp_v2,
+... )
 >>> initialize_lfp_v2_defaults()
+
+Once for each session, choose electrodes and name them. ``nwb_file_name`` is
+its name in ``Session``, which ends in ``_.nwb``.
+
+>>> electrodes = describe_lfp_electrodes(nwb_file_name)
+>>> LFPElectrodeGroup.create_lfp_electrode_group(
+...     nwb_file_name=nwb_file_name,
+...     group_name="all of ca1",
+...     electrode_list=list(electrodes.index[electrodes.region_name == "CA1"]),
+... )
+
+Check the settings, run them and look at the result.
+
 >>> settings = dict(
 ...     nwb_file_name=nwb_file_name,
-...     lfp_electrode_group_name="ca1",
+...     lfp_electrode_group_name="all of ca1",
 ...     target_interval_list_name="raw data valid times",
 ...     artifact_params="mad_default",
 ...     bands=["theta_5_11", "ripple_150_250"],
@@ -23,7 +45,9 @@ Examples
 >>> print(preflight_lfp_v2(**settings).summary())
 >>> run = run_lfp_v2(**settings)
 >>> print(run.summary())
+>>> lfp = run.lfp().fetch1_dataframe()
 >>> theta = run.band("theta_5_11").fetch1_dataframe()
+>>> run.band("theta_5_11").plot_example()
 """
 
 from __future__ import annotations
@@ -288,16 +312,38 @@ band_electrode_group_name
     attempt = problems.attempt
 
     # What was asked for, whichever session it is for.
-    lfp_row = attempt("LFP", fetch_params, LFPParams, lfp_params)
+    not_inserted = [
+        name
+        for table, name in (
+            (LFPParams, lfp_params),
+            (LFPArtifactParams, artifact_params),
+            *((LFPBandParams, band) for band in bands),
+        )
+        if name in _shipped_names(table)
+        and not table & {table.primary_key[0]: name}
+    ]
+    if not_inserted:
+        problems.append(
+            f"Parameters: {', '.join(map(repr, not_inserted))} are shipped, "
+            "but are not in this database yet. Insert all shipped parameters "
+            "with initialize_lfp_v2_defaults()"
+        )
+
+    def fetch_row(stage, table, name) -> dict | None:
+        if name in not_inserted:
+            return None
+        return attempt(stage, fetch_params, table, name)
+
+    lfp_row = fetch_row("LFP", LFPParams, lfp_params)
     band_rows = {}
     for band in bands:
-        row = attempt(band, fetch_params, LFPBandParams, band)
+        row = fetch_row(band, LFPBandParams, band)
         band_rows[row["lfp_band_params_name"] if row else band] = row
     bands = list(band_rows)
     artifact_row = None
     if artifact_params is not None:
-        artifact_row = attempt(
-            "Artifacts", fetch_params, LFPArtifactParams, artifact_params
+        artifact_row = fetch_row(
+            "Artifacts", LFPArtifactParams, artifact_params
         )
         if artifact_row:
             artifact_params = artifact_row["lfp_artifact_params_name"]
@@ -424,18 +470,20 @@ band_electrode_group_name
     )
 
 
+def _shipped_names(table) -> list[str]:
+    """Names of the parameters that ``initialize_lfp_v2_defaults`` inserts."""
+    return [row[0] for row in table._default_rows]
+
+
 def _ask_for_artifact_params() -> None:
     """Raise with the choices for ``artifact_params``."""
-    names = LFPArtifactParams().fetch(
+    stored = LFPArtifactParams().fetch(
         "lfp_artifact_params_name", log_export=False
     )
-    if not len(names):
-        choices = "one after inserting them with initialize_lfp_v2_defaults()"
-    else:
-        choices = f"one of {list(names)}, where 'none' keeps the artifacts"
+    names = list(dict.fromkeys([*_shipped_names(LFPArtifactParams), *stored]))
     raise ValueError(
         "artifact_params is needed to make bands and has no default. Choose "
-        + choices
+        f"one of {names}, where 'none' keeps the artifacts"
     )
 
 
@@ -676,7 +724,7 @@ def run_lfp_v2(
     -------
     LFPRun
         Keys of the results. ``summary()`` says what was made and what to
-        look at, and ``band(name)`` gives a band.
+        look at, ``lfp()`` gives the LFP and ``band(name)`` a band.
 
     Raises
     ------
@@ -822,6 +870,10 @@ class LFPRun:
     computed: frozenset[str] = frozenset()
     made_band_electrode_group: bool = False
 
+    def lfp(self) -> LFPV2:
+        """Return ``LFPV2`` restricted to the LFP of this run."""
+        return LFPV2 & self.lfp_key
+
     def band(self, name: str) -> LFPBandV2:
         """Return ``LFPBandV2`` restricted to one band of this run.
 
@@ -932,7 +984,7 @@ class LFPRun:
                 params_name,
             )
 
-        lfp = LFPV2 & self.lfp_key
+        lfp = self.lfp()
         rate = lfp.fetch1("lfp_sampling_rate")
         rows = [
             row("LFP", self.lfp_key["lfp_params_name"], lfp, f"{rate:.2f} Hz")
