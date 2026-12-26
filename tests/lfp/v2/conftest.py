@@ -11,10 +11,14 @@ RAW_RATE = 30_000
 def v2(lfp):
     """Modules under test, imported once the test database is running."""
     from spyglass.lfp.v2 import (
+        filtering,
+        sources,
         time_segments,
     )
 
     return SimpleNamespace(
+        filtering=filtering,
+        sources=sources,
         segments=time_segments,
     )
 
