@@ -94,7 +94,11 @@ from spyglass.lfp.v2.time_segments import (
     plan_output,
     segments_from_valid_times,
 )
-from spyglass.lfp.v2.valid_times import band_valid_times, lfp_valid_times
+from spyglass.lfp.v2.valid_times import (
+    band_valid_times,
+    lfp_valid_times,
+    samples_in_intervals,
+)
 from spyglass.utils import logger
 
 # Requested time outside the recording is reported above this share, which is
@@ -756,8 +760,9 @@ def _stage(name: str, kept: list[str]) -> Iterator[None]:
     except Exception as err:
         raise RuntimeError(
             f"run_lfp_v2 failed at the stage '{name}': {err}\n"
-            f"Finished stages were kept: {', '.join(kept) or 'none'}. After a "
-            "fix, repeat the same call to go on from there"
+            f"Finished stages were kept: {', '.join(kept) or 'none'}. If the "
+            "settings are the reason, change them. Otherwise repeat the same "
+            "call after a fix, to go on from there"
         ) from err
     kept.append(name)
 
@@ -851,13 +856,12 @@ class LFPRun:
         if bad := _describe_bad(members, references):
             found.append(bad)
         if left := self._count_artifacts_left(references):
-            each = ", ".join(f"{e} ({n})" for e, n in left.items())
             found.append(
                 "some electrodes have artifacts of their own that were not "
                 "removed from the bands, because too few other electrodes had "
-                f"them. Electrode (number of artifacts): {each}. Leave the "
-                "electrodes out, or use artifact parameters with a lower "
-                "proportion_above_thresh"
+                f"them. Electrode (number of artifacts): {_counts(left)}. "
+                "Leave the electrodes out, or use artifact parameters with a "
+                "lower proportion_above_thresh"
             )
         return found
 
@@ -884,6 +888,25 @@ class LFPRun:
         }
         return {electrode: n for electrode, n in left.items() if n}
 
+    def _count_reference_artifacts(self) -> dict[int, int]:
+        """Count the artifacts of each reference that the LFP as a whole lacks.
+
+        One that is in both can last a little longer on the reference, so what
+        counts is its middle.
+        """
+        if not self.band_keys:
+            return {}
+        found = fetch_artifact_times(
+            self.artifact_key, self.references.values()
+        )
+        counts = {
+            electrode: int(
+                np.sum(~samples_in_intervals(times.mean(axis=1), found.group))
+            )
+            for electrode, times in found.by_electrode.items()
+        }
+        return {electrode: n for electrode, n in counts.items() if n}
+
     def summary(self) -> str:
         """Say what was made or reused, how much is valid and what to check.
 
@@ -897,13 +920,12 @@ class LFPRun:
         requested_s = _duration(target.times)
 
         def row(stage, params_name, table, *details):
-            valid_s = _duration(_valid_times(table))
+            share = _duration(_valid_times(table)) / requested_s
             return (
                 stage,
                 "computed" if stage in self.computed else "reused",
                 *details,
-                f"valid {valid_s:.1f} of {requested_s:.1f} s "
-                f"({valid_s / requested_s:.1%})",
+                f"valid {share:.1%} of {requested_s:.1f} s",
                 params_name,
             )
 
@@ -913,16 +935,12 @@ class LFPRun:
             row("LFP", self.lfp_key["lfp_params_name"], lfp, f"{rate:.2f} Hz")
         ]
         if self.artifact_key:
-            found = LFPArtifactDetection & self.artifact_key
-            n_found = len(found.fetch1("artifact_times"))
-            rows.append(
-                row(
-                    "Artifacts",
-                    self.artifact_key["lfp_artifact_params_name"],
-                    found,
-                    f"{n_found} found",
-                )
-            )
+            detection = LFPArtifactDetection & self.artifact_key
+            found = "not searched"
+            if _searches(self.artifact_key):
+                found = f"{len(detection.fetch1('artifact_times'))} found"
+            params_name = self.artifact_key["lfp_artifact_params_name"]
+            rows.append(row("Artifacts", params_name, detection, found))
         for name in self.band_keys:
             band = self.band(name)
             rate, margin_s = band.fetch1(
@@ -942,6 +960,11 @@ class LFPRun:
                     self.made_band_electrode_group,
                     self.references,
                 )
+            )
+        if removed := self._count_reference_artifacts():
+            lines.append(
+                f"  Artifacts on reference {_counts(removed)} were also removed "
+                "from the bands"
             )
         lines.append(f"  LFP merge id: {self.lfp_merge_id}")
 
@@ -1232,6 +1255,11 @@ def _band_electrodes_line(
     )
     new = ", new" if is_new else ""
     return f"  Band electrodes: {text} (group '{name}'{new})"
+
+
+def _counts(by_electrode: Mapping[int, int]) -> str:
+    """List electrodes, each with its number of artifacts: ``9 (1), 12 (3)``."""
+    return ", ".join(f"{e} ({n})" for e, n in by_electrode.items())
 
 
 def _ranges(electrodes: Iterable[int]) -> str:

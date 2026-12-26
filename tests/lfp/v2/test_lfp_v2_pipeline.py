@@ -104,14 +104,11 @@ def count_rows(tables):
 
 
 def _stage_lines(summary):
-    """Status, valid seconds, requested seconds and share of each stage."""
-    pattern = (
-        r"^  (\S+) +(computed|reused) .*valid ([\d.]+) of ([\d.]+) s "
-        r"\(([\d.]+)%\)"
-    )
+    """Status, valid share in percent and requested seconds of each stage."""
+    pattern = r"^  (\S+) +(computed|reused) .*valid ([\d.]+)% of ([\d.]+) s"
     return {
-        name: (status, float(valid), float(requested), float(share))
-        for name, status, valid, requested, share in re.findall(
+        name: (status, float(share), float(requested))
+        for name, status, share, requested in re.findall(
             pattern, summary, re.MULTILINE
         )
     }
@@ -489,7 +486,7 @@ def test_raw_times_that_someone_changed(pipeline, tables, ingest_recording):
     )
     run = pipeline.run_lfp_v2(*call)
     valid = _stage_lines(run.summary())["LFP"]
-    assert valid == ("computed", 3.0, 3.0, 100.0)
+    assert valid == ("computed", 100.0, 3.0)
 
 
 def test_names_in_another_case(
@@ -712,10 +709,9 @@ def test_numbers_in_the_summary(pipeline, tables, session):
     }
     lines = _stage_lines(text)
     assert list(lines) == list(seconds)
-    for stage, (status, valid, requested, share) in lines.items():
+    for stage, (status, share, requested) in lines.items():
         assert status == "computed"
         assert requested == 20.0
-        assert valid == pytest.approx(seconds[stage], abs=0.051)
         assert share == pytest.approx(100 * seconds[stage] / 20, abs=0.051)
     assert text.splitlines()[0] == (
         f"LFP v2: {session.name} / good / both pulses"
@@ -735,11 +731,41 @@ def test_requested_time_without_data(pipeline, session):
     """It counts in the share, and is named."""
     run = pipeline.run_lfp_v2(session.name, "good", "past the end")
     text = run.summary()
-    status, valid, requested, share = _stage_lines(text)["LFP"]
     # 10 s, less 5.4 ms at the end of the recording.
-    assert (valid, requested) == (10.0, 30.0)
-    assert share == 33.3
+    _, share, requested = _stage_lines(text)["LFP"]
+    assert (share, requested) == (33.3, 30.0)
     assert "no data for 20.0 of the 30.0 s requested (66.7%)" in text
+
+
+@pytest.mark.parametrize(
+    "artifacts, references, found, on_references",
+    [
+        ("mad half", {2: 9}, "1 found", "reference 9 (1)"),
+        ("mad half", {2: 9, 9: 5}, "1 found", "reference 9 (1)"),
+        ("mad half", {2: 5}, "1 found", None),
+        ("mad_default", {2: 9}, "2 found", None),  # both are in the 2
+        ("none", {2: 9}, "not searched", None),
+    ],
+)
+def test_artifacts_in_the_summary(
+    pipeline, session, artifacts, references, found, on_references
+):
+    """Those that only a reference has are removed, but not in "found"."""
+    text = pipeline.run_lfp_v2(
+        session.name,
+        "good",
+        "both pulses",
+        artifact_params=artifacts,
+        bands="ripple_150_250",
+        references=references,
+    ).summary()
+    assert re.search(rf"^  Artifacts +\w+  +{found}  +valid ", text, re.M)
+    lines = [line for line in text.splitlines() if "also removed" in line]
+    assert lines == (
+        [f"  Artifacts on {on_references} were also removed from the bands"]
+        if on_references
+        else []
+    )
 
 
 @pytest.mark.parametrize(
@@ -859,6 +885,7 @@ def test_failed_band_keeps_what_came_before(
         "failed at the stage 'ripple_150_250': disk is full",
         "kept: LFP, Artifacts, Band electrodes, theta_5_11.",
         "repeat the same call",
+        "change them",
     ):
         assert text in str(error.value)
     assert isinstance(error.value.__cause__, OSError)
