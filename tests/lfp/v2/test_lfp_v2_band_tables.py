@@ -551,6 +551,52 @@ def test_restrict_by_session(
         assert sum(counts) + len(others) == len(table())
 
 
+def test_export_holds_one_session(
+    tables,
+    waves,
+    second_session,
+    make_key,
+    populate,
+    add_target,
+    exported_sessions,
+):
+    """Every name used here also exists in the other session."""
+    target = "quiet"
+    add_target(waves.name, target, [[52, 56]])
+    add_target(second_session, target, [[2, 6]])
+    shared = dict(electrodes=[2, 5], references={2: 9}, band_group="export")
+    lfp_key = {
+        "lfp_electrode_group_name": "band lfp",
+        "target_interval_list_name": RAW_TIMES,
+        "lfp_params_name": "lowpass_400_1khz",
+    }
+    for name in (second_session, waves.name):
+        key = make_key(name, target=target, **shared)
+        row = populate(key)
+
+    def use():
+        row.fetch1_dataframe()
+        row.compute_signal_phase([5])
+        (
+            tables.lfp & {"nwb_file_name": waves.name, **lfp_key}
+        ).fetch1_dataframe()
+        tables.selection.insert_selection(
+            {"nwb_file_name": waves.name, **lfp_key}
+        )
+        tables.artifact_selection.insert_selection(
+            {k: key[k] for k in tables.artifacts.primary_key}
+        )
+        tables.band_group.create_group(
+            waves.name, "band lfp", "export", [2, 5], {2: 9}
+        )
+        tables.band_selection.insert_selection(key)
+
+    sessions = exported_sessions(use)
+    assert tables.band.full_table_name in sessions
+    assert tables.intervals.full_table_name in sessions
+    assert {t: s for t, s in sessions.items() if s != {waves.name}} == {}
+
+
 @pytest.mark.parametrize("fault", ["other group", "bad reference", "no group"])
 def test_plain_insert_is_checked_by_make(
     tables, waves, make_key, make_lfp, fault

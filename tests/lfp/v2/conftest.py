@@ -373,3 +373,37 @@ def detect_in(tables):
         return key
 
     return detect
+
+
+@pytest.fixture
+def exported_sessions():
+    """Find the sessions that an export would take from each table.
+
+    Returns the sessions of the rows logged while a function runs, by table.
+    Tables without a session are left out.
+    """
+    from datajoint import FreeTable, conn
+
+    from spyglass.common.common_usage import ExportSelection
+
+    key = {"paper_id": "lfp v2", "analysis_id": "test"}
+
+    def run(use):
+        ExportSelection().start_export(**key)
+        try:
+            use()
+        finally:
+            ExportSelection().stop_export()
+        log = ExportSelection.Table & (ExportSelection & key).fetch("KEY")
+        sessions = {}
+        for name, restriction in zip(*log.fetch("table_name", "restriction")):
+            rows = FreeTable(conn(), name) & restriction
+            if "nwb_file_name" in rows.heading.names:
+                sessions.setdefault(name, set()).update(
+                    rows.fetch("nwb_file_name")
+                )
+        return sessions
+
+    yield run
+
+    (ExportSelection & key).super_delete(warn=False, safemode=False)

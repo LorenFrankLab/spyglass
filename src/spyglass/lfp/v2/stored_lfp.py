@@ -175,8 +175,7 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
         lfp_electrode_group_name=row["lfp_electrode_group_name"],
         valid_times=(
             IntervalList
-            & session_key
-            & {"interval_list_name": row["interval_list_name"]}
+            & {**session_key, "interval_list_name": row["interval_list_name"]}
         ).fetch1("valid_times"),
         object_id=row["lfp_object_id"],
         **file,

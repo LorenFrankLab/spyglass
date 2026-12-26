@@ -214,9 +214,11 @@ def fetch_times(session_key: Mapping, interval_list_name: str) -> Interval:
     ValueError
         If the interval list does not exist or is empty.
     """
-    row = (
-        IntervalList & session_key & {"interval_list_name": interval_list_name}
-    )
+    # One restriction, because an export logs each one on its own.
+    row = IntervalList & {
+        **session_key,
+        "interval_list_name": interval_list_name,
+    }
     times = row.fetch_interval() if row else None
     if times is None or len(times) == 0:
         raise ValueError(

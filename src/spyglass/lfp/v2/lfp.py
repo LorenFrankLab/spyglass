@@ -176,8 +176,10 @@ def _fetch_inputs(key: dict) -> list:
 
     electrode_ids = (
         LFPElectrodeGroup.LFPElectrode
-        & session_key
-        & {"lfp_electrode_group_name": key["lfp_electrode_group_name"]}
+        & {
+            **session_key,
+            "lfp_electrode_group_name": key["lfp_electrode_group_name"],
+        }
     ).fetch("electrode_id")
     if not len(electrode_ids):
         raise ValueError(

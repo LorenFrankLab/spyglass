@@ -216,7 +216,10 @@ def check_band_electrodes(
         k: lfp_group_key[k]
         for k in ("nwb_file_name", "lfp_electrode_group_name")
     }
-    members = LFPElectrodeGroup.LFPElectrode * Electrode & group_key
+    # Restricted before the join, because an export logs what was joined.
+    members = (LFPElectrodeGroup.LFPElectrode & group_key) * (
+        Electrode & {"nwb_file_name": group_key["nwb_file_name"]}
+    )
     is_bad = {
         int(electrode): bad_channel == "True"
         for electrode, bad_channel in zip(
@@ -753,9 +756,14 @@ edge_margin_s, valid_times, segment_times
         finally:
             self.close_nwb()
 
-        intervals = IntervalList & {"nwb_file_name": row["nwb_file_name"]}
         valid_times, target_times = (
-            (intervals & {"interval_list_name": name}).fetch1("valid_times")
+            (
+                IntervalList
+                & {
+                    "nwb_file_name": row["nwb_file_name"],
+                    "interval_list_name": name,
+                }
+            ).fetch1("valid_times")
             for name in (
                 row["interval_list_name"],
                 row["target_interval_list_name"],
