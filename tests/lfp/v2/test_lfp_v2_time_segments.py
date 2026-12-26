@@ -39,12 +39,13 @@ def test_segments_do_not_depend_on_chunk(v2, tmp_path, chunk):
     assert segments.sampling_rate == pytest.approx(1000, rel=1e-12)
 
 
-def test_true_rate_is_not_rounded(v2):
-    """Gaps do not bias the rate, and 29,999 Hz stays 29,999 Hz."""
-    times = np.arange(300_000) / 29_999
+@pytest.mark.parametrize("rate", [29_999, 29_999.4])
+def test_true_rate_is_not_rounded(v2, rate):
+    """Gaps do not bias the rate, and it need not be a whole number."""
+    times = np.arange(300_000) / rate
     times[100_000:] += 12.3
     segments = v2.segments.find_segments(times)
-    assert segments.sampling_rate == pytest.approx(29_999, abs=1e-4)
+    assert segments.sampling_rate == pytest.approx(rate, abs=1e-4)
 
 
 @pytest.mark.parametrize("bad", [np.nan, 0.0499, 0.0])
