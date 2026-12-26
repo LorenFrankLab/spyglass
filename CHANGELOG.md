@@ -171,6 +171,12 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     - `LFPOutput` gains an `LFPV2` part. Everyone who shares a database must
         upgrade, because older versions have no code for it. Pass `part_name` to
         `LFPOutput.insert`, or a key that fits rows of two sources raises
+    - Restrict `LFPOutput` by `merge_id` once an `LFPV1` and an `LFPV2` share an
+        electrode group and interval. The key of an LFP then matches both
+        sources, and these raise "Found 2 potential parts" or "parents":
+        `merge_get_part` and `fetch_nwb` with a partial key, and
+        `merge_get_parent`, `merge_restrict_class` and `get_source_from_key`
+        with any key that is not a `merge_id`
     - Add `LFPArtifactParams`, `LFPArtifactSelection` and `LFPArtifactDetection`
         in `spyglass.lfp.v2.lfp_artifact`. They work on `LFPV1`, `LFPV2` and
         `ImportedLFP` rows of `LFPOutput`. Register an imported LFP first, with
