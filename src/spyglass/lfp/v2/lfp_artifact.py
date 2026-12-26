@@ -39,14 +39,16 @@ class LFPArtifactParams(FixedRowsMixin, SpyglassMixin, dj.Lookup):
     none
         Finds no artifacts.
     mad_default
-        The numbers of v1's ``default_mad``, but it removes 50 ms around each
+        The threshold of v1's ``default_mad``. An artifact has to be on more
+        than 25% of the electrodes instead of 10%, because ripples can pass
+        the threshold on a few electrodes. It removes 50 ms around each
         artifact instead of 10 ms, because the tail of an artifact disturbs
         the theta band.
     difference_default
         The numbers of v1's ``default_difference``. The thresholds are in
         microvolts, but v1 compared them with raw counts. It is as sensitive
         as v1 only where one raw count is 1 uV, as in files written by
-        ``trodes_to_nwb``.
+        ``trodes_to_nwb``. It can mark many ripples as artifacts.
     """
 
     definition = """
@@ -63,7 +65,7 @@ class LFPArtifactParams(FixedRowsMixin, SpyglassMixin, dj.Lookup):
             "mad",
             {
                 "mad_thresh": 6.0,
-                "proportion_above_thresh": 0.1,
+                "proportion_above_thresh": 0.25,
                 "removal_window_ms": 50.0,
             },
         ),

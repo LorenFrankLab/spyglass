@@ -112,8 +112,15 @@ def test_raw_to_band(
     margin = MARGIN[params] / 1000
     assert row.fetch1("edge_margin_s") == pytest.approx(margin)
 
-    # NaN from a margin before each artifact to a margin after it.
-    artifacts = (tables.artifacts & key).fetch1("artifact_times")
+    # NaN from a margin before each artifact to a margin after it. The second
+    # pulse is only on the reference.
+    shared = (tables.artifacts & key).fetch1("artifact_times")
+    on_reference = (
+        tables.artifacts.Electrode & key & {"electrode_id": 9}
+    ).fetch1("artifact_times")
+    assert not np.any(np.abs(shared - waves.pulses["electrode 9"]) < 1)
+    assert np.any(np.abs(on_reference - waves.pulses["electrode 9"]) < 1)
+    artifacts = np.concatenate([shared, on_reference])
     distance = np.min(
         [np.maximum(start - times, times - stop) for start, stop in artifacts],
         axis=0,

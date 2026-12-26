@@ -23,7 +23,7 @@ def stored_lfp(lfp):
 
 
 def test_shipped_params(tables, lfp):
-    """v1's numbers, but for the removal window of the MAD detector."""
+    """v1's numbers, but for two of the MAD detector."""
     lfp.v1.LFPArtifactDetectionParameters().insert_default()
 
     def v1(name):
@@ -41,7 +41,11 @@ def test_shipped_params(tables, lfp):
     assert v2("none") == ("none", {})
     assert v2("mad_default") == (
         "mad",
-        {**v1("default_mad"), "removal_window_ms": 50},
+        {
+            **v1("default_mad"),
+            "proportion_above_thresh": 0.25,
+            "removal_window_ms": 50,
+        },
     )
     assert v2("difference_default") == ("difference", v1("default_difference"))
     n_rows = len(tables.artifact_params())
@@ -286,22 +290,23 @@ def test_group_that_gained_an_electrode_is_refused(tables, waves, make_lfp):
 @pytest.mark.parametrize("params", ["mad_default", "difference_default"])
 @pytest.mark.parametrize("source", SOURCES)
 def test_pulses_are_found(tables, waves, make_lfp, detect_in, source, params):
-    """Both pulses count, since 1 of 4 electrodes is above the proportion."""
+    """One of 4 electrodes is enough for "difference", but not for "mad"."""
     merge_id, _ = make_lfp(source, waves.name, "read", waves.electrodes)
     row = tables.artifacts & detect_in(waves.name, merge_id, params)
     artifacts = row.fetch1("artifact_times")
     half_window = {"mad_default": 0.025, "difference_default": 0.005}[params]
+    pulses = list(waves.pulses.values())
+    if params == "mad_default":
+        pulses = [waves.pulses["all"]]
     # The lowpass filter and the detector's windows can reach further.
-    for pulse in waves.pulses.values():
+    for pulse in pulses:
         hit = artifacts[
             (artifacts[:, 1] > pulse) & (artifacts[:, 0] < pulse + 0.02)
         ]
         assert hit.min() <= pulse - half_window + 0.002
         assert hit.max() >= pulse + 0.019 + half_window - 0.002
         assert np.all(np.abs(hit - pulse) < 0.1)
-    assert np.all(
-        np.abs(artifacts[:, :1] - list(waves.pulses.values())).min(axis=1) < 0.1
-    )
+    assert np.all(np.abs(artifacts[:, :1] - pulses).min(axis=1) < 0.1)
 
     # The interval is what is left of the valid times.
     interval = (tables.intervals & row.fetch1()).fetch1()

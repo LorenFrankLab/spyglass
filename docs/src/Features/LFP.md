@@ -110,7 +110,7 @@ at the lowest point of the wave.
 | `LFPSelection.target_sampling_rate`                          | `LFPParams.target_sampling_rate`                                                              |
 | `LFPV1`                                                      | `LFPV2`                                                                                       |
 | `LFPArtifactDetectionParameters`                             | `LFPArtifactParams`                                                                           |
-| `default_mad`                                                | `mad_default`. It removes 50 ms around an artifact instead of 10 ms                           |
+| `default_mad`                                                | `mad_default`. It needs more than 25% of electrodes, not 10%, and removes 50 ms, not 10 ms    |
 | `default_difference`                                         | `difference_default`. Its thresholds are in microvolts                                        |
 | `default_difference_ref` and other `referencing`             | No equivalent. Artifacts are found without a reference                                        |
 | `none`                                                       | `none`                                                                                        |
@@ -143,23 +143,38 @@ other values, insert a row with a new name.
 ### Artifacts
 
 - `mad_default`: marks samples that are more than 6 scaled median absolute
-    deviations (MADs) from the electrode's median, on more than 10% of the
+    deviations (MADs) from the electrode's median, on more than 25% of the
     electrodes. A scaled MAD is similar to a standard deviation. It removes 25
     ms on each side. **Start with this one**, because it adapts to each
     electrode.
 - `difference_default`: marks samples where the signal changes by more than 500
     uV within 15 ms on at least 10% of the electrodes, and has a range of more
     than 1000 uV within 40 ms on at least 5% of them. It removes 5 ms on each
-    side. Use it if you know how large your artifacts are, or if `mad_default`
-    marks large slow waves that you want to keep.
+    side. Use it only if you know how large your artifacts are. **It can mark
+    many ripples as artifacts**, see below.
 - `none`: finds nothing. Use it to keep artifacts on purpose.
 
 An artifact that is only on a few electrodes is not removed from their bands,
-unless one of them is a reference. The summary of a run warns about these. With
-fewer than 10 electrodes, both parameter sets need only one electrode.
+unless one of them is a reference. The summary of a run warns about these.
 
-Look at some examples with `LFPBandV2.plot_example` before you trust any of
-them.
+In a small group, a few electrodes are enough. `mad_default` needs one electrode
+in a group of up to 3, and two in a group of 4 to 7. `difference_default` needs
+one in a group of up to 10.
+
+**Both can mark real ripples as artifacts.** We ran them on one epoch from each
+of 14 animals, with 14 to 56 electrodes, and counted the ripples that overlap a
+marked time. Ripples were detected without a limit on running speed.
+
+| Parameters                                   | Median animal | Range      |
+| -------------------------------------------- | ------------- | ---------- |
+| `mad_default`                                | 3%            | 0 to 21%   |
+| The same, with 10% of the electrodes (as v1) | 9%            | 0.3 to 66% |
+| `difference_default`                         | 34%           | 3 to 86%   |
+
+In the animal with 21%, most of the marked events that we looked at were
+movement artifacts. A higher proportion also misses artifacts that are on fewer
+electrodes. So look at some examples with `LFPBandV2.plot_example` before you
+trust any of them.
 
 ### Bands
 
@@ -172,8 +187,10 @@ valid stretches shorter than 1 s.
 
 ## Limits
 
-No real recording has been compared with version 1 yet. The statements about
-errors on this page come from simulated recordings.
+The filters were compared with version 1 on one epoch from each of 14 animals,
+and the artifact detection was run on the same epochs. The tables and
+`run_lfp_v2` have run only on simulated recordings and a short test file. The
+errors under "Edge margins" come from simulated recordings.
 
 ### Ripples
 

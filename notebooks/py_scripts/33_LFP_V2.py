@@ -242,9 +242,10 @@ print(run.summary())
 #   reference of each band electrode. The group in parentheses is a row in
 #   `LFPBandElectrodeGroup`, which the run made for you.
 # - **LFP merge id**: identifies this LFP in `LFPOutput`.
-# - **Warnings**: what to look at before you use the results. Electrode 64 has
-#   artifacts of its own. They stay in its bands, because too few other
-#   electrodes had them. If you see this, leave the electrode out.
+# - **Warnings**: what to look at before you use the results. Three electrodes
+#   have artifacts of their own. They stay in the bands, because too few other
+#   electrodes had them. Look at them with `plot_example` (below), and leave out
+#   an electrode that has many, such as 64.
 #
 
 # ## Load the results
@@ -384,12 +385,15 @@ margins.round(3)
 #   compared with how much that electrode varies. It adapts to each electrode.
 #   Start with this one.
 # - `difference_default` marks fast changes above a threshold in microvolts. Use
-#   it if you know how large your artifacts are, or if large slow waves are
-#   marked by `mad_default`.
+#   it only if you know how large your artifacts are. It can mark many ripples as
+#   artifacts.
 # - `none` keeps everything.
 #
 # The first two count an artifact only if enough electrodes have it at the same
-# time. This is the `proportion_above_thresh`.
+# time. This is the `proportion_above_thresh`. If it is low, ripples can be marked
+# as artifacts. The
+# [LFP page](https://lorenfranklab.github.io/spyglass/latest/Features/LFP/#artifacts)
+# says how often this happened in 14 recordings.
 #
 # Try more than one. The LFP is reused, so only the artifacts and the bands are
 # made again. We already have `mad_default` from the run above.
