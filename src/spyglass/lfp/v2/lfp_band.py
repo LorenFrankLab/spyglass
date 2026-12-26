@@ -21,13 +21,7 @@ from spyglass.lfp.v2.analytic import (
     signal_power,
 )
 from spyglass.lfp.v2.artifacts import ArtifactTimes, band_artifact_bounds
-from spyglass.lfp.v2.filtering import (
-    describe_filter,
-    design_filter,
-    edge_margin_samples,
-    filter_and_decimate,
-    plan_decimation,
-)
+from spyglass.lfp.v2.filtering import filter_and_decimate, plan_filter
 from spyglass.lfp.v2.lfp import add_empty_series, describe_times
 from spyglass.lfp.v2.lfp_artifact import LFPArtifactDetection
 from spyglass.lfp.v2.plotting import plot_band_window, plot_filter_response
@@ -646,12 +640,12 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             stored_lfp.open() as (lfp, timestamps, segments),
         ):
             # 1. Design the bandpass filter for the true rate of the LFP.
-            edges_hz = band_edges(params)
-            decimation, band_rate = plan_decimation(
-                segments.sampling_rate, params["target_sampling_rate"], edges_hz
+            bandpass = plan_filter(
+                band_edges(params),
+                segments.sampling_rate,
+                params["target_sampling_rate"],
             )
-            coefficients = design_filter(edges_hz, segments.sampling_rate)
-            margin = edge_margin_samples(coefficients)
+            margin, decimation = bandpass.margin_samples, bandpass.decimation
 
             # 2. Subtract the references, then bridge the artifacts.
             artifact_bounds = band_artifact_bounds(
@@ -701,12 +695,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
                     "lfp_band",
                     list(references),
                     band_times,
-                    filtering=describe_filter(
-                        edges_hz,
-                        len(coefficients),
-                        segments.sampling_rate,
-                        decimation,
-                    ),
+                    filtering=bandpass.describe(),
                     description=(
                         "LFP band in microvolts, made by spyglass "
                         f"{self._spyglass_version} (LFPBandV2) with parameters "
@@ -719,14 +708,14 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
                     ),
                 )
                 filter_and_decimate(
-                    source, coefficients, grid, out=series.data.dataset
+                    source, bandpass.coefficients, grid, out=series.data.dataset
                 )
 
         return [
             builder.analysis_file_name,
             series.object_id,
-            band_rate,
-            margin / segments.sampling_rate,
+            bandpass.output_rate,
+            bandpass.margin_s,
             valid_times,
             bounds_to_times(band_times, grid.output_bounds),
             target_times,

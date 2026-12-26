@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -92,46 +93,6 @@ def design_filter(
     )
 
 
-def describe_filter(
-    edges_hz: Sequence[float],
-    n_taps: int,
-    sampling_rate: float,
-    decimation: int,
-) -> str:
-    """Say in words how a series was filtered, to store with it.
-
-    Parameters
-    ----------
-    edges_hz : sequence of float
-        Frequencies as in ``design_filter``.
-    n_taps : int
-        Number of filter coefficients.
-    sampling_rate : float
-        Rate of the filtered data before downsampling, in Hz.
-    decimation : int
-        Number of input samples per kept sample.
-
-    Returns
-    -------
-    str
-    """
-    if len(edges_hz) == 2:
-        kind = "lowpass"
-        edges = f"pass {edges_hz[0]} Hz, stop {edges_hz[1]} Hz"
-    else:
-        kind = "bandpass"
-        edges = (
-            f"stop {edges_hz[0]} Hz, pass {edges_hz[1]} to {edges_hz[2]} Hz, "
-            f"stop {edges_hz[3]} Hz"
-        )
-    return (
-        f"Zero-phase linear-phase FIR {kind} filter: {edges}, {n_taps} taps, "
-        f"designed for {sampling_rate} Hz. Applied to each stretch without "
-        "time gaps on its own, with its first and last samples repeated beyond "
-        f"its ends. Samples kept: 1 of every {decimation}."
-    )
-
-
 def edge_margin_samples(coefficients: np.ndarray) -> int:
     """Return how far the end of the data disturbs the filter output.
 
@@ -211,6 +172,98 @@ def plan_decimation(
             "the output rate"
         )
     return decimation, output_rate
+
+
+@dataclass(frozen=True)
+class FilterPlan:
+    """A filter designed for some data, and how far to downsample its output.
+
+    Make it with ``plan_filter``.
+
+    Parameters
+    ----------
+    edges_hz : sequence of float
+        Frequencies as in ``design_filter``.
+    sampling_rate : float
+        Rate of the data to be filtered, in Hz.
+    coefficients : np.ndarray, shape (n_taps,)
+        From ``design_filter``.
+    margin_samples : int
+        From ``edge_margin_samples``.
+    decimation : int
+        Number of input samples per kept sample.
+    output_rate : float
+        True output rate in Hz, not rounded.
+    """
+
+    edges_hz: Sequence[float]
+    sampling_rate: float
+    coefficients: np.ndarray
+    margin_samples: int
+    decimation: int
+    output_rate: float
+
+    @property
+    def margin_s(self) -> float:
+        """Edge margin in seconds."""
+        return self.margin_samples / self.sampling_rate
+
+    def describe(self) -> str:
+        """Say in words how a series was filtered, to store with it."""
+        edges_hz = self.edges_hz
+        if len(edges_hz) == 2:
+            kind = "lowpass"
+            edges = f"pass {edges_hz[0]} Hz, stop {edges_hz[1]} Hz"
+        else:
+            kind = "bandpass"
+            edges = (
+                f"stop {edges_hz[0]} Hz, pass {edges_hz[1]} to {edges_hz[2]} "
+                f"Hz, stop {edges_hz[3]} Hz"
+            )
+        return (
+            f"Zero-phase linear-phase FIR {kind} filter: {edges}, "
+            f"{len(self.coefficients)} taps, designed for "
+            f"{self.sampling_rate} Hz. Applied to each stretch without time "
+            "gaps on its own, with its first and last samples repeated beyond "
+            f"its ends. Samples kept: 1 of every {self.decimation}."
+        )
+
+
+def plan_filter(
+    edges_hz: Sequence[float], sampling_rate: float, target_rate: float | None
+) -> FilterPlan:
+    """Design a filter for the rate of the data and choose the output rate.
+
+    Parameters
+    ----------
+    edges_hz : sequence of float
+        Frequencies as in ``design_filter``.
+    sampling_rate : float
+        True rate of the data to be filtered, in Hz.
+    target_rate : float or None
+        Requested output rate in Hz. None keeps every sample.
+
+    Returns
+    -------
+    FilterPlan
+
+    Raises
+    ------
+    ValueError
+        As ``plan_decimation`` and ``design_filter`` do.
+    """
+    decimation, output_rate = plan_decimation(
+        sampling_rate, target_rate, edges_hz
+    )
+    coefficients = design_filter(edges_hz, sampling_rate)
+    return FilterPlan(
+        edges_hz=edges_hz,
+        sampling_rate=sampling_rate,
+        coefficients=coefficients,
+        margin_samples=edge_margin_samples(coefficients),
+        decimation=decimation,
+        output_rate=output_rate,
+    )
 
 
 def filter_and_decimate(

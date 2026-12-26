@@ -69,11 +69,7 @@ from spyglass.common.common_region import BrainRegion
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
 from spyglass.lfp.lfp_merge import LFPOutput
 from spyglass.lfp.v2.artifacts import ArtifactTimes, band_artifact_bounds
-from spyglass.lfp.v2.filtering import (
-    design_filter,
-    edge_margin_samples,
-    plan_decimation,
-)
+from spyglass.lfp.v2.filtering import FilterPlan, plan_filter
 from spyglass.lfp.v2.lfp import (
     LFPV2,
     LFPParams,
@@ -456,12 +452,23 @@ band_electrode_group_name
             rate, margin_s = stored_band.fetch1(
                 "lfp_band_sampling_rate", "edge_margin_s"
             )
-        elif planned := attempt(band, _plan_band, row, lfp.sampling_rate):
-            rate, margin = planned
-            margin_s = margin / lfp.sampling_rate
+        elif bandpass := attempt(
+            band,
+            plan_filter,
+            band_edges(row),
+            lfp.sampling_rate,
+            row["target_sampling_rate"],
+        ):
+            rate, margin_s = bandpass.output_rate, bandpass.margin_s
             if requested is not None and lfp.valid_times is not None:
                 attempt(
-                    band, _check_band_times, row, margin, lfp, target, artifacts
+                    band,
+                    _check_band_times,
+                    row,
+                    bandpass.margin_samples,
+                    lfp,
+                    target,
+                    artifacts,
                 )
         stages.append(StageCheck(band, band, bool(stored_band), rate, margin_s))
 
@@ -525,22 +532,22 @@ def _plan_lfp(
     _LFPTimes or None
         None if the LFP would have no rate.
     """
-    edges_hz = lowpass_edges(params)
 
-    def design() -> tuple[TimeSegments, int, float, int]:
+    def design() -> tuple[TimeSegments, FilterPlan]:
         check_raw_valid_times(timestamps, raw.valid_times)
         segments = segments_from_valid_times(timestamps, raw.valid_times)
-        raw_rate = segments.sampling_rate
-        decimation, lfp_rate = plan_decimation(
-            raw_rate, params["target_sampling_rate"], edges_hz
+        return segments, plan_filter(
+            lowpass_edges(params),
+            segments.sampling_rate,
+            params["target_sampling_rate"],
         )
-        margin = edge_margin_samples(design_filter(edges_hz, raw_rate))
-        return segments, decimation, lfp_rate, margin
 
     def choose_times() -> tuple[np.ndarray, np.ndarray]:
-        grid = plan_output(timestamps, segments, requested_times, decimation)
+        grid = plan_output(
+            timestamps, segments, requested_times, lowpass.decimation
+        )
         valid_times = lfp_valid_times(
-            grid, timestamps, margin, params["min_segment_s"]
+            grid, timestamps, lowpass.margin_samples, params["min_segment_s"]
         )
         return bounds_to_times(timestamps, grid.sample_bounds), valid_times
 
@@ -551,26 +558,11 @@ def _plan_lfp(
         designed = problems.attempt("LFP", design)
         if designed is None:
             return None
-        segments, decimation, lfp_rate, margin = designed
+        segments, lowpass = designed
         times = None
         if requested_times is not None:
             times = problems.attempt("LFP", choose_times)
-    return _LFPTimes(lfp_rate, *(times or (None, None)))
-
-
-def _plan_band(params: dict, lfp_rate: float) -> tuple[float, int]:
-    """Work out the rate of a band in Hz, and its margin in LFP samples.
-
-    Raises
-    ------
-    ValueError
-        If the filter or the output rate does not suit the LFP.
-    """
-    edges_hz = band_edges(params)
-    _, band_rate = plan_decimation(
-        lfp_rate, params["target_sampling_rate"], edges_hz
-    )
-    return band_rate, edge_margin_samples(design_filter(edges_hz, lfp_rate))
+    return _LFPTimes(lowpass.output_rate, *(times or (None, None)))
 
 
 def _check_band_times(

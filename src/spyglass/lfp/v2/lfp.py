@@ -20,13 +20,7 @@ from spyglass.common.common_interval import (  # noqa: F401
 from spyglass.common.common_nwbfile import AnalysisNwbfile, Nwbfile
 from spyglass.common.common_session import Session  # noqa: F401
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup  # noqa: F401
-from spyglass.lfp.v2.filtering import (
-    describe_filter,
-    design_filter,
-    edge_margin_samples,
-    filter_and_decimate,
-    plan_decimation,
-)
+from spyglass.lfp.v2.filtering import filter_and_decimate, plan_filter
 from spyglass.lfp.v2.plotting import plot_filter_response
 from spyglass.lfp.v2.sources import (
     make_source,
@@ -383,21 +377,21 @@ requested_times
             segments = find_segments(timestamps)
 
             # 2. Design the lowpass filter for that rate.
-            edges_hz = lowpass_edges(params)
-            decimation, lfp_rate = plan_decimation(
-                segments.sampling_rate, params["target_sampling_rate"], edges_hz
+            lowpass = plan_filter(
+                lowpass_edges(params),
+                segments.sampling_rate,
+                params["target_sampling_rate"],
             )
-            coefficients = design_filter(edges_hz, segments.sampling_rate)
 
             # 3. Choose the samples to keep, and find which are valid.
             grid = plan_output(
-                timestamps, segments, requested_times, decimation
+                timestamps, segments, requested_times, lowpass.decimation
             )
             lfp_times = grid.read_timestamps(timestamps)
             valid_times = lfp_valid_times(
                 grid,
                 timestamps,
-                edge_margin_samples(coefficients),
+                lowpass.margin_samples,
                 params["min_segment_s"],
             )
 
@@ -408,12 +402,7 @@ requested_times
                     "lfp",
                     electrode_ids,
                     lfp_times,
-                    filtering=describe_filter(
-                        edges_hz,
-                        len(coefficients),
-                        segments.sampling_rate,
-                        decimation,
-                    ),
+                    filtering=lowpass.describe(),
                     description=(
                         "LFP in microvolts, made by spyglass "
                         f"{self._spyglass_version} (LFPV2) with parameters "
@@ -421,13 +410,13 @@ requested_times
                     ),
                 )
                 filter_and_decimate(
-                    source, coefficients, grid, out=series.data.dataset
+                    source, lowpass.coefficients, grid, out=series.data.dataset
                 )
 
         return [
             builder.analysis_file_name,
             series.object_id,
-            lfp_rate,
+            lowpass.output_rate,
             valid_times,
             bounds_to_times(lfp_times, grid.output_bounds),
             requested_times,
