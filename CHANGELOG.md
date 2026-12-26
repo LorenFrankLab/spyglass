@@ -190,7 +190,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
         used for ripple detection yet
     - Add `plot_response` to `LFPParams` and `LFPBandParams`, which draws a
         filter and its edge margin, and `LFPBandV2.plot_example`, which draws a
-        band under its LFP with the artifacts and margins shaded
+        band under its LFP. It shades the margins, the artifacts that were
+        removed and those of the electrode that were left in
     - Add `spyglass.lfp.v2.pipeline` for use in notebooks. `run_lfp_v2` makes an
         LFP, its artifacts and its bands in one call that is safe to repeat,
         `preflight_lfp_v2` first lists every problem with its fix, and

@@ -15,8 +15,8 @@ def plt(monkeypatch):
 
 
 @pytest.fixture(scope="module")
-def plotted(tables, waves, make_lfp, detect_in, add_target):
-    """Bands of electrodes 2 (minus 5) and 5, with one artifact removed."""
+def make_band(tables, waves, make_lfp, detect_in, add_target):
+    """Make a band of ``waves``, with only the first pulse removed."""
     tables.artifact_params.insert1(
         {
             "lfp_artifact_params_name": "mad half",
@@ -29,23 +29,36 @@ def plotted(tables, waves, make_lfp, detect_in, add_target):
         }
     )
     merge_id, group = make_lfp("LFPV2", waves.name, "plot", waves.electrodes)
-    key = {
-        **detect_in(waves.name, merge_id, "mad half"),
-        **tables.band_group.create_group(
-            waves.name, group, "plot", [2, 5], {2: 5}
-        ),
-        "target_interval_list_name": add_target(
-            waves.name, "both pulses", [[55, 75]]
-        ),
-    }
-    bands = {}
-    for name in ("theta_5_11", "ripple_150_250"):
-        band_key = tables.band_selection.insert_selection(
-            {**key, "lfp_band_params_name": name}
+    target = add_target(waves.name, "both pulses", [[55, 75]])
+
+    def make(electrodes, references, params):
+        key = tables.band_selection.insert_selection(
+            {
+                **detect_in(waves.name, merge_id, "mad half"),
+                **tables.band_group.create_group(
+                    waves.name,
+                    group,
+                    f"{electrodes} {references}",
+                    electrodes,
+                    references,
+                ),
+                "target_interval_list_name": target,
+                "lfp_band_params_name": params,
+            }
         )
-        tables.band.populate(band_key)
-        bands[name] = tables.band & band_key
-    return bands
+        tables.band.populate(key)
+        return tables.band & key
+
+    return make
+
+
+@pytest.fixture(scope="module")
+def plotted(make_band):
+    """Bands of electrodes 2 (minus 5) and 5, with one artifact removed."""
+    return {
+        name: make_band([2, 5], {2: 5}, name)
+        for name in ("theta_5_11", "ripple_150_250")
+    }
 
 
 def _spans(ax, start):
@@ -124,6 +137,82 @@ def test_plot_example_marks_what_is_not_valid(plt, tables, plotted):
         )
 
 
+def test_plot_example_shades_who_had_the_artifact(plt, waves, make_band):
+    """The pulse at 70 s is only on electrode 9."""
+    start = waves.pulses["electrode 9"] - 0.5
+    spans = {}
+    for reference in (9, 5):
+        band = make_band([2, 9], {2: reference}, "ripple_150_250")
+        for electrode in (2, 9):
+            axes = band.plot_example(electrode, start, 1).axes
+            top, bottom = (_spans(ax, start) for ax in axes)
+            assert list(top) == list(bottom)
+            spans[reference, electrode] = top
+    # Removed from every electrode, because it was subtracted from one.
+    for electrode in (2, 9):
+        removed = spans[9, electrode]
+        assert list(removed) == ["artifact", "not valid"]
+        ((begin, end),) = removed["artifact"]
+        assert begin < start + 0.5 and end > start + 0.52
+    # Otherwise it stays, and only electrode 9 has it.
+    assert spans[5, 2] == {}
+    assert list(spans[5, 9]) == ["artifact left in"]
+    np.testing.assert_allclose(
+        spans[5, 9]["artifact left in"], removed["artifact"]
+    )
+
+
+@pytest.fixture(scope="module")
+def long_artifacts(tables, ingest_recording, make_lfp, detect_in, add_target):
+    """Make a band of a recording with artifacts at 10-14 s and 20-21 s."""
+    times = np.arange(300_000) / 10_000
+    signal = 100 * np.sin(2 * np.pi * 8 * times)
+    for start, stop in ((10, 14), (20, 21)):
+        hit = (times >= start) & (times < stop)
+        signal[hit] += 3000 * np.sin(2 * np.pi * 3 * times[hit])
+    name = ingest_recording("lfpv2long", signal[:, None], [3], timestamps=times)
+    merge_id, group = make_lfp("LFPV2", name, "all", [3])
+
+    def make(params, target):
+        key = tables.band_selection.insert_selection(
+            {
+                **detect_in(name, merge_id),
+                **tables.band_group.create_group(name, group, "all", [3]),
+                "target_interval_list_name": add_target(
+                    name, f"from {target[0]} s", [target]
+                ),
+                "lfp_band_params_name": params,
+            }
+        )
+        tables.band.populate(key)
+        return tables.band & key
+
+    return make
+
+
+@pytest.mark.parametrize(
+    "params, target, expected",
+    [
+        ("ripple_150_250", [5, 30], 10),  # the edge with valid times before it
+        ("ripple_150_250", [12, 30], 14),  # valid times only after it
+        ("theta_5_11", [5, 30], 10),
+        ("theta_5_11", [16, 30], 20),  # its margins do not fit with it
+        ("ripple_150_250", [16, 30], 20.5),  # all of it fits
+    ],
+)
+def test_plot_example_of_a_long_artifact(
+    plt, long_artifacts, params, target, expected
+):
+    """The default plot always has some valid times in it."""
+    band = long_artifacts(params, target)
+    axes = band.plot_example().axes
+    times, drawn = axes[1].lines[1].get_data()
+    assert np.mean(np.isfinite(drawn)) > 0.2
+    first = float(axes[1].get_xlabel().split()[2])
+    assert first + times[-1] / 2 == pytest.approx(expected, abs=0.05)
+    assert "artifact" in _spans(axes[0], first)
+
+
 def test_plot_example_electrode_and_time(plt, plotted):
     band = plotted["theta_5_11"]
     assert "electrode 5" == band.plot_example(5).axes[0].get_title("left")[-11:]
@@ -140,7 +229,7 @@ def test_plot_breaks_the_line_at_a_gap(plt, tables):
     signal = np.sin(times)
     none = np.empty((0, 2))
     fig = plot_band_window(
-        times, signal, times, signal, none, np.array([[0, 1]]), "a", "b"
+        times, signal, times, signal, none, none, np.array([[0, 1]]), "a", "b"
     )
     x, y = fig.axes[0].lines[0].get_data()
     assert np.flatnonzero(np.isnan(y)).tolist() == [100]

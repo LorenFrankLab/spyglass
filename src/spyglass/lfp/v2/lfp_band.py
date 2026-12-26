@@ -868,8 +868,9 @@ edge_margin_s, valid_times, segment_times
             Electrode of the band. By default the first.
         start : float, optional
             Time of the first sample, in seconds. By default the first removed
-            artifact beside valid times is in the middle, or the plot starts
-            with the valid times if there is none.
+            artifact beside valid times is in the middle, or its edge if it is
+            too long to show valid times as well. Without one the plot starts
+            with the valid times.
         duration_s : float, optional
             By default 2 s, or four edge margins if that is longer.
 
@@ -878,7 +879,8 @@ edge_margin_s, valid_times, segment_times
         matplotlib.figure.Figure
             The LFP minus its reference above, and the band below. Artifacts
             that were removed are shaded, and so are the other times that are
-            not valid.
+            not valid. Artifacts of this electrode that were left in the valid
+            times, because too few others had them, have their own color.
 
         Raises
         ------
@@ -897,26 +899,19 @@ edge_margin_s, valid_times, segment_times
                 f"{list(references)}"
             )
         reference = references[electrode]
-        removed = fetch_artifact_times(row, references.values())
+        used_as_reference = set(references.values()) - {None}
+        found = fetch_artifact_times(row, {electrode, *used_as_reference})
         artifact_times = np.vstack(
-            [removed.group, *removed.by_electrode.values()]
+            [found.group, *(found.by_electrode[e] for e in used_as_reference)]
         )
         valid_times, _ = _fetch_valid_and_target_times(row)
 
         if duration_s is None:
             duration_s = max(2.0, 4 * row["edge_margin_s"])
         if start is None:
-            # Valid times start a margin and one sample after an artifact.
-            reach = 1.5 * row["edge_margin_s"]
-            beside = [
-                (a + b) / 2
-                for a, b in artifact_times[np.argsort(artifact_times[:, 0])]
-                if np.any(
-                    (valid_times[:, 0] <= b + reach)
-                    & (valid_times[:, 1] >= a - reach)
-                )
-            ]
-            start = beside[0] - duration_s / 2 if beside else valid_times[0, 0]
+            start = _choose_start(
+                artifact_times, valid_times, row["edge_margin_s"], duration_s
+            )
         window = np.array([[start, start + duration_s]])
 
         try:
@@ -949,6 +944,7 @@ edge_margin_s, valid_times, segment_times
             band_times,
             band,
             artifact_times,
+            found.by_electrode[electrode],
             valid_times,
             f"LFP, electrode {electrode}{minus}",
             f"{row['lfp_band_params_name']}, electrode {electrode}{minus}",
@@ -1028,6 +1024,43 @@ edge_margin_s, valid_times, segment_times
         # frames.
         frame.attrs["valid_times"] = np.asarray(valid_times).tolist()
         return frame
+
+
+def _choose_start(
+    artifact_times: np.ndarray,
+    valid_times: np.ndarray,
+    margin_s: float,
+    duration_s: float,
+) -> float:
+    """Choose a window that shows an artifact with valid times beside it.
+
+    Parameters
+    ----------
+    artifact_times : np.ndarray, shape (n_artifacts, 2)
+        In seconds, in any order.
+    valid_times : np.ndarray, shape (n_valid, 2)
+        In seconds.
+    margin_s, duration_s : float
+        Edge margin of the band and length of the window.
+
+    Returns
+    -------
+    float
+        Start of the window, in seconds.
+    """
+    # Valid times start a margin and one sample after an artifact.
+    reach = 1.5 * margin_s
+    starts, stops = valid_times.T
+    for a, b in artifact_times[np.argsort(artifact_times[:, 0])]:
+        is_before = np.any((stops >= a - reach) & (stops <= a))
+        is_after = np.any((starts <= b + reach) & (starts >= b))
+        if not (is_before or is_after):
+            continue
+        center = (a + b) / 2
+        if b - a + 2 * margin_s > 0.75 * duration_s:
+            center = a if is_before else b
+        return center - duration_s / 2
+    return starts[0]
 
 
 def _fetch_valid_and_target_times(row: Mapping) -> Iterator[np.ndarray]:

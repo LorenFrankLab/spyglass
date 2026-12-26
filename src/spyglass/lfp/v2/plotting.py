@@ -19,6 +19,7 @@ _LINE = "#2a78d6"
 _NOT_VALID_LINE = "#a6a6a6"
 _MARGIN = "#d9d9d9"
 _ARTIFACT = "#f5b895"
+_ARTIFACT_LEFT = "#cdb8ec"
 
 
 def plot_filter_response(
@@ -92,6 +93,7 @@ def plot_band_window(
     band_times: np.ndarray,
     band: np.ndarray,
     artifact_times: np.ndarray,
+    own_artifact_times: np.ndarray,
     valid_times: np.ndarray,
     lfp_label: str,
     band_label: str,
@@ -110,6 +112,9 @@ def plot_band_window(
         Band of that electrode in microvolts.
     artifact_times : np.ndarray, shape (n_artifacts, 2)
         Artifacts that were removed, in seconds.
+    own_artifact_times : np.ndarray, shape (n_own_artifacts, 2)
+        Artifacts of that electrode, in seconds. Any part of them in the valid
+        times was left in.
     valid_times : np.ndarray, shape (n_valid, 2)
         Valid times of the band in seconds.
     lfp_label, band_label : str
@@ -124,7 +129,8 @@ def plot_band_window(
     import matplotlib.pyplot as plt
 
     is_artifact = samples_in_intervals(lfp_times, artifact_times)
-    is_margin = ~is_artifact & ~samples_in_intervals(lfp_times, valid_times)
+    is_kept = samples_in_intervals(lfp_times, valid_times)
+    is_left = is_kept & samples_in_intervals(lfp_times, own_artifact_times)
     is_valid = samples_in_intervals(band_times, valid_times)
     # Seconds since 1970 have too many digits to read on an axis.
     first = band_times[0]
@@ -147,7 +153,8 @@ def plot_band_window(
     whole = np.array([[0, len(lfp_times)]])
     for mask, color, label in (
         (is_artifact, _ARTIFACT, "artifact"),
-        (is_margin, _MARGIN, "not valid"),
+        (is_left, _ARTIFACT_LEFT, "artifact left in"),
+        (~is_artifact & ~is_kept, _MARGIN, "not valid"),
     ):
         bounds = mask_to_bounds(mask, whole)
         # Up to the next sample, so that neighbours touch.
@@ -165,7 +172,7 @@ def plot_band_window(
             )
     handles, labels = axes[0].get_legend_handles_labels()
     if labels:
-        fig.legend(handles, labels, loc="outside upper right", ncols=2)
+        fig.legend(handles, labels, loc="outside upper right", ncols=3)
     return fig
 
 
