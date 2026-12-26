@@ -242,6 +242,11 @@ until ripple detection can use version 2 bands. This is an exception to the
 everyone who uses that database must upgrade Spyglass, because older versions
 have no code for it.
 
+An admin has to upgrade first and import `spyglass.lfp.v2.lfp_band` once, to
+declare the new tables. Until then, `import spyglass.lfp` fails for users who
+cannot
+[declare tables in shared schemas](../ForDevelopers/Management.md#declaring-tables-in-shared-schemas).
+
 ### Finding an LFP in `LFPOutput`
 
 Restrict `LFPOutput` by `merge_id`. If a version 1 and a version 2 LFP have the
