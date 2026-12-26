@@ -78,9 +78,8 @@ def run_all_steps(v2, make_segments):
             segments,
             v2.artifacts.parse_artifact_params(algorithm, params),
         )
-        used = [r for r in references.values() if r is not None]
         artifact_bounds = v2.artifacts.band_artifact_bounds(
-            artifacts, used, lfp_times, segments
+            artifacts.removed_with(references.values()), lfp_times, segments
         )
 
         # Band

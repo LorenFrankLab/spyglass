@@ -218,14 +218,15 @@ def test_reference_artifacts_count_for_the_band(v2, detect):
     x[2000, 3] = 5000
     x[2500, 0] = 5000
     run = detect(x, "mad", dict(MAD, proportion_above_thresh=0.5))
-    combine = v2.artifacts.band_artifact_bounds
-    where = (run.times, run.segments)
+
+    def removed(references):
+        return v2.artifacts.band_artifact_bounds(
+            run.found.removed_with(references), run.times, run.segments
+        ).tolist()
+
     assert run.group == [[995, 1006]]
-    assert combine(run.found, [], *where).tolist() == [[995, 1006]]
-    assert combine(run.found, [3, 3], *where).tolist() == [
-        [995, 1016],
-        [1995, 2006],
-    ]
+    assert removed([None]) == [[995, 1006]]
+    assert removed([3, None, 3]) == [[995, 1016], [1995, 2006]]
 
 
 def test_artifacts_merge_only_within_a_segment(v2, make_segments):
@@ -234,5 +235,7 @@ def test_artifacts_merge_only_within_a_segment(v2, make_segments):
         group=times[[[10, 19], [90, 99], [100, 105]]],
         by_electrode={1: times[[[20, 25]]], 2: times[[[27, 30], [5, 12]]]},
     )
-    bounds = v2.artifacts.band_artifact_bounds(found, [2, 1], times, segments)
+    bounds = v2.artifacts.band_artifact_bounds(
+        found.removed_with([2, 1]), times, segments
+    )
     assert bounds.tolist() == [[5, 26], [27, 31], [90, 100], [100, 106]]

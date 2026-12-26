@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from operator import index
 
 import datajoint as dj
@@ -446,9 +446,8 @@ def _fetch_inputs(key: dict) -> list:
         Where the LFP is, and its valid times.
     references : dict of int to int or None
         Reference of each band electrode, in increasing order of electrodes.
-    artifacts : ArtifactTimes
-        Artifacts of the LFP, with those of single electrodes only for the
-        references.
+    removed_times : np.ndarray, shape (n_artifacts, 2)
+        Artifacts to remove, in seconds.
     target_times : np.ndarray, shape (n_targets, 2)
         Requested times in seconds.
 
@@ -477,29 +476,23 @@ def _fetch_inputs(key: dict) -> list:
         )
     check_band_electrodes(key, references)
 
-    artifacts = fetch_artifact_times(key, references.values())
+    removed_times = fetch_artifact_times(key).removed_with(references.values())
     target = fetch_times(key["nwb_file_name"], key["target_interval_list_name"])
     check_target_has_lfp(target, stored_lfp.valid_times)
-    return [params, stored_lfp, references, artifacts, target.times]
+    return [params, stored_lfp, references, removed_times, target.times]
 
 
-def fetch_artifact_times(
-    key: Mapping, reference_ids: Iterable[int | None]
-) -> ArtifactTimes:
-    """Fetch the artifacts that are removed from bands with these references.
+def fetch_artifact_times(key: Mapping) -> ArtifactTimes:
+    """Fetch the artifacts that were found in an LFP.
 
     Parameters
     ----------
     key : mapping
         Primary key of ``LFPArtifactDetection``. May have more fields.
-    reference_ids : iterable of int or None
-        References of the band. None is ignored.
 
     Returns
     -------
     ArtifactTimes
-        Artifacts of the LFP, with those of single electrodes only for the
-        references.
 
     Raises
     ------
@@ -516,16 +509,13 @@ def fetch_artifact_times(
             "LFPArtifactDetection.populate, with the parameters 'none' to keep "
             "artifacts"
         )
-    reference_ids = set(reference_ids)
     by_electrode = (LFPArtifactDetection.Electrode & detection.proj()).fetch(
         "electrode_id", "artifact_times", order_by="electrode_id"
     )
     return ArtifactTimes(
         group=detection.fetch1("artifact_times"),
         by_electrode={
-            int(electrode): times
-            for electrode, times in zip(*by_electrode)
-            if electrode in reference_ids
+            int(electrode): times for electrode, times in zip(*by_electrode)
         },
     )
 
@@ -607,7 +597,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         params: dict,
         stored_lfp: StoredLFP,
         references: dict[int, int | None],
-        artifacts: ArtifactTimes,
+        removed_times: np.ndarray,
         target_times: np.ndarray,
     ) -> list:
         """Filter the LFP and write the band to an analysis file.
@@ -616,7 +606,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         ----------
         key : dict
             Primary key of ``LFPBandSelection``.
-        params, stored_lfp, references, artifacts, target_times
+        params, stored_lfp, references, removed_times, target_times
             From ``_fetch_inputs``.
 
         Returns
@@ -643,7 +633,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
 
             # 2. Subtract the references, then bridge the artifacts.
             artifact_bounds = band_artifact_bounds(
-                artifacts, artifacts.by_electrode, timestamps, segments
+                removed_times, timestamps, segments
             )
             source = make_band_source(
                 lfp, references, artifact_bounds, segments
@@ -917,11 +907,8 @@ edge_margin_s, valid_times, segment_times, target_times
                 f"{list(references)}"
             )
         reference = references[electrode]
-        used_as_reference = set(references.values()) - {None}
-        found = fetch_artifact_times(row, {electrode, *used_as_reference})
-        artifact_times = np.vstack(
-            [found.group, *(found.by_electrode[e] for e in used_as_reference)]
-        )
+        found = fetch_artifact_times(row)
+        artifact_times = found.removed_with(references.values())
         valid_times = fetch_valid_times(row)
 
         if duration_s is None:

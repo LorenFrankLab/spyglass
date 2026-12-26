@@ -68,7 +68,7 @@ from spyglass.common.common_nwbfile import Nwbfile
 from spyglass.common.common_region import BrainRegion
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
 from spyglass.lfp.lfp_merge import LFPOutput
-from spyglass.lfp.v2.artifacts import ArtifactTimes, band_artifact_bounds
+from spyglass.lfp.v2.artifacts import band_artifact_bounds
 from spyglass.lfp.v2.filtering import FilterPlan, plan_filter
 from spyglass.lfp.v2.lfp import (
     LFPV2,
@@ -438,9 +438,11 @@ band_electrode_group_name
         )
 
     # The bands.
-    artifacts = None
+    removed_times = np.empty((0, 2))
     if artifact_key:
-        artifacts = fetch_artifact_times(artifact_key, wanted.values())
+        removed_times = fetch_artifact_times(artifact_key).removed_with(
+            wanted.values()
+        )
     for band, row in band_rows.items():
         if not (row and lfp):
             continue
@@ -468,7 +470,7 @@ band_electrode_group_name
                     bandpass.margin_samples,
                     lfp,
                     target,
-                    artifacts,
+                    removed_times,
                 )
         stages.append(StageCheck(band, band, bool(stored_band), rate, margin_s))
 
@@ -570,27 +572,22 @@ def _check_band_times(
     margin: int,
     lfp: _LFPTimes,
     target: Interval,
-    artifacts: ArtifactTimes | None,
+    removed_times: np.ndarray,
 ) -> None:
     """Raise if a band would have no valid times.
 
-    ``artifacts`` is None if they were not searched for yet.
+    ``removed_times`` is empty if artifacts were not searched for yet.
     """
     check_target_has_lfp(target, lfp.valid_times)
     timestamps, segments = evenly_spaced_segments(
         lfp.segment_times, lfp.sampling_rate
     )
-    bounds = np.empty((0, 2), dtype=int)
-    if artifacts:
-        bounds = band_artifact_bounds(
-            artifacts, artifacts.by_electrode, timestamps, segments
-        )
     band_valid_times(
         timestamps,
         segments,
         target.times,
         lfp.valid_times,
-        bounds,
+        band_artifact_bounds(removed_times, timestamps, segments),
         margin,
         params["min_segment_s"],
     )
@@ -979,15 +976,12 @@ class LFPRun:
         """
         if not self.band_keys:
             return {}
-        found = fetch_artifact_times(
-            self.artifact_key, self.references.values()
-        )
-        counts = {
-            electrode: int(
-                np.sum(~samples_in_intervals(times.mean(axis=1), found.group))
-            )
-            for electrode, times in found.by_electrode.items()
-        }
+        found = fetch_artifact_times(self.artifact_key)
+        counts = {}
+        for reference in sorted(set(self.references.values()) - {None}):
+            middles = found.by_electrode[reference].mean(axis=1)
+            is_in_group = samples_in_intervals(middles, found.group)
+            counts[reference] = int(np.sum(~is_in_group))
         return {electrode: n for electrode, n in counts.items() if n}
 
     def summary(self) -> str:

@@ -132,6 +132,32 @@ class ArtifactTimes:
     group: np.ndarray
     by_electrode: dict[int, np.ndarray]
 
+    def removed_with(self, reference_ids: Iterable[int | None]) -> np.ndarray:
+        """Collect the artifacts to remove from a band with these references.
+
+        Referencing copies an artifact on the reference to every channel, so
+        those count even when too few electrodes had them to be a group
+        artifact.
+
+        Parameters
+        ----------
+        reference_ids : iterable of int or None
+            References of the band. None, and electrodes that were not
+            searched, are ignored.
+
+        Returns
+        -------
+        np.ndarray, shape (n_artifacts, 2)
+            In seconds. They may overlap, and are not in order.
+        """
+        used = set(reference_ids)
+        on_references = [
+            times
+            for electrode, times in self.by_electrode.items()
+            if electrode in used
+        ]
+        return np.vstack([self.group, *on_references])
+
 
 def parse_artifact_params(
     algorithm: str, params: Mapping[str, float]
@@ -238,22 +264,14 @@ def detect_artifacts(
 
 
 def band_artifact_bounds(
-    artifacts: ArtifactTimes,
-    reference_ids: Iterable[int],
-    timestamps: np.ndarray,
-    segments: TimeSegments,
+    removed_times: np.ndarray, timestamps: np.ndarray, segments: TimeSegments
 ) -> np.ndarray:
-    """Combine the artifacts that matter for a referenced band.
-
-    Referencing copies an artifact on the reference to every channel, so those
-    count even when too few electrodes had them to be a group artifact.
+    """Find the samples of the artifacts to remove from a band.
 
     Parameters
     ----------
-    artifacts : ArtifactTimes
-        Artifacts found in the LFP that the band is made from.
-    reference_ids : iterable of int
-        Electrodes used as a reference.
+    removed_times : np.ndarray, shape (n_times, 2)
+        From ``ArtifactTimes.removed_with``, in seconds.
     timestamps : np.ndarray, shape (n_time,)
         Sample times of the LFP in seconds.
     segments : TimeSegments
@@ -265,9 +283,9 @@ def band_artifact_bounds(
         Sample bounds in order. Artifacts that overlap or touch are merged,
         except across a segment edge.
     """
-    times = [artifacts.by_electrode[int(e)] for e in sorted(set(reference_ids))]
-    bounds = times_to_bounds(timestamps, np.vstack([artifacts.group, *times]))
-    return _merge_bounds(bounds, segments.bounds)
+    return _merge_bounds(
+        times_to_bounds(timestamps, removed_times), segments.bounds
+    )
 
 
 def _exceeds_mad(signal: np.ndarray, params: MadParams) -> np.ndarray:
