@@ -443,6 +443,7 @@ band_electrode_group_name
         removed_times = fetch_artifact_times(artifact_key).removed_with(
             wanted.values()
         )
+    has_times = requested is not None and lfp and lfp.valid_times is not None
     for band, row in band_rows.items():
         if not (row and lfp):
             continue
@@ -454,6 +455,10 @@ band_electrode_group_name
             rate, margin_s = stored_band.fetch1(
                 "lfp_band_sampling_rate", "edge_margin_s"
             )
+            if has_times:
+                attempt(
+                    band, stored_band.check_times, target.times, lfp.valid_times
+                )
         elif bandpass := attempt(
             band,
             plan_filter,
@@ -462,7 +467,7 @@ band_electrode_group_name
             row["target_sampling_rate"],
         ):
             rate, margin_s = bandpass.output_rate, bandpass.margin_s
-            if requested is not None and lfp.valid_times is not None:
+            if has_times:
                 attempt(
                     band,
                     _check_band_times,

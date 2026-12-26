@@ -723,6 +723,30 @@ def test_times_that_changed_after_the_lfp_was_made(
     assert pipeline.run_lfp_v2(*stored_call, "ripple_150_250").computed == set()
 
 
+def test_times_that_changed_after_a_band_was_made(
+    pipeline, tables, session, add_target
+):
+    """The LFP still fits the interval, but the band was made from an edit."""
+    target = add_target(session.name, "edited for a band", [[62, 66]])
+    call = (session.name, "good", target, DEFAULT, "none")
+    run = pipeline.run_lfp_v2(*call, "ripple_150_250")
+    interval = {"nwb_file_name": session.name, "interval_list_name": target}
+    tables.intervals.update1({**interval, "valid_times": np.array([[62, 65]])})
+    tables.band.populate(
+        tables.band_selection.insert_selection(
+            {
+                **run.band_keys["ripple_150_250"],
+                "lfp_band_params_name": "theta_5_11",
+            }
+        )
+    )
+    tables.intervals.update1({**interval, "valid_times": np.array([[62, 66]])})
+    assert pipeline.preflight_lfp_v2(*call, "ripple_150_250")
+    (problem,) = pipeline.preflight_lfp_v2(*call, BANDS).problems
+    assert problem.startswith("theta_5_11: the target interval")
+    assert "changed after this band was made" in problem
+
+
 def test_bands_settings_need_bands(pipeline, session):
     for extra in (
         dict(references={2: 9}),
