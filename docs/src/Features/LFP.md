@@ -155,7 +155,16 @@ other values, insert a row with a new name.
 - `none`: finds nothing. Use it to keep artifacts on purpose.
 
 An artifact that is only on a few electrodes is not removed from their bands,
-unless one of them is a reference. The summary of a run warns about these.
+unless one of them is a reference. The summary of a run warns about these. Look
+at some with `LFPBandV2.plot_example`, because large sharp waves and dentate
+spikes are counted as well. If they are artifacts, leave the electrode out: a
+jump on one electrode can look like a ripple.
+
+**Small bursts of muscle activity**, such as chewing, are a problem for both.
+They have power between 150 and 250 Hz, so they can look like ripples, but they
+are no larger than the rest of the LFP. In simulated recordings, `mad_default`
+found none of them, and each made a false ripple. `difference_default` found
+about two in three, but also marked many ripples.
 
 In a small group, a few electrodes are enough. `mad_default` needs one electrode
 in a group of up to 3, and two in a group of 4 to 7. `difference_default` needs
@@ -170,6 +179,12 @@ marked time. Ripples were detected without a limit on running speed.
 | `mad_default`                                | 3%            | 0 to 21%   |
 | The same, with 10% of the electrodes (as v1) | 9%            | 0.3 to 66% |
 | `difference_default`                         | 34%           | 3 to 86%   |
+
+A likely reason is where the electrodes are. Sharp waves are largest in the
+stratum radiatum, and dentate spikes in the dentate gyrus, so a few electrodes
+there can pass the threshold together. In 12 simulated recordings with 2 of 16
+electrodes in the dentate gyrus, 10% of the electrodes removed every dentate
+spike, and 25% removed none.
 
 In the animal with 21%, most of the marked events that we looked at were
 movement artifacts. A higher proportion also misses artifacts that are on fewer
