@@ -63,21 +63,28 @@ def _spans(ax, start):
     }
 
 
-def test_plot_example_draws_the_waves(plt, waves, plotted):
-    fig = plotted["theta_5_11"].plot_example(2, start=65, duration_s=1)
+@pytest.mark.parametrize("electrode, reference", [(2, 5), (5, None)])
+def test_plot_example_draws_the_waves(
+    plt, waves, plotted, electrode, reference
+):
+    fig = plotted["theta_5_11"].plot_example(electrode, 65, 1)
     top, bottom = fig.axes
     times = 65 + np.arange(1001) / 1000
     x, y = top.lines[0].get_data()
     np.testing.assert_allclose(x, times - 65, atol=1e-9)
     theta, ripple = (
-        waves.analytic(band, 2, 5, times).real for band in ("theta", "ripple")
+        waves.analytic(band, electrode, reference, times).real
+        for band in ("theta", "ripple")
     )
     np.testing.assert_allclose(y, theta + ripple, atol=2)
     for line in bottom.lines:
         np.testing.assert_allclose(line.get_xdata(), times - 65, atol=1e-9)
         np.testing.assert_allclose(line.get_ydata(), theta, atol=2)
     assert "65.000 s" in bottom.get_xlabel()
-    assert "electrode 2 minus electrode 5" in top.get_title("left")
+    minus = f" minus electrode {reference}" if reference else ""
+    title = f"electrode {electrode}{minus}"
+    assert top.get_title("left").endswith(title)
+    assert bottom.get_title("left").endswith(title)
     assert "theta_5_11" in bottom.get_title("left")
     assert top.get_ylabel() == bottom.get_ylabel() == "uV"
     assert _spans(top, 65) == {}
