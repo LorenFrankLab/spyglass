@@ -6,6 +6,7 @@ from spyglass.common.common_filter import FirFilterParameters  # noqa: F401
 from spyglass.common.common_interval import IntervalList  # noqa: F401
 from spyglass.lfp.lfp_imported import ImportedLFP  # noqa: F401
 from spyglass.lfp.v1.lfp import LFPV1  # noqa: F401
+from spyglass.lfp.v2.lfp import LFPV2  # noqa: F401
 from spyglass.utils.dj_merge_tables import _Merge
 from spyglass.utils.dj_mixin import SpyglassMixin
 
@@ -27,6 +28,13 @@ class LFPOutput(_Merge, SpyglassMixin):
         -> LFPV1
         """
 
+    class LFPV2(SpyglassMixin, dj.Part):  # noqa: F811
+        definition = """
+        -> master
+        ---
+        -> LFPV2
+        """
+
     class ImportedLFP(SpyglassMixin, dj.Part):  # noqa: F811
         definition = """
         -> master
@@ -44,7 +52,16 @@ class LFPOutput(_Merge, SpyglassMixin):
         """
 
     def fetch1_dataframe(self, *attrs, **kwargs):
-        """Fetch a single dataframe from the merged table."""
+        """Fetch a single dataframe from the merged table.
+
+        Returns
+        -------
+        pd.DataFrame, shape (n_time, n_electrodes)
+            LFP indexed by time in seconds, with columns numbered from 0 in the
+            order of the file. Values are as stored: microvolts for ``LFPV2``
+            rows, but the counts of the raw data for ``LFPV1`` rows.
+            ``LFPV2.fetch1_dataframe`` names the columns by electrode.
+        """
         # Note: `proj` below facilitates operator syntax eg Table & restrict
         _ = self.ensure_single_entry()
         try:

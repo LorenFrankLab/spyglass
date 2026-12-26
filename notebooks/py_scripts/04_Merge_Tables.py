@@ -99,7 +99,7 @@ lfp_key = {
 }
 lfp.v1.LFPSelection.insert1(lfp_key, skip_duplicates=True)
 lfp.v1.LFPV1().populate(lfp_key)
-LFPOutput.insert([lfp_key], skip_duplicates=True)
+LFPOutput.insert([lfp_key], part_name="LFPV1", skip_duplicates=True)
 
 # ## Helper functions
 #

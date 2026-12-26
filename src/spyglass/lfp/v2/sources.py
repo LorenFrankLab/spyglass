@@ -201,7 +201,7 @@ def make_source(
         If an electrode is not in a series, or the data are not
         (n_time, n_channels).
     """
-    stored_ids = _series_electrode_ids(series)
+    stored_ids = series_electrode_ids(series)
     if len(series.data.shape) != 2 or series.data.shape[1] != len(stored_ids):
         raise ValueError(
             f"Expected data of shape (n_time, {len(stored_ids)}) in series "
@@ -275,7 +275,7 @@ def make_band_source(
     )
 
 
-def _series_electrode_ids(series) -> np.ndarray:
+def series_electrode_ids(series) -> np.ndarray:
     """Electrode of each channel of a series, shape (n_channels,)."""
     return np.asarray(series.electrodes.table.id[:])[series.electrodes.data[:]]
 
@@ -284,7 +284,7 @@ def _microvolt_scaling(
     series, electrode_ids: Sequence[int]
 ) -> tuple[np.ndarray, float]:
     """Gain of each electrode, shape (n_electrodes,), and common offset."""
-    columns = _find(electrode_ids, _series_electrode_ids(series))
+    columns = _find(electrode_ids, series_electrode_ids(series))
     gain = np.full(len(columns), series.conversion * _MICROVOLTS_PER_VOLT)
     if series.channel_conversion is not None:
         gain *= np.asarray(series.channel_conversion[:])[columns]

@@ -9,6 +9,9 @@ import datajoint as dj
 import numpy as np
 import pandas as pd
 
+from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
+from spyglass.lfp.v2.sources import series_electrode_ids
+
 
 @contextmanager
 def naming_row(table_name: str, key: Mapping) -> Iterator[None]:
@@ -103,3 +106,40 @@ def _fetch_row(table: dj.Table, name: str) -> dict | None:
     """Fetch the stored row with this name, if there is one."""
     found = (table & {table.primary_key[0]: name}).fetch(as_dict=True)
     return found[0] if found else None
+
+
+def check_electrode_group(lfp_key: Mapping, lfp_series) -> None:
+    """Raise if the electrode group of an LFP changed after it was made.
+
+    Electrodes can be added to a group that is already in use, and its name
+    then no longer says which electrodes the stored LFP has.
+
+    Parameters
+    ----------
+    lfp_key : mapping
+        Key of the LFP, with ``nwb_file_name`` and
+        ``lfp_electrode_group_name``.
+    lfp_series : pynwb.ecephys.ElectricalSeries
+        The stored LFP.
+
+    Raises
+    ------
+    ValueError
+        If the group and the stored LFP have different electrodes.
+    """
+    group_key = {
+        k: lfp_key[k] for k in ("nwb_file_name", "lfp_electrode_group_name")
+    }
+    in_group = (LFPElectrodeGroup.LFPElectrode & group_key).fetch(
+        "electrode_id"
+    )
+    in_group = sorted(int(e) for e in in_group)
+    in_lfp = sorted(int(e) for e in series_electrode_ids(lfp_series))
+    if in_group != in_lfp:
+        raise ValueError(
+            f"Electrode group {group_key} changed after its LFP was made: it "
+            f"now has electrodes {in_group}, but the LFP has {in_lfp}. Put the "
+            "new set in a group with a new name, using "
+            "LFPElectrodeGroup.create_lfp_electrode_group, or delete the LFP "
+            "and populate it again"
+        )

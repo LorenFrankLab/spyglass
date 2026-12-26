@@ -163,6 +163,15 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
         Existing rows keep the old values; delete and repopulate them to update
         #1711
 
+- LFP
+
+    - Add `LFPParams`, `LFPSelection` and `LFPV2` in `spyglass.lfp.v2.lfp`. LFP
+        is stored in microvolts at the true sampling rate and is not filtered
+        across time gaps. `LFPV1` and its data are unchanged
+    - `LFPOutput` gains an `LFPV2` part. Everyone who shares a database must
+        upgrade, because older versions have no code for it. Pass `part_name` to
+        `LFPOutput.insert`, or a key that fits rows of two sources raises
+
 - Position
 
     - Separate `DLCPosVideo`, `TrodesPosVideo`, and `PositionVideo` to tri-part
