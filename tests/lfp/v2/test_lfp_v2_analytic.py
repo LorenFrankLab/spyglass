@@ -1,3 +1,5 @@
+import tracemalloc
+
 import h5py
 import numpy as np
 import pytest
@@ -46,3 +48,15 @@ def test_segment_inside_its_margins_is_nan(v2):
     np.testing.assert_array_equal(
         np.isfinite(analytic[:, 0]), np.isin(np.arange(30), np.arange(14, 25))
     )
+
+
+def test_memory_beyond_the_result_does_not_grow_with_electrodes(v2, tmp_path):
+    extra = []
+    for n_electrodes in (2, 24):
+        with h5py.File(tmp_path / f"{n_electrodes}.h5", "w") as f:
+            data = f.create_dataset("x", data=np.ones((200_000, n_electrodes)))
+            tracemalloc.start()
+            out = v2.analytic.analytic_signal(data, np.array([[0, 200_000]]), 9)
+            extra.append(tracemalloc.get_traced_memory()[1] - out.nbytes)
+            tracemalloc.stop()
+    assert extra[1] < 1.1 * extra[0]

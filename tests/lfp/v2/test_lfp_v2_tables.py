@@ -594,7 +594,13 @@ def test_failed_populate_leaves_no_row(
 
 
 @pytest.mark.parametrize(
-    "module", ["spyglass.lfp", "spyglass.lfp.lfp_merge", "spyglass.lfp.v2"]
+    "module",
+    [
+        "spyglass.lfp",
+        "spyglass.lfp.lfp_merge",
+        "spyglass.lfp.v2",
+        "spyglass.lfp.v2.lfp_band",
+    ],
 )
 def test_import_first(lfp, dj_config, module):
     """Each works as the first import of a new interpreter."""
