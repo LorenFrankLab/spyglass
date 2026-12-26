@@ -6,6 +6,7 @@ of 0.195 uV with a 40 uV offset, so the right LFP is known without filtering.
 
 import subprocess
 import sys
+from uuid import UUID
 
 import datajoint as dj
 import numpy as np
@@ -126,7 +127,7 @@ def test_params_name_is_used_once(tables):
     row = _params("once")
     tables.params.insert1(row)
     tables.params.insert1(row)
-    tables.params.insert([row, tuple(row.values())])
+    tables.params.insert([row, tuple(row.values()), _params("Once")])
     tables.params.insert(pd.DataFrame([row]))
     tables.params.insert(pd.DataFrame([row]).to_records(index=False))
     tables.params.insert1({**row, "note": 1}, ignore_extra_fields=True)
@@ -144,7 +145,7 @@ def test_params_name_is_used_once(tables):
         with pytest.raises(ValueError, match="once.*already used.*new name"):
             insert()
     with pytest.raises(ValueError, match="already used"):
-        tables.params.insert([_params("twice"), _params("twice", pass_hz=1)])
+        tables.params.insert([_params("twice"), _params("Twice", pass_hz=1)])
     with pytest.raises(NotImplementedError, match="new name"):
         tables.params.update1(changed)
     assert stored.fetch1() == row
@@ -192,6 +193,19 @@ def test_selection_can_be_repeated(tables, session, make_key):
     assert tables.selection.insert_selection(key) == key
     assert tables.selection.insert_selection(key) == key
     assert (tables.selection & key).fetch("KEY") == [key]
+
+
+def test_names_get_their_stored_spelling(
+    tables, session, make_key, populate, lfp
+):
+    """The merge id is a hash of the names, so one LFP must have one key."""
+    key = make_key(session, "Spelled", [4])
+    typed = {name: value.swapcase() for name, value in key.items()}
+    assert tables.selection.insert_selection(typed) == key
+    row = populate(typed)
+    assert row.fetch1("KEY") == key
+    expected = UUID(dj.hash.key_hash({**key, "source": "LFPV2"}))
+    assert (lfp.LFPOutput.LFPV2 & key).fetch1("merge_id") == expected
 
 
 @pytest.mark.parametrize(

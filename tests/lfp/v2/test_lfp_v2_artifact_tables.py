@@ -173,7 +173,13 @@ def test_selection_can_be_repeated(tables, waves, make_lfp):
     assert tables.artifact_selection.insert_selection(key) == key
     # A merge id that was copied as text selects the same row.
     as_text = {**key, "lfp_merge_id": str(merge_id)}
-    assert tables.artifact_selection.insert_selection(as_text) == as_text
+    assert tables.artifact_selection.insert_selection(as_text) == key
+    in_capitals = {
+        **key,
+        "nwb_file_name": waves.name.upper(),
+        "lfp_artifact_params_name": "NONE",
+    }
+    assert tables.artifact_selection.insert_selection(in_capitals) == key
     assert len(tables.artifact_selection()) == n_rows
     assert (tables.artifact_selection & as_text).fetch("KEY") == [key]
 

@@ -17,6 +17,7 @@ from spyglass.lfp.lfp_merge import LFPOutput
 from spyglass.lfp.v2.sources import MicrovoltSource, make_source
 from spyglass.lfp.v2.table_checks import (
     check_electrode_group,
+    is_same_name,
     leftover_entry_message,
 )
 from spyglass.lfp.v2.time_segments import (
@@ -143,7 +144,7 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
         raise ValueError(leftover_entry_message(source, lfp_merge_id))
     row = (LFPOutput().merge_get_parent_class(source) & part.fetch1()).fetch1()
     session_key = {"nwb_file_name": row["nwb_file_name"]}
-    if row["nwb_file_name"] != nwb_file_name:
+    if not is_same_name(row["nwb_file_name"], nwb_file_name):
         raise ValueError(
             f"the LFP belongs to session '{row['nwb_file_name']}', not to "
             f"'{nwb_file_name}'. Use the nwb_file_name of the LFP, or choose "

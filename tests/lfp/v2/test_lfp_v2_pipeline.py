@@ -492,6 +492,68 @@ def test_raw_times_that_someone_changed(pipeline, tables, ingest_recording):
     assert valid == ("computed", 3.0, 3.0, 100.0)
 
 
+def test_names_in_another_case(
+    pipeline, tables, session, add_target, count_rows
+):
+    """MySQL takes them for the stored names. So do the ids and the keys."""
+    tables.group.create_lfp_electrode_group(session.name, "cased", [2, 5, 9])
+    call = dict(
+        nwb_file_name=session.name,
+        lfp_electrode_group_name="cased",
+        target_interval_list_name=add_target(session.name, "Sleep", [[62, 68]]),
+        lfp_params=DEFAULT,
+        artifact_params="mad_default",
+        band_electrode_group_name="Mine",
+    )
+    other = {name: value.swapcase() for name, value in call.items()}
+    first = pipeline.run_lfp_v2(
+        **{**other, "band_electrode_group_name": "Mine"},
+        bands=["Ripple_150_250", "RIPPLE_150_250"],
+        band_electrodes=[2],
+    )
+    assert first.lfp_key == {
+        "nwb_file_name": session.name,
+        "lfp_electrode_group_name": "cased",
+        "target_interval_list_name": "Sleep",
+        "lfp_params_name": DEFAULT,
+    }
+    assert len(first.band("Ripple_150_250")) == 1
+    before = count_rows()
+    for names in (call, other):
+        again = pipeline.run_lfp_v2(**names, bands="ripple_150_250")
+        assert again.computed == set()
+        for name in ("lfp_key", "lfp_merge_id", "artifact_key", "band_keys"):
+            assert getattr(again, name) == getattr(first, name)
+        (problem,) = pipeline.preflight_lfp_v2(
+            **names, bands="ripple_150_250", band_electrodes=[5]
+        ).problems
+        assert "already used" in problem
+    assert count_rows() == before
+    (key,) = first.band_keys.values()
+    assert key["lfp_band_params_name"] == "ripple_150_250"
+    assert key["lfp_band_electrode_group_name"] == "Mine"
+
+
+def test_row_inserted_by_hand_in_another_case(
+    pipeline, tables, session, add_target
+):
+    """Its spelling is part of the merge id, so it is kept."""
+    target = add_target(session.name, "by hand", [[62, 68]])
+    key = {
+        "nwb_file_name": session.name,
+        "lfp_electrode_group_name": "GOOD",
+        "target_interval_list_name": target,
+        "lfp_params_name": DEFAULT,
+    }
+    tables.selection.insert1(key)
+    tables.lfp.populate(key)
+    call = (session.name, "good", target, DEFAULT, "none", "ripple_150_250")
+    run = pipeline.run_lfp_v2(*call)
+    assert run.lfp_key == key
+    assert run.computed == {"Artifacts", "ripple_150_250"}
+    assert pipeline.run_lfp_v2(*call).computed == set()
+
+
 def test_bands_settings_need_bands(pipeline, session):
     for extra in (
         dict(references={2: 9}),

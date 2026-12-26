@@ -433,6 +433,8 @@ def test_group_can_be_repeated(tables, group_args):
     key = create(*args, [5, 2], {2: 9})
     assert key == dict(zip(tables.band_group.primary_key, args))
     assert create(*args, np.array([2, 5]), {np.int64(2): 9, 5: None}) == key
+    in_capitals = [name.upper() for name in args]
+    assert create(*in_capitals, [2, 5], {2: 9}) == key
     assert tables.band_group.fetch_references(key) == {2: 9, 5: None}
     for electrodes, references in (
         ([2], {2: 9}),
@@ -543,6 +545,23 @@ def test_selection_can_be_repeated(tables, waves, make_key):
     n_rows = len(tables.band_selection())
     assert tables.band_selection.insert_selection(key) == key
     assert len(tables.band_selection()) == n_rows
+
+
+def test_names_in_another_case(tables, waves, make_key, make_lfp, add_target):
+    """insert_selection stores the names it finds. A plain insert may not."""
+    target = add_target(waves.name, "Any case", [[52, 56]])
+    key = make_key(waves.name, target=target)
+    typed = {
+        name: value.swapcase() if name.endswith("name") else value
+        for name, value in key.items()
+    }
+    # The file of the session is only found by its exact name.
+    by_hand = {**typed, "nwb_file_name": waves.name}
+    tables.band_selection.insert1(by_hand)
+    tables.band.populate(by_hand)
+    assert (tables.band & key).fetch1("KEY") == by_hand
+    (tables.band_selection & key).delete(safemode=False)
+    assert tables.band_selection.insert_selection(typed) == key
 
 
 def test_bad_selections(tables, waves, make_key, make_lfp, add_target):

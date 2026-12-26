@@ -38,7 +38,9 @@ from spyglass.lfp.v2.table_checks import (
     fetch_group_electrodes,
     fetch_params,
     fetch_times,
+    is_same_name,
     naming_row,
+    use_stored_names,
 )
 from spyglass.lfp.v2.time_segments import (
     bounds_to_times,
@@ -121,6 +123,7 @@ class LFPBandElectrodeGroup(SpyglassMixin, dj.Manual):
             "lfp_electrode_group_name": lfp_electrode_group_name,
             "lfp_band_electrode_group_name": lfp_band_electrode_group_name,
         }
+        key = use_stored_names(cls(), key)
         with naming_row(cls.__name__, key):
             check_session(nwb_file_name)
             wanted = pair_references(electrodes, references)
@@ -464,7 +467,9 @@ def _fetch_inputs(key: dict) -> list:
     """
     params = fetch_params(LFPBandParams, key["lfp_band_params_name"])
     stored_lfp = fetch_stored_lfp(key["nwb_file_name"], key["lfp_merge_id"])
-    if key["lfp_electrode_group_name"] != stored_lfp.lfp_electrode_group_name:
+    if not is_same_name(
+        key["lfp_electrode_group_name"], stored_lfp.lfp_electrode_group_name
+    ):
         raise ValueError(
             "the LFP was made from the electrode group "
             f"'{stored_lfp.lfp_electrode_group_name}', not from this one. Make "

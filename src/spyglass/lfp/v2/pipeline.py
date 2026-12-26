@@ -83,6 +83,8 @@ from spyglass.lfp.v2.table_checks import (
     fetch_group_electrodes,
     fetch_params,
     fetch_times,
+    is_same_name,
+    use_stored_names,
 )
 from spyglass.lfp.v2.time_segments import (
     TimeSegments,
@@ -146,7 +148,8 @@ class LFPPreflight:
     lfp_key : dict
         Primary key of the LFP.
     artifact_params, bands
-        As given to ``preflight_lfp_v2``.
+        As given to ``preflight_lfp_v2``. These and the names in ``lfp_key``
+        are spelled as they are stored.
     band_electrode_group_name : str or None
         Band electrode group that would be used. None without bands.
     makes_band_electrode_group : bool
@@ -269,12 +272,9 @@ band_electrode_group_name
         True if the run can start. ``summary()`` lists every problem with its
         fix, what already exists, the true output rates and the edge margins.
     """
-    bands = (
-        [bands] if isinstance(bands, str) else list(dict.fromkeys(bands or ()))
-    )
-    session_key = {"nwb_file_name": nwb_file_name}
+    bands = [bands] if isinstance(bands, str) else dict.fromkeys(bands or ())
     lfp_key = {
-        **session_key,
+        "nwb_file_name": nwb_file_name,
         "lfp_electrode_group_name": lfp_electrode_group_name,
         "target_interval_list_name": target_interval_list_name,
         "lfp_params_name": lfp_params,
@@ -284,14 +284,20 @@ band_electrode_group_name
 
     # What was asked for, whichever session it is for.
     lfp_row = attempt("LFP", fetch_params, LFPParams, lfp_params)
-    band_rows = {b: attempt(b, fetch_params, LFPBandParams, b) for b in bands}
+    band_rows = {}
+    for band in bands:
+        row = attempt(band, fetch_params, LFPBandParams, band)
+        band_rows[row["lfp_band_params_name"] if row else band] = row
+    bands = list(band_rows)
     artifact_row = None
     if artifact_params is not None:
         artifact_row = attempt(
             "Artifacts", fetch_params, LFPArtifactParams, artifact_params
         )
-        if artifact_row and artifact_row["algorithm"] == "none":
-            warnings.append(_NOT_CHECKED)
+        if artifact_row:
+            artifact_params = artifact_row["lfp_artifact_params_name"]
+            if artifact_row["algorithm"] == "none":
+                warnings.append(_NOT_CHECKED)
     elif bands:
         attempt("Artifacts", _ask_for_artifact_params)
     else:
@@ -305,9 +311,8 @@ band_electrode_group_name
             "leave them out"
         )
 
-    n_problems = len(problems)
-    attempt("Session", check_session, nwb_file_name)
-    if len(problems) > n_problems:
+    nwb_file_name = attempt("Session", check_session, nwb_file_name)
+    if nwb_file_name is None:
         return LFPPreflight(
             lfp_key,
             artifact_params,
@@ -317,6 +322,8 @@ band_electrode_group_name
         )
 
     # The LFP.
+    session_key = {"nwb_file_name": nwb_file_name}
+    lfp_key = use_stored_names(LFPSelection(), {**lfp_key, **session_key})
     members = attempt("LFP", fetch_group_electrodes, lfp_key)
     target = attempt("LFP", fetch_times, session_key, target_interval_list_name)
     raw = attempt("LFP", fetch_raw, nwb_file_name)
@@ -338,7 +345,10 @@ band_electrode_group_name
         )
     stages.append(
         StageCheck(
-            "LFP", lfp_params, bool(stored_lfp), lfp and lfp.sampling_rate
+            "LFP",
+            lfp_key["lfp_params_name"],
+            bool(stored_lfp),
+            lfp and lfp.sampling_rate,
         )
     )
 
@@ -347,7 +357,7 @@ band_electrode_group_name
     if artifact_row:
         if registered := LFPOutput.LFPV2 & lfp_key:
             artifact_key = _artifact_key(
-                nwb_file_name, registered.fetch1("merge_id"), artifact_params
+                lfp_key, registered.fetch1("merge_id"), artifact_params
             )
         is_stored = bool(artifact_key and LFPArtifactDetection & artifact_key)
         stages.append(StageCheck("Artifacts", artifact_params, is_stored))
@@ -566,6 +576,8 @@ def _choose_band_group(
     for row in rows:
         group = stored.setdefault(row["lfp_band_electrode_group_name"], {})
         group[row["electrode_id"]] = row["reference_electrode_id"]
+    if name is not None:
+        name = next((n for n in stored if is_same_name(n, name)), name)
 
     if name is not None and band_electrodes is references is None:
         wanted = stored.get(name)
@@ -678,11 +690,12 @@ def run_lfp_v2(
 
     kept, computed = [], set()
 
-    def make(stage, selection, table, key) -> None:
+    def make(stage, selection, table, key) -> dict:
         key = selection.insert_selection(key)
         if not table & key:
             computed.add(stage)
         table.populate(key)
+        return key
 
     lfp_key = report.lfp_key
     with _stage("LFP", kept):
@@ -695,10 +708,10 @@ def run_lfp_v2(
     artifact_key, band_keys = None, {}
     if artifact_params is not None:
         artifact_key = _artifact_key(
-            nwb_file_name, lfp_merge_id, artifact_params
+            lfp_key, lfp_merge_id, report.artifact_params
         )
         with _stage("Artifacts", kept):
-            make(
+            artifact_key = make(
                 "Artifacts",
                 LFPArtifactSelection,
                 LFPArtifactDetection,
@@ -708,18 +721,18 @@ def run_lfp_v2(
     if report.bands:
         with _stage("Band electrodes", kept):
             LFPBandElectrodeGroup.create_group(
-                nwb_file_name,
-                lfp_electrode_group_name,
+                lfp_key["nwb_file_name"],
+                lfp_key["lfp_electrode_group_name"],
                 report.band_electrode_group_name,
                 list(report.references),
                 report.references,
             )
     for band in report.bands:
-        band_keys[band] = _band_key(
+        band_key = _band_key(
             artifact_key, lfp_key, report.band_electrode_group_name, band
         )
         with _stage(band, kept):
-            make(band, LFPBandSelection, LFPBandV2, band_keys[band])
+            band_keys[band] = make(band, LFPBandSelection, LFPBandV2, band_key)
 
     return LFPRun(
         lfp_key=lfp_key,
@@ -745,10 +758,10 @@ def _stage(name: str, kept: list[str]) -> Iterator[None]:
     kept.append(name)
 
 
-def _artifact_key(nwb_file_name: str, merge_id: UUID, params_name: str) -> dict:
+def _artifact_key(lfp_key: dict, merge_id: UUID, params_name: str) -> dict:
     """Primary key of ``LFPArtifactDetection``."""
     return {
-        "nwb_file_name": nwb_file_name,
+        "nwb_file_name": lfp_key["nwb_file_name"],
         "lfp_merge_id": merge_id,
         "lfp_artifact_params_name": params_name,
     }
@@ -809,11 +822,12 @@ class LFPRun:
         -------
         LFPBandV2
         """
-        if name not in self.band_keys:
-            raise ValueError(
-                f"This run has no band '{name}'. It has {list(self.band_keys)}"
-            )
-        return LFPBandV2 & self.band_keys[name]
+        for stored_name, key in self.band_keys.items():
+            if is_same_name(stored_name, name):
+                return LFPBandV2 & key
+        raise ValueError(
+            f"This run has no band '{name}'. It has {list(self.band_keys)}"
+        )
 
     @property
     def references(self) -> dict[int, int | None]:

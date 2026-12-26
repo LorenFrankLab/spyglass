@@ -144,9 +144,10 @@ def new_parameter_rows(
         name = row[name_column]
         with naming_row(type(table).__name__, {name_column: name}):
             row = check_row({c: row[c] for c in columns})
-            stored = new_rows.get(name) or _fetch_row(table, name)
+            same_name = str(name).casefold()
+            stored = new_rows.get(same_name) or _fetch_row(table, name)
             if stored is None:
-                new_rows[name] = row
+                new_rows[same_name] = row
             elif {**stored, name_column: name} != row:
                 raise ValueError(
                     f"this name is already used for {stored}. Insert the new "
@@ -172,8 +173,51 @@ def _fetch_row(table: dj.Table | type[dj.Table], name: str) -> dict | None:
     return found[0] if found else None
 
 
+def use_stored_names(table: dj.Table, key: Mapping) -> dict:
+    """Spell the names in a key as they are stored.
+
+    MySQL ignores case when it compares names. Python does not, and neither
+    does the hash of a key that becomes a ``merge_id``.
+
+    Parameters
+    ----------
+    table : dj.Table
+        Table that the key is for. The row need not exist.
+    key : mapping
+        Its whole primary key.
+
+    Returns
+    -------
+    dict
+        The key of the row if it is stored. Otherwise each name is spelled as
+        in the table it comes from, and left as it is if that has none.
+    """
+    key = dict(key)
+    itself = dj.FreeTable(table.connection, table.full_table_name)
+    parents = table.parents(
+        primary=True, as_objects=True, foreign_key_info=True
+    )
+    for source, columns in [
+        *((parent, link["attr_map"]) for parent, link in parents),
+        (itself, {column: column for column in key}),
+    ]:
+        stored = (
+            source & {theirs: key[ours] for ours, theirs in columns.items()}
+        ).fetch("KEY")
+        if stored:
+            key.update({c: stored[0][theirs] for c, theirs in columns.items()})
+    return key
+
+
+def is_same_name(name: str, other: str) -> bool:
+    """Compare names as MySQL does, ignoring case."""
+    return name.casefold() == other.casefold()
+
+
 def check_key_fields(table: dj.Table, key: Mapping) -> dict:
     """Return a key in column order if it has exactly the primary key fields.
+
+    Its names are spelled as they are stored.
 
     Parameters
     ----------
@@ -195,7 +239,7 @@ def check_key_fields(table: dj.Table, key: Mapping) -> dict:
             f"{type(table).__name__} needs exactly {table.primary_key}, not "
             f"{list(key)}"
         )
-    return {field: key[field] for field in table.primary_key}
+    return use_stored_names(table, {c: key[c] for c in table.primary_key})
 
 
 def fetch_params(table: type[dj.Table], name: str) -> dict:
@@ -231,7 +275,7 @@ def fetch_params(table: type[dj.Table], name: str) -> dict:
     return row
 
 
-def check_session(nwb_file_name: str) -> None:
+def check_session(nwb_file_name: str) -> str:
     """Raise if a session does not exist.
 
     Parameters
@@ -239,17 +283,24 @@ def check_session(nwb_file_name: str) -> None:
     nwb_file_name : str
         Name of the session.
 
+    Returns
+    -------
+    str
+        The name as it is stored.
+
     Raises
     ------
     ValueError
         If ``Session`` has no such row.
     """
-    if not Session & {"nwb_file_name": nwb_file_name}:
+    session = Session & {"nwb_file_name": nwb_file_name}
+    if not session:
         raise ValueError(
             f"session '{nwb_file_name}' does not exist. Choose an "
             "nwb_file_name from Session, which ends in '_.nwb', or add the "
             "file with insert_sessions"
         )
+    return session.fetch1("nwb_file_name")
 
 
 def fetch_group_electrodes(group_key: Mapping) -> dict[int, bool]:
