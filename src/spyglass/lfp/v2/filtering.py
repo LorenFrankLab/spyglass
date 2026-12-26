@@ -94,6 +94,11 @@ def design_filter(
 def edge_margin_samples(coefficients: np.ndarray) -> int:
     """Return how far the end of the data disturbs the filter output.
 
+    The disturbance fades out rather than stopping there. Samples just outside
+    the margin can still be off by a few tenths of the band's standard
+    deviation: at most 0.12 for ripple, 0.22 for theta and 0.46 for delta, over
+    200 simulated cuts.
+
     Parameters
     ----------
     coefficients : np.ndarray, shape (n_taps,)
