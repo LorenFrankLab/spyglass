@@ -915,8 +915,9 @@ class LFPRun:
                 "some electrodes have artifacts of their own that were not "
                 "removed from the bands, because too few other electrodes had "
                 f"them. Electrode (number of artifacts): {_counts(left)}. "
-                "Leave the electrodes out, or use artifact parameters with a "
-                "lower proportion_above_thresh"
+                "Look at some with plot_example, because large sharp waves and "
+                "dentate spikes can be among them. Leave out the electrodes "
+                "with real artifacts"
             )
         return found
 
