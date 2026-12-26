@@ -747,11 +747,13 @@ edge_margin_s, valid_times, segment_times
                         f"Electrodes {missing} are not in this band, which has "
                         f"{electrode_ids}"
                     )
-                columns = [electrode_ids.index(e) for e in electrode_list]
-                electrode_ids = [electrode_ids[c] for c in columns]
+                positions = [electrode_ids.index(e) for e in electrode_list]
+                electrode_ids = [electrode_ids[p] for p in positions]
+                # h5py only accepts increasing, unique columns.
+                columns, order = np.unique(positions, return_inverse=True)
+                band = source.data[:, columns][:, order]
             else:
-                columns = slice(None)
-            band = source.data[:][:, columns]
+                band = source.data[:]
             times = source.timestamps[:]
         finally:
             self.close_nwb()

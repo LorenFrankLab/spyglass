@@ -4,6 +4,7 @@ The recording has known theta and ripple waves, so the right band is known
 without filtering.
 """
 
+import h5py
 import numpy as np
 import pytest
 
@@ -237,6 +238,32 @@ def test_chosen_electrodes(waves, make_key, populate, add_target):
         np.testing.assert_allclose(chosen[electrode], expected, atol=2)
     with pytest.raises(ValueError, match=r"\[9\] are not in this band"):
         row.compute_signal_phase([2, 9])
+
+
+def test_only_chosen_electrodes_are_read(
+    waves, make_key, populate, add_target, monkeypatch
+):
+    target = add_target(waves.name, "quiet", [[52, 56]])
+    electrodes = [2, 5, 9]
+    row = populate(
+        make_key(waves.name, electrodes, band_group="three", target=target)
+    )
+    everything = row.compute_signal_phase()
+    read = h5py.Dataset.__getitem__
+    widths = []
+
+    def record(self, *args, **kwargs):
+        values = read(self, *args, **kwargs)
+        if self.ndim == 2 and self.name.endswith("/data"):
+            widths.append(values.shape[1])
+        return values
+
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", record)
+    phase = row.compute_signal_phase([9])
+    pair = row.compute_signal_phase([9, 2, 9])
+    assert widths == [1, 2]
+    np.testing.assert_array_equal(phase, everything[[9]])
+    np.testing.assert_array_equal(pair, everything[[9, 2, 9]])
 
 
 @pytest.mark.parametrize("rate", [None, 250.0])
