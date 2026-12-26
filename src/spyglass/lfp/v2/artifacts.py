@@ -1,0 +1,326 @@
+"""Find large transients in the LFP, within one time segment at a time."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, fields
+from numbers import Real
+
+import numpy as np
+from scipy.ndimage import maximum_filter1d, minimum_filter1d
+from scipy.stats import median_abs_deviation
+
+from spyglass.lfp.v2.sources import MicrovoltSource
+from spyglass.lfp.v2.time_segments import (
+    TimeSegments,
+    bounds_to_mask,
+    bounds_to_times,
+    mask_to_bounds,
+    times_to_bounds,
+    widen_bounds,
+)
+
+# Time over which the difference detector measures a fast change.
+_FAST_CHANGE_MS = 15.0
+
+
+@dataclass(frozen=True)
+class NoArtifactParams:
+    """Parameters of the ``none`` algorithm, which finds no artifacts."""
+
+
+@dataclass(frozen=True)
+class MadParams:
+    """Parameters of the ``mad`` algorithm.
+
+    A sample is an artifact when its distance from the electrode's median, in
+    units of the normal-scaled median absolute deviation (MAD), exceeds
+    ``mad_thresh`` on more than a given proportion of the electrodes.
+
+    Parameters
+    ----------
+    mad_thresh : float
+        Threshold in scaled MADs, similar to standard deviations.
+    proportion_above_thresh : float
+        Proportion of electrodes that must be exceeded, from 0 (any one
+        electrode is enough) to just under 1 (all electrodes).
+    removal_window_ms : float
+        Half of this is added to each side of an artifact.
+    """
+
+    mad_thresh: float
+    proportion_above_thresh: float
+    removal_window_ms: float
+
+    def __post_init__(self) -> None:
+        _check(self, "mad_thresh", "above 0", lambda x: x > 0)
+        _check(self, "removal_window_ms", "0 or more", lambda x: x >= 0)
+        # The count must be above the proportion, which is impossible at 1.
+        _check(
+            self,
+            "proportion_above_thresh",
+            "at least 0 and below 1",
+            lambda x: 0 <= x < 1,
+        )
+
+
+@dataclass(frozen=True)
+class DifferenceParams:
+    """Parameters of the ``difference`` algorithm.
+
+    A sample is an artifact when the signal changes by more than
+    ``amplitude_thresh_1st`` over the 15 ms around it, and its range within the
+    local window exceeds ``amplitude_thresh_2nd``. Each condition must hold on
+    at least its own proportion of the electrodes.
+
+    Parameters
+    ----------
+    amplitude_thresh_1st, amplitude_thresh_2nd : float
+        Thresholds in microvolts.
+    proportion_above_thresh_1st, proportion_above_thresh_2nd : float
+        Proportion of electrodes, above 0 and up to 1.
+    removal_window_ms : float
+        Half of this is added to each side of an artifact.
+    local_window_ms : float
+        Full width of the window for the second threshold.
+    """
+
+    amplitude_thresh_1st: float
+    proportion_above_thresh_1st: float
+    amplitude_thresh_2nd: float
+    proportion_above_thresh_2nd: float
+    removal_window_ms: float
+    local_window_ms: float
+
+    def __post_init__(self) -> None:
+        for name in (
+            "amplitude_thresh_1st",
+            "amplitude_thresh_2nd",
+            "local_window_ms",
+        ):
+            _check(self, name, "above 0", lambda x: x > 0)
+        for name in (
+            "proportion_above_thresh_1st",
+            "proportion_above_thresh_2nd",
+        ):
+            _check(self, name, "above 0 and at most 1", lambda x: 0 < x <= 1)
+        _check(self, "removal_window_ms", "0 or more", lambda x: x >= 0)
+
+
+ArtifactParams = NoArtifactParams | MadParams | DifferenceParams
+
+ARTIFACT_ALGORITHMS = {
+    "none": NoArtifactParams,
+    "mad": MadParams,
+    "difference": DifferenceParams,
+}
+
+
+@dataclass(frozen=True)
+class ArtifactTimes:
+    """Detected artifacts, as times of their first and last samples.
+
+    Parameters
+    ----------
+    group : np.ndarray, shape (n_artifacts, 2)
+        Artifacts that meet the proportion rule, in seconds.
+    by_electrode : dict of int to np.ndarray, shape (n_artifacts, 2)
+        For each electrode, the times when it alone is above threshold.
+    """
+
+    group: np.ndarray
+    by_electrode: dict[int, np.ndarray]
+
+
+def parse_artifact_params(
+    algorithm: str, params: Mapping[str, float]
+) -> ArtifactParams:
+    """Check artifact parameters and give them their type.
+
+    Parameters
+    ----------
+    algorithm : str
+        One of ``ARTIFACT_ALGORITHMS``.
+    params : mapping of str to float
+        Every parameter of that algorithm and nothing else.
+
+    Returns
+    -------
+    NoArtifactParams, MadParams or DifferenceParams
+
+    Raises
+    ------
+    ValueError
+        If the algorithm is unknown, a parameter is missing or unknown, or a
+        value is out of range.
+    """
+    if algorithm not in ARTIFACT_ALGORITHMS:
+        raise ValueError(
+            f"Unknown artifact algorithm '{algorithm}'. Choose from "
+            f"{list(ARTIFACT_ALGORITHMS)}"
+        )
+    params_class = ARTIFACT_ALGORITHMS[algorithm]
+    expected = {field.name for field in fields(params_class)}
+    if set(params) != expected:
+        raise ValueError(
+            f"Wrong parameters for artifact algorithm '{algorithm}': missing "
+            f"{sorted(expected - set(params))}, unknown "
+            f"{sorted(set(params) - expected)}"
+        )
+    return params_class(**params)
+
+
+def detect_artifacts(
+    source: MicrovoltSource,
+    timestamps: np.ndarray,
+    segments: TimeSegments,
+    params: ArtifactParams,
+) -> ArtifactTimes:
+    """Find artifacts in the LFP, holding one electrode in memory at a time.
+
+    Medians and MADs are taken over all segments together. Every window stops
+    at the edges of its segment.
+
+    Parameters
+    ----------
+    source : MicrovoltSource
+        LFP of shape (n_time, n_electrodes), unreferenced.
+    timestamps : np.ndarray, shape (n_time,)
+        Sample times in seconds.
+    segments : TimeSegments
+        Segments of ``timestamps``. Window lengths use its sampling rate.
+    params : NoArtifactParams, MadParams or DifferenceParams
+
+    Returns
+    -------
+    ArtifactTimes
+    """
+    if isinstance(params, NoArtifactParams):
+        none = np.empty((0, 2))
+        return ArtifactTimes(none, {int(e): none for e in source.electrode_ids})
+
+    half_window = _to_samples(params.removal_window_ms / 2, segments)
+
+    def to_times(is_artifact: np.ndarray) -> np.ndarray:
+        found = mask_to_bounds(is_artifact, segments.bounds)
+        widened = widen_bounds(found, half_window, segments.bounds)
+        return bounds_to_times(
+            timestamps, _merge_bounds(widened, segments.bounds)
+        )
+
+    by_electrode = {}
+    counts = 0  # one row per condition: electrodes that meet it at each sample
+    for electrode in source.electrode_ids:
+        signal = source.select([electrode]).read(0, source.n_time)[:, 0]
+        if isinstance(params, MadParams):
+            conditions = _exceeds_mad(signal, params)[None]
+        else:
+            conditions = _exceeds_difference(signal, segments, params)
+        counts = counts + conditions.astype(np.int32)
+        by_electrode[int(electrode)] = to_times(np.all(conditions, axis=0))
+
+    if isinstance(params, MadParams):
+        needed = params.proportion_above_thresh * source.n_electrodes
+        is_artifact = counts[0] > needed
+    else:
+        needed = np.ceil(
+            source.n_electrodes
+            * np.array(
+                [
+                    params.proportion_above_thresh_1st,
+                    params.proportion_above_thresh_2nd,
+                ]
+            )
+        )
+        is_artifact = np.all(counts >= needed[:, None], axis=0)
+    return ArtifactTimes(to_times(is_artifact), by_electrode)
+
+
+def band_artifact_bounds(
+    artifacts: ArtifactTimes,
+    reference_ids: Iterable[int],
+    timestamps: np.ndarray,
+    segments: TimeSegments,
+) -> np.ndarray:
+    """Combine the artifacts that matter for a referenced band.
+
+    Referencing copies an artifact on the reference to every channel, so those
+    count even when too few electrodes had them to be a group artifact.
+
+    Parameters
+    ----------
+    artifacts : ArtifactTimes
+        Artifacts found in the LFP that the band is made from.
+    reference_ids : iterable of int
+        Electrodes used as a reference.
+    timestamps : np.ndarray, shape (n_time,)
+        Sample times of the LFP in seconds.
+    segments : TimeSegments
+        Segments of ``timestamps``.
+
+    Returns
+    -------
+    np.ndarray of int, shape (n_artifacts, 2)
+        Sample bounds in order. Artifacts that overlap or touch are merged,
+        except across a segment edge.
+    """
+    times = [artifacts.by_electrode[int(e)] for e in sorted(set(reference_ids))]
+    bounds = times_to_bounds(timestamps, np.vstack([artifacts.group, *times]))
+    return _merge_bounds(bounds, segments.bounds)
+
+
+def _exceeds_mad(signal: np.ndarray, params: MadParams) -> np.ndarray:
+    """Samples far from the median, shape (n_time,)."""
+    mad = median_abs_deviation(signal, scale="normal")
+    # A constant electrode has no spread to compare with.
+    if np.isclose(mad, 0.0):
+        mad = 1.0
+    return np.abs(signal - np.median(signal)) / mad > params.mad_thresh
+
+
+def _exceeds_difference(
+    signal: np.ndarray, segments: TimeSegments, params: DifferenceParams
+) -> np.ndarray:
+    """Samples above each of the two thresholds, shape (2, n_time)."""
+    n_steps = _to_samples(_FAST_CHANGE_MS, segments)
+    n_before = (n_steps - 1) // 2
+    n_after = n_steps - n_before
+    half_local = max(1, _to_samples(params.local_window_ms / 2, segments))
+
+    exceeds = np.empty((2, len(signal)), dtype=bool)
+    for a, b in segments.bounds:
+        x = signal[a:b]
+        index = np.arange(len(x))
+        change = (
+            x[np.minimum(index + n_after, len(x) - 1)]
+            - x[np.maximum(index - n_before, 0)]
+        )
+        # Repeating the edge sample adds nothing to a minimum or maximum.
+        window = dict(size=2 * half_local, mode="nearest")
+        local_range = maximum_filter1d(x, **window) - minimum_filter1d(
+            x, **window
+        )
+        exceeds[0, a:b] = np.abs(change) > params.amplitude_thresh_1st
+        exceeds[1, a:b] = local_range > params.amplitude_thresh_2nd
+    return exceeds
+
+
+def _merge_bounds(bounds: np.ndarray, segment_bounds: np.ndarray) -> np.ndarray:
+    """Merge bounds that overlap or touch inside a segment."""
+    mask = bounds_to_mask(bounds, segment_bounds[-1, 1])
+    return mask_to_bounds(mask, segment_bounds)
+
+
+def _to_samples(duration_ms: float, segments: TimeSegments) -> int:
+    """Nearest number of samples in a duration."""
+    return round(duration_ms / 1000 * segments.sampling_rate)
+
+
+def _check(
+    params: ArtifactParams, name: str, rule: str, is_ok: Callable[[float], bool]
+) -> None:
+    """Raise unless a parameter is a finite number that passes a test."""
+    value = getattr(params, name)
+    is_number = isinstance(value, Real) and not isinstance(value, bool)
+    if not (is_number and np.isfinite(value) and is_ok(value)):
+        raise ValueError(f"{name} must be {rule}, not {value!r}")
