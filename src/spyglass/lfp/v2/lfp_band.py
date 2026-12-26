@@ -799,11 +799,7 @@ edge_margin_s, valid_times, segment_times, target_times
             outside the valid times. ``attrs["unit"]`` is "rad".
         """
         self.ensure_single_entry()
-        return self._fetch_frame(
-            lambda *args: signal_phase(analytic_signal(*args)),
-            "rad",
-            electrode_list,
-        )
+        return self._fetch_frame(signal_phase, "rad", electrode_list)
 
     def compute_signal_power(
         self, electrode_list: Sequence[int] | None = None
@@ -822,11 +818,7 @@ edge_margin_s, valid_times, segment_times, target_times
             is "uV^2".
         """
         self.ensure_single_entry()
-        return self._fetch_frame(
-            lambda *args: signal_power(analytic_signal(*args)),
-            "uV^2",
-            electrode_list,
-        )
+        return self._fetch_frame(signal_power, "uV^2", electrode_list)
 
     def check_times(
         self, target_times: np.ndarray, lfp_valid_times: np.ndarray
