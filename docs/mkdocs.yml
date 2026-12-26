@@ -79,6 +79,7 @@ nav:
   - Features:
     - Overview: Features/index.md
     - FigURL: Features/FigURL.md
+    - LFP: Features/LFP.md
     - Merge Tables: Features/Merge.md
     - Analysis Tables: Features/AnalysisTables.md
     - Export: Features/Export.md

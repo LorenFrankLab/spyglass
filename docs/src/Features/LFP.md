@@ -1,0 +1,252 @@
+# LFP
+
+This page is about version 2 of the LFP pipeline, in `spyglass.lfp.v2`. It says
+what changed since version 1 (`LFPV1` and `LFPBandV1`), which old setting became
+which new one, and what version 2 cannot do.
+
+To learn how to use it, start with the
+[LFP V2 notebook](../notebooks/33_LFP_V2.ipynb).
+
+**To detect ripples, keep using version 1.** See [Limits](#limits).
+
+## Overview
+
+The pipeline has three steps. Each has a table of parameters, a selection table
+where you say what you want, and a result table.
+
+| Step      | Parameters          | Selection              | Result                 |
+| --------- | ------------------- | ---------------------- | ---------------------- |
+| LFP       | `LFPParams`         | `LFPSelection`         | `LFPV2`                |
+| Artifacts | `LFPArtifactParams` | `LFPArtifactSelection` | `LFPArtifactDetection` |
+| Band      | `LFPBandParams`     | `LFPBandSelection`     | `LFPBandV2`            |
+
+`LFPV2` rows are also registered in `LFPOutput`. The electrodes of a band, and
+the reference of each, are in `LFPBandElectrodeGroup`. Some names are the same
+as in version 1, so check your imports: these tables are in the modules `lfp`,
+`lfp_artifact` and `lfp_band` of `spyglass.lfp.v2`.
+
+`spyglass.lfp.v2.pipeline` has functions for everyday use:
+
+| Function                     | What it does                                         |
+| ---------------------------- | ---------------------------------------------------- |
+| `initialize_lfp_v2_defaults` | Inserts the shipped parameters                       |
+| `describe_lfp_electrodes`    | Lists the electrodes of a session                    |
+| `preflight_lfp_v2`           | Checks your settings, and says how to fix each error |
+| `run_lfp_v2`                 | Does all three steps. Repeating it reuses results    |
+| `find_lfp_results`           | Lists the LFPs and bands that a session has          |
+
+## What changed since version 1
+
+Values from version 2 differ from those of version 1, even with the same filter
+frequencies. These are the reasons.
+
+**Microvolts.** Version 2 stores microvolts. Version 1 stores the numbers of the
+raw file (counts), as whole numbers if the raw data are. The two have the same
+size only if one raw count is 1 uV, which means that the `conversion` of the raw
+series is 1e-6.
+
+**True sampling rate.** Version 2 measures the sampling rate from the raw data
+and designs the filter for it. It stores the output rate without rounding, so
+you may see 999.99 Hz. Version 1 stores a whole number, and always rounds the
+downsampling factor down. For raw data at 29,999 Hz and a target of 1000 Hz, it
+keeps every 29th sample, which gives about 1034 Hz.
+
+**No filtering across gaps.** A gap is a step between two timestamps of more
+than 1.75 samples. Version 2 filters each stretch without gaps on its own.
+Before the first and after the last sample of a stretch, it repeats that sample.
+The band filter of version 1 treats the samples on both sides of a gap as
+neighbors.
+
+**Real data beyond the interval.** If you ask for a part of the recording,
+version 2 also reads the raw data just outside it, so nothing is lost at the
+edges of that part. The LFP filter of version 1 acts as if the signal were zero
+there, unless the interval does not fit in memory.
+
+**Artifacts are removed before filtering.** In version 1, you filter only the
+times without artifacts, but the filter still reads the artifact beside them. So
+the artifact leaks into samples that count as good. Version 2:
+
+1. finds artifacts on the LFP, before any reference is subtracted;
+2. subtracts the references;
+3. replaces each artifact by a straight line between the samples beside it;
+4. filters;
+5. leaves the artifact and an edge margin on each side out of the valid times.
+
+An artifact on a reference electrode is always removed from the bands that use
+it, because the subtraction copies it to every channel. The stored LFP is never
+changed.
+
+**Edge margins.** Near a gap, an artifact or an end of the LFP, a filter lacks
+real data on one side. Version 2 leaves these samples out of the valid times.
+Version 1 keeps them. The margin depends on the filter:
+
+| Parameters         | Margin on each side |
+| ------------------ | ------------------- |
+| `lowpass_400_1khz` | 5 ms                |
+| `v1_400_425_1khz`  | 19 ms               |
+| `ripple_150_250`   | 53 ms               |
+| `theta_5_11`       | 553 ms              |
+
+Beyond the margin the error is small, but not zero. In 200 simulated cuts it was
+at most 0.12 standard deviations of the band for ripple and 0.22 for theta.
+
+**Invalid samples are `NaN` when you load a band.** The file itself still holds
+the filtered straight lines, and so does what `fetch_nwb` returns.
+
+**Phase up to the edges of the interval.** `LFPBandV2` stores a margin of the
+band on each side of your interval. So phase and power are right up to its
+edges, if the LFP goes on beyond them. Version 1 computes phase from the
+interval alone, and across gaps. Phase means the same in both: 0 to 2 pi, with 0
+at the lowest point of the wave.
+
+## From version 1 to version 2
+
+| Version 1                                                    | Version 2                                                                                     |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `LFPElectrodeGroup`                                          | The same table                                                                                |
+| `FirFilterParameters`, `LFP 0-400 Hz`                        | `LFPParams`, `v1_400_425_1khz` for the same frequencies. The default is `lowpass_400_1khz`    |
+| `filter_sampling_rate`                                       | No equivalent. The filter is designed for the true rate                                       |
+| `LFPSelection`                                               | `LFPSelection`                                                                                |
+| `LFPSelection.target_sampling_rate`                          | `LFPParams.target_sampling_rate`                                                              |
+| `LFPV1`                                                      | `LFPV2`                                                                                       |
+| `LFPArtifactDetectionParameters`                             | `LFPArtifactParams`                                                                           |
+| `default_mad`                                                | `mad_default`. It removes 50 ms around an artifact instead of 10 ms                           |
+| `default_difference`                                         | `difference_default`. Its thresholds are in microvolts                                        |
+| `default_difference_ref` and other `referencing`             | No equivalent. Artifacts are found without a reference                                        |
+| `none`                                                       | `none`                                                                                        |
+| `LFPArtifactDetectionSelection`                              | `LFPArtifactSelection`. It takes the `merge_id` of the LFP                                    |
+| `LFPArtifactDetection`                                       | `LFPArtifactDetection`. Its `Electrode` part has the artifacts of each electrode              |
+| `LFPArtifactRemovedIntervalList`                             | No equivalent. The times without artifacts are in `IntervalList`                              |
+| `FirFilterParameters`, a bandpass filter                     | `LFPBandParams`                                                                               |
+| `LFPBandSelection.set_lfp_band_electrodes`                   | `LFPBandElectrodeGroup.create_group`, then `LFPBandSelection.insert_selection`                |
+| `reference_electrode_list`, with -1 for no reference         | `references`, a dictionary of electrode to reference. Leave an electrode out for no reference |
+| `lfp_band_sampling_rate`                                     | `LFPBandParams.target_sampling_rate`. `None` keeps the rate of the LFP                        |
+| `min_interval_len`                                           | `LFPBandParams.min_segment_s`. It applies after artifacts and margins are left out            |
+| The list of times without artifacts, as `interval_list_name` | The name of the artifact parameters. Your target interval stays the one you chose             |
+| `LFPBandV1`                                                  | `LFPBandV2`                                                                                   |
+| Columns `electrode 0`, `electrode 1` in phase and power      | Columns `0`, `1`: the electrode ids                                                           |
+| `RippleLFPSelection` and `RippleTimesV1`                     | No equivalent yet                                                                             |
+
+## Shipped parameters
+
+`initialize_lfp_v2_defaults()` inserts these. A stored row never changes. To use
+other values, insert a row with a new name.
+
+### LFP
+
+- `lowpass_400_1khz`: keeps up to 400 Hz, removes from 500 Hz on, 1000 Hz
+    output. **Use this one** unless you have a reason not to.
+- `v1_400_425_1khz`: keeps up to 400 Hz, removes from 425 Hz on, 1000 Hz output.
+    Use it to compare with version 1, which has the same frequencies. Its filter
+    is four times as long, so it loses more data at gaps.
+
+### Artifacts
+
+- `mad_default`: marks samples that are more than 6 scaled median absolute
+    deviations (MADs) from the electrode's median, on more than 10% of the
+    electrodes. A scaled MAD is similar to a standard deviation. It removes 25
+    ms on each side. **Start with this one**, because it adapts to each
+    electrode.
+- `difference_default`: marks samples where the signal changes by more than 500
+    uV within 15 ms on at least 10% of the electrodes, and has a range of more
+    than 1000 uV within 40 ms on at least 5% of them. It removes 5 ms on each
+    side. Use it if you know how large your artifacts are, or if `mad_default`
+    marks large slow waves that you want to keep.
+- `none`: finds nothing. Use it to keep artifacts on purpose.
+
+An artifact that is only on a few electrodes is not removed from their bands,
+unless one of them is a reference. The summary of a run warns about these. With
+fewer than 10 electrodes, both parameter sets need only one electrode.
+
+Look at some examples with `LFPBandV2.plot_example` before you trust any of
+them.
+
+### Bands
+
+- `theta_5_11`: keeps 5 to 11 Hz, removes below 4 Hz and above 12 Hz.
+- `ripple_150_250`: keeps 150 to 250 Hz, removes below 140 Hz and above 260 Hz.
+    You can use it to look at the ripple band, but not to detect ripples.
+
+Both keep the sampling rate of the LFP. All LFP and band parameters leave out
+valid stretches shorter than 1 s.
+
+## Limits
+
+No real recording has been compared with version 1 yet. The statements about
+errors on this page come from simulated recordings.
+
+### Ripples
+
+Version 2 bands cannot be used for ripple detection yet. Version 1 bands
+(`LFPBandV1`) made from an `LFPV2` are not supported either. For ripples, make
+both the LFP and the band with version 1. Version 1 therefore stays installable
+until ripple detection can use version 2 bands. This is an exception to the
+[version support policy](./Merge.md#version-support-policy).
+
+### Sharing a database
+
+`LFPOutput` has a new part table, `LFPV2`. Once it exists in a database,
+everyone who uses that database must upgrade Spyglass, because older versions
+have no code for it.
+
+### Finding an LFP in `LFPOutput`
+
+Restrict `LFPOutput` by `merge_id`. If a version 1 and a version 2 LFP have the
+same electrode group and interval, their shared names fit both, and methods such
+as `merge_get_parent` raise an error that says "Found 2 potential parents". You
+get the `merge_id` from `run.lfp_merge_id`, from `find_lfp_results`, or from the
+part table:
+
+```python
+merge_id = (LFPOutput.LFPV2 & lfp_key).fetch1("merge_id")
+```
+
+### LFP from other sources
+
+The artifact and band tables also accept an LFP that was imported from the NWB
+file or made with version 1. `run_lfp_v2` does not. LFP from `CommonLFP` is not
+supported.
+
+- **Imported LFP** is not in `LFPOutput` until you register it:
+
+    ```python
+    from spyglass.lfp import ImportedLFP, LFPOutput
+
+    key = (ImportedLFP & {"nwb_file_name": nwb_file_name}).fetch1("KEY")
+    LFPOutput.insert1(key, part_name="ImportedLFP")
+    ```
+
+- **`LFPV1`** is wrong beside each gap in the raw data. A gap shorter than about
+    1.75 ms can go unnoticed in the 1 kHz LFP, and then the samples beside it
+    count as valid. In simulated LFP, the largest error of the ripple band
+    beside such a gap was 1 to 8 times its standard deviation, depending on the
+    electrode. Errors above 0.2 standard deviations reached up to 70 ms from the
+    gap. Theta was hardly affected. If your recording has such gaps, make an
+    `LFPV2` from the raw data instead.
+
+### Changing things after a result was made
+
+- **Times of a target interval.** If you edit an interval in `IntervalList`
+    after you made an `LFPV2` from it, `run_lfp_v2` and
+    `LFPSelection.insert_selection` refuse to reuse that LFP. A stored band does
+    **not** notice the edit. It is cut to the new times when you load it, but
+    its valid times stay the old ones. Give new times a new name.
+- **Electrodes of an LFP electrode group.** If you add electrodes to a group
+    after you made an LFP from it, that LFP is not reused. Make a new group.
+- **Electrodes of a band electrode group.** `create_group` refuses to change a
+    group. If you edit the rows of `LFPBandElectrodeGroup.Electrode` by hand,
+    the stored bands do not notice.
+
+### Artifact thresholds
+
+The thresholds of the `difference` algorithm are in microvolts. In version 1
+they were in the units of the raw file. The numbers mean the same only if the
+`conversion` of the raw series is 1e-6, as in files from `trodes_to_nwb`. For
+other files, multiply a version 1 threshold by the microvolts per count
+(`conversion` times 1e6).
+
+### Deleting an electrode group
+
+If a version 1 and a version 2 LFP share an electrode group, deleting the group
+can leave an entry in `LFPOutput` without its LFP. When you make the `LFPV2`
+again, an error tells you so and gives the command that deletes the entry.

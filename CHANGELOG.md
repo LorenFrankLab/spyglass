@@ -91,6 +91,7 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Document admin-only table declaration and MySQL role activation #1678
 - Rewrite the Data Sync notebook for the shared-store workflow, keeping kachery
     in an appendix #1686
+- Add an LFP V2 notebook, and a page on what changed since version 1 #TBD
 
 ### Infrastructure
 
