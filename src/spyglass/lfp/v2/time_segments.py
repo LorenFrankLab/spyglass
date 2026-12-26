@@ -19,6 +19,10 @@ GAP_THRESHOLD_SAMPLES = 1.75
 _N_RATE_ESTIMATE = 1_000_000
 _TIME_CHUNK = 5_000_000
 
+# Samples to follow a segment beyond shortened valid times. Longer than the edge
+# margin of any filter with a transition of 0.2 Hz or more at 30 kHz.
+_LOOK_AROUND = 100_000
+
 
 @dataclass(frozen=True)
 class RegularTimestamps:
@@ -248,7 +252,76 @@ def find_segments(
         gap_starts.append(start + 1 + np.flatnonzero(steps > longest_step))
 
     edges = np.r_[0, np.concatenate(gap_starts), n_time]
-    bounds = np.column_stack([edges[:-1], edges[1:]])
+    return _measure_segments(
+        timestamps, np.column_stack([edges[:-1], edges[1:]])
+    )
+
+
+def segments_from_valid_times(
+    timestamps, valid_times: np.ndarray
+) -> TimeSegments:
+    """Find segments from stored valid times, reading few timestamps.
+
+    ``Raw`` splits its valid times at every gap, so the segments are looked up
+    instead of searched for. Valid times that were shortened afterwards end
+    inside a segment, which is then followed up to its gap, or as far as
+    matters to a filter.
+
+    Parameters
+    ----------
+    timestamps : array-like, shape (n_time,)
+        Sample times in seconds. May be on disk, or a ``RegularTimestamps``.
+    valid_times : np.ndarray, shape (n_intervals, 2)
+        Valid times of the raw data, in seconds.
+
+    Returns
+    -------
+    TimeSegments
+        As from ``find_segments``, but without the parts of the recording that
+        are far from any valid time.
+
+    Raises
+    ------
+    ValueError
+        If no sample is valid, or if no two of them are close enough to
+        measure a rate.
+    """
+    if isinstance(timestamps, RegularTimestamps):
+        return find_segments(timestamps)
+    longest_step = GAP_THRESHOLD_SAMPLES * _nominal_step(timestamps)
+    n_time = len(timestamps)
+
+    bounds = []
+    for t_start, t_stop in valid_times[np.argsort(valid_times[:, 0])]:
+        start = bisect_left(timestamps, t_start)
+        stop = bisect_right(timestamps, t_stop)
+        if start == stop:
+            continue
+        # Usually the neighbouring sample is across a gap.
+        if start and timestamps[start] - timestamps[start - 1] <= longest_step:
+            first = max(start - _LOOK_AROUND, 0)
+            steps = np.diff(timestamps[first : start + 1])
+            gaps = np.flatnonzero(steps > longest_step)
+            start = first + gaps[-1] + 1 if len(gaps) else first
+        if (
+            stop < n_time
+            and timestamps[stop] - timestamps[stop - 1] <= longest_step
+        ):
+            last = min(stop + _LOOK_AROUND, n_time)
+            steps = np.diff(timestamps[stop - 1 : last])
+            gaps = np.flatnonzero(steps > longest_step)
+            stop = stop + gaps[0] if len(gaps) else last
+        if bounds and start < bounds[-1][1]:
+            bounds[-1][1] = max(stop, bounds[-1][1])
+        else:
+            bounds.append([start, stop])
+    if not bounds:
+        raise ValueError("The raw data have no sample in their valid times")
+    return _measure_segments(timestamps, np.array(bounds))
+
+
+def _measure_segments(timestamps, bounds: np.ndarray) -> TimeSegments:
+    """Look up the times of segments and their mean rate."""
     times = np.array([[timestamps[a], timestamps[b - 1]] for a, b in bounds])
     n_steps = np.sum(bounds[:, 1] - bounds[:, 0] - 1)
     if n_steps == 0:
@@ -307,6 +380,38 @@ def segments_from_times(
             "must cover every sample once"
         )
     return TimeSegments(bounds, np.asarray(segment_times), sampling_rate)
+
+
+def evenly_spaced_segments(
+    segment_times: np.ndarray, sampling_rate: float
+) -> tuple[np.ndarray, TimeSegments]:
+    """Approximate the timestamps of segments from their ends and rate.
+
+    Parameters
+    ----------
+    segment_times : np.ndarray, shape (n_segments, 2)
+        Times of the first and last sample of each segment, in seconds.
+    sampling_rate : float
+        In Hz.
+
+    Returns
+    -------
+    timestamps : np.ndarray, shape (n_time,)
+        Sample times in seconds.
+    segments : TimeSegments
+        Segments of ``timestamps``.
+    """
+    lengths = np.diff(segment_times, axis=1)[:, 0]
+    n_samples = np.round(lengths * sampling_rate).astype(int) + 1
+    stops = np.cumsum(n_samples)
+    timestamps = np.concatenate(
+        [np.linspace(*times, n) for times, n in zip(segment_times, n_samples)]
+    )
+    return timestamps, TimeSegments(
+        np.column_stack([stops - n_samples, stops]),
+        np.asarray(segment_times),
+        sampling_rate,
+    )
 
 
 def times_to_bounds(timestamps: np.ndarray, times: np.ndarray) -> np.ndarray:

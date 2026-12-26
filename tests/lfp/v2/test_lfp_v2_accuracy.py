@@ -59,7 +59,7 @@ def run_all_steps(v2, make_segments):
         lfp = v2.filtering.filter_and_decimate(source, lowpass, raw_grid)
         lfp_times = raw_grid.read_timestamps(times)
         lfp_valid = v2.valid.lfp_valid_times(
-            raw_grid, lfp_times, v2.filtering.edge_margin_samples(lowpass), 1.0
+            raw_grid, times, v2.filtering.edge_margin_samples(lowpass), 1.0
         )
         segments = v2.segments.segments_from_times(
             lfp_times,

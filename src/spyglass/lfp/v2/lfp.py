@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 import datajoint as dj
@@ -12,7 +13,7 @@ import pynwb
 from hdmf.backends.hdf5 import H5DataIO
 
 from spyglass.common.common_ephys import Raw
-from spyglass.common.common_interval import IntervalList
+from spyglass.common.common_interval import Interval, IntervalList
 from spyglass.common.common_nwbfile import AnalysisNwbfile, Nwbfile
 from spyglass.common.common_session import Session  # noqa: F401
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
@@ -31,6 +32,7 @@ from spyglass.lfp.v2.table_checks import (
     check_key_fields,
     check_session,
     fetch_group_electrodes,
+    fetch_params,
     fetch_times,
     leftover_entry_message,
     naming_row,
@@ -163,44 +165,97 @@ def _fetch_inputs(key: dict) -> list:
     session_key = {"nwb_file_name": key["nwb_file_name"]}
     check_no_leftover_entry(key)
 
+    params = fetch_params(LFPParams, key["lfp_params_name"])
+    electrode_ids = list(fetch_group_electrodes(key))
+    raw = fetch_raw(key["nwb_file_name"])
+    target = fetch_times(session_key, key["target_interval_list_name"])
+    return [
+        params,
+        Nwbfile.get_abs_path(key["nwb_file_name"]),
+        raw.object_id,
+        electrode_ids,
+        raw.valid_times,
+        limit_to_raw(target, raw),
+    ]
+
+
+@dataclass(frozen=True)
+class RawSeries:
+    """What the database says about the raw data of a session.
+
+    Parameters
+    ----------
+    object_id : str
+        Object id of the raw series in the NWB file.
+    interval_list_name : str
+        Name of its valid times.
+    valid_times : np.ndarray, shape (n_intervals, 2)
+        In seconds.
+    """
+
+    object_id: str
+    interval_list_name: str
+    valid_times: np.ndarray
+
+
+def fetch_raw(nwb_file_name: str) -> RawSeries:
+    """Look up the raw data of a session.
+
+    Parameters
+    ----------
+    nwb_file_name : str
+        Name of the session.
+
+    Returns
+    -------
+    RawSeries
+
+    Raises
+    ------
+    ValueError
+        If the session has no raw data, or no valid times for them.
+    """
+    session_key = {"nwb_file_name": nwb_file_name}
     raw = Raw & session_key
     if not raw:
         raise ValueError(
             "the session has no raw data in Raw. Insert a file that has some, "
             "with insert_sessions"
         )
-    raw_object_id, raw_interval_name = raw.fetch1(
-        "raw_object_id", "interval_list_name"
-    )
+    object_id, name = raw.fetch1("raw_object_id", "interval_list_name")
+    return RawSeries(object_id, name, fetch_times(session_key, name).times)
 
-    params = LFPParams & {"lfp_params_name": key["lfp_params_name"]}
-    if not params:
-        raise ValueError(
-            "there are no parameters with this name. Choose one from "
-            "LFPParams, after LFPParams.insert_default() for the shipped ones"
-        )
 
-    electrode_ids = list(fetch_group_electrodes(key))
-    raw_times = fetch_times(session_key, raw_interval_name)
-    target = fetch_times(session_key, key["target_interval_list_name"])
-    requested = target.intersect(raw_times)
+def limit_to_raw(target: Interval, raw: RawSeries) -> np.ndarray:
+    """Return the part of the target times that has valid raw data.
+
+    Parameters
+    ----------
+    target : Interval
+        Requested times.
+    raw : RawSeries
+
+    Returns
+    -------
+    np.ndarray, shape (n_intervals, 2)
+        In seconds.
+
+    Raises
+    ------
+    ValueError
+        If there is none.
+    """
+    requested = target.intersect(raw.valid_times)
     if not len(requested):
         raise ValueError(
             f"the target interval ({target.times.min()} to "
             f"{target.times.max()} s) has no valid raw data. The valid times "
-            f"'{raw_interval_name}' run from {raw_times.times.min()} to "
-            f"{raw_times.times.max()} s. Choose another interval. If the file "
+            f"'{raw.interval_list_name}' run from {raw.valid_times.min()} to "
+            f"{raw.valid_times.max()} s. Choose another interval. If the file "
             "stores a starting_time that these valid times ignore, correct "
             "them in IntervalList first"
         )
-    return [
-        params.fetch1(),
-        Nwbfile.get_abs_path(key["nwb_file_name"]),
-        raw_object_id,
-        electrode_ids,
-        raw_times.times,
-        requested.times,
-    ]
+    return requested.times
 
 
 def check_no_leftover_entry(key: dict) -> None:
@@ -313,7 +368,7 @@ requested_times
             lfp_times = grid.read_timestamps(timestamps)
             valid_times = lfp_valid_times(
                 grid,
-                lfp_times,
+                timestamps,
                 edge_margin_samples(coefficients),
                 params["min_segment_s"],
             )

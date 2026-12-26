@@ -17,7 +17,7 @@ from spyglass.lfp.v2.time_segments import (
 
 def lfp_valid_times(
     grid: OutputGrid,
-    output_timestamps: np.ndarray,
+    timestamps,
     margin_samples: int,
     min_segment_s: float,
 ) -> np.ndarray:
@@ -31,8 +31,9 @@ def lfp_valid_times(
     ----------
     grid : OutputGrid
         Raw samples that were kept.
-    output_timestamps : np.ndarray, shape (grid.n_samples,)
-        Their times in seconds.
+    timestamps : array-like, shape (n_raw,)
+        Times of the raw samples in seconds. May be on disk; only a few are
+        read.
     margin_samples : int
         Edge margin of the filter, in raw samples.
     min_segment_s : float
@@ -48,16 +49,22 @@ def lfp_valid_times(
     ValueError
         If nothing is valid. The message names the step that removed the rest.
     """
-    index = grid.input_indices()
-    n_kept = np.diff(grid.output_bounds, axis=1)[:, 0]
-    first, stop = np.repeat(grid.segment_bounds, n_kept, axis=0).T
-    is_valid = (index >= first + margin_samples) & (
-        index < stop - margin_samples
-    )
+    # The first and last kept sample of each piece, moved inwards by whole
+    # output samples until they are outside the margin.
+    first, last = (grid.sample_bounds - [0, 1]).T
+    start, stop = (
+        grid.segment_bounds + [margin_samples, -1 - margin_samples]
+    ).T
+    step = grid.decimation
+    first = first - np.minimum(first - start, 0) // step * step
+    last = last + np.minimum(stop - last, 0) // step * step
+    is_valid = first <= last
     _raise_if_none_left(is_valid, "the filter margin at gaps and ends")
-    return _long_enough(
-        is_valid, output_timestamps, grid.output_bounds, min_segment_s
-    )
+    times = [
+        [timestamps[a], timestamps[b]]
+        for a, b in zip(first[is_valid], last[is_valid])
+    ]
+    return _long_enough(np.array(times), min_segment_s)
 
 
 def artifact_free_times(
@@ -166,7 +173,10 @@ def band_valid_times(
     ):
         is_valid &= keep
         _raise_if_none_left(is_valid, step)
-    return _long_enough(is_valid, timestamps, segments.bounds, min_segment_s)
+    times = bounds_to_times(
+        timestamps, mask_to_bounds(is_valid, segments.bounds)
+    )
+    return _long_enough(times, min_segment_s)
 
 
 def samples_in_intervals(
@@ -190,16 +200,8 @@ def samples_in_intervals(
     )
 
 
-def _long_enough(
-    is_valid: np.ndarray,
-    timestamps: np.ndarray,
-    segment_bounds: np.ndarray,
-    min_segment_s: float,
-) -> np.ndarray:
-    """Times of the valid runs that last at least ``min_segment_s``."""
-    times = bounds_to_times(
-        timestamps, mask_to_bounds(is_valid, segment_bounds)
-    )
+def _long_enough(times: np.ndarray, min_segment_s: float) -> np.ndarray:
+    """Keep the stretches, shape (n, 2), of at least ``min_segment_s``."""
     is_long = times[:, 1] - times[:, 0] >= min_segment_s
     _raise_if_none_left(
         is_long, f"dropping stretches shorter than {min_segment_s} s"

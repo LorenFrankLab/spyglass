@@ -82,11 +82,11 @@ class StoredLFP:
         segments : TimeSegments
             Stretches of the LFP without time gaps.
         """
-        with _open_series(self.path, self.object_id) as series:
+        with open_series(self.path, self.object_id) as series:
             if self.scaling_path is None:
                 lfp = make_source(series)
             else:
-                with _open_series(
+                with open_series(
                     self.scaling_path, self.scaling_object_id
                 ) as raw:
                     lfp = make_source(series, scaling_series=raw)
@@ -165,7 +165,7 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
         file["segment_times"] = row["segment_times"]
         file["sampling_rate"] = row["lfp_sampling_rate"]
 
-    with _open_series(file["path"], row["lfp_object_id"]) as series:
+    with open_series(file["path"], row["lfp_object_id"]) as series:
         check_electrode_group(row, series)
 
     return StoredLFP(
@@ -181,9 +181,22 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
 
 
 @contextmanager
-def _open_series(
+def open_series(
     path: str, object_id: str
 ) -> Iterator[pynwb.ecephys.ElectricalSeries]:
-    """Open an NWB file and find a series in it."""
+    """Open an NWB file and find a series in it.
+
+    Parameters
+    ----------
+    path : str
+        NWB file.
+    object_id : str
+        Object id of the series.
+
+    Yields
+    ------
+    pynwb.ecephys.ElectricalSeries
+        Its data can be read inside the block.
+    """
     with pynwb.NWBHDF5IO(path, "r", load_namespaces=True) as io:
         yield io.read().objects[object_id]

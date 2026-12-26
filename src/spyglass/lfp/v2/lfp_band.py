@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from uuid import uuid4
 
 import datajoint as dj
 import numpy as np
 import pandas as pd
 
-from spyglass.common.common_interval import IntervalList
+from spyglass.common.common_interval import Interval, IntervalList
 from spyglass.common.common_nwbfile import AnalysisNwbfile
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
 from spyglass.lfp.v2.analytic import (
@@ -35,6 +35,7 @@ from spyglass.lfp.v2.table_checks import (
     check_key_fields,
     check_session,
     fetch_group_electrodes,
+    fetch_params,
     fetch_times,
     naming_row,
 )
@@ -125,12 +126,7 @@ class LFPBandElectrodeGroup(SpyglassMixin, dj.Manual):
             bad = check_band_electrodes(key, wanted)
             if cls() & key:
                 stored = cls.fetch_references(key)
-                if stored != wanted:
-                    raise ValueError(
-                        "this name is already used for the electrodes and "
-                        f"references {stored}, not {wanted}. Insert the new "
-                        "set under a new name"
-                    )
+                check_same_references(stored, wanted)
                 return key
         if bad:
             cls()._warn_msg(
@@ -250,25 +246,76 @@ def check_band_electrodes(
         subtracted from itself.
     """
     is_bad = fetch_group_electrodes(lfp_group_key)
-    used = {r for r in references.values() if r is not None}
-    if missing := sorted((set(references) | used) - set(is_bad)):
+    for check in BAND_ELECTRODE_CHECKS:
+        check(references, is_bad)
+    return [e for e in references if is_bad[e]]
+
+
+def _check_in_group(
+    references: Mapping[int, int | None], is_bad: Mapping[int, bool]
+) -> None:
+    """Raise if an electrode or a reference is not in the LFP."""
+    used = {*references, *references.values()} - {None}
+    if missing := sorted(used - set(is_bad)):
         raise ValueError(
-            f"electrodes {missing} are not in the LFP electrode group "
-            f"'{lfp_group_key['lfp_electrode_group_name']}', which has "
-            f"{sorted(is_bad)}. Choose from those, or make an LFP from a group "
-            "that has them, using LFPElectrodeGroup.create_lfp_electrode_group"
+            f"electrodes {missing} are not in the LFP electrode group, which "
+            f"has {sorted(is_bad)}. Choose from those, or make an LFP from a "
+            "group that has them, using "
+            "LFPElectrodeGroup.create_lfp_electrode_group"
         )
+
+
+def _check_no_own_reference(
+    references: Mapping[int, int | None], is_bad: Mapping[int, bool]
+) -> None:
+    """Raise if an electrode is subtracted from itself."""
     if own := [e for e, r in references.items() if e == r]:
         raise ValueError(
             f"electrodes {own} are their own reference, which leaves no "
             "signal. Leave them out of references, or out of electrodes"
         )
-    if bad := sorted(r for r in used if is_bad[r]):
+
+
+def _check_good_references(
+    references: Mapping[int, int | None], is_bad: Mapping[int, bool]
+) -> None:
+    """Raise if a reference is marked as bad."""
+    if bad := sorted({r for r in references.values() if is_bad.get(r)}):
         raise ValueError(
             f"reference electrodes {bad} are marked as bad in Electrode. "
             "Choose other references"
         )
-    return [e for e in references if is_bad[e]]
+
+
+# Each takes the reference of every band electrode, and whether each electrode
+# of the LFP is marked as bad.
+BAND_ELECTRODE_CHECKS = (
+    _check_in_group,
+    _check_no_own_reference,
+    _check_good_references,
+)
+
+
+def check_same_references(
+    stored: Mapping[int, int | None], wanted: Mapping[int, int | None]
+) -> None:
+    """Raise if a stored band electrode group differs from the one wanted.
+
+    Parameters
+    ----------
+    stored, wanted : mapping of int to int or None
+        Reference of each electrode.
+
+    Raises
+    ------
+    ValueError
+        If they have other electrodes or references.
+    """
+    if stored != wanted:
+        raise ValueError(
+            "this name is already used for the electrodes and references "
+            f"{stored}, not {wanted}. Insert the new set under a new name"
+        )
 
 
 @schema
@@ -390,16 +437,7 @@ def _fetch_inputs(key: dict) -> list:
         If something is missing or does not fit together, or if the target has
         no valid LFP.
     """
-    params = LFPBandParams & {
-        "lfp_band_params_name": key["lfp_band_params_name"]
-    }
-    if not params:
-        raise ValueError(
-            "there are no parameters with this name. Choose one from "
-            "LFPBandParams, after LFPBandParams.insert_default() for the "
-            "shipped ones"
-        )
-
+    params = fetch_params(LFPBandParams, key["lfp_band_params_name"])
     stored_lfp = fetch_stored_lfp(key["nwb_file_name"], key["lfp_merge_id"])
     if key["lfp_electrode_group_name"] != stored_lfp.lfp_electrode_group_name:
         raise ValueError(
@@ -416,6 +454,38 @@ def _fetch_inputs(key: dict) -> list:
         )
     check_band_electrodes(key, references)
 
+    artifacts = fetch_artifact_times(key, references.values())
+    target = fetch_times(
+        {"nwb_file_name": key["nwb_file_name"]},
+        key["target_interval_list_name"],
+    )
+    check_target_has_lfp(target, stored_lfp.valid_times)
+    return [params, stored_lfp, references, artifacts, target.times]
+
+
+def fetch_artifact_times(
+    key: Mapping, reference_ids: Iterable[int | None]
+) -> ArtifactTimes:
+    """Fetch the artifacts that are removed from bands with these references.
+
+    Parameters
+    ----------
+    key : mapping
+        Primary key of ``LFPArtifactDetection``. May have more fields.
+    reference_ids : iterable of int or None
+        References of the band. None is ignored.
+
+    Returns
+    -------
+    ArtifactTimes
+        Artifacts of the LFP, with those of single electrodes only for the
+        references.
+
+    Raises
+    ------
+    ValueError
+        If the LFP was not searched for artifacts.
+    """
     detection = LFPArtifactDetection & {
         k: key[k] for k in LFPArtifactDetection.primary_key
     }
@@ -426,11 +496,11 @@ def _fetch_inputs(key: dict) -> list:
             "LFPArtifactDetection.populate, with the parameters 'none' to keep "
             "artifacts"
         )
-    reference_ids = {r for r in references.values() if r is not None}
+    reference_ids = set(reference_ids)
     by_electrode = (LFPArtifactDetection.Electrode & detection.proj()).fetch(
         "electrode_id", "artifact_times", order_by="electrode_id"
     )
-    artifacts = ArtifactTimes(
+    return ArtifactTimes(
         group=detection.fetch1("artifact_times"),
         by_electrode={
             int(electrode): times
@@ -439,18 +509,29 @@ def _fetch_inputs(key: dict) -> list:
         },
     )
 
-    target = fetch_times(
-        {"nwb_file_name": key["nwb_file_name"]},
-        key["target_interval_list_name"],
-    )
-    if not len(target.intersect(stored_lfp.valid_times)):
+
+def check_target_has_lfp(target: Interval, lfp_valid_times: np.ndarray) -> None:
+    """Raise if none of the target times are valid times of the LFP.
+
+    Parameters
+    ----------
+    target : Interval
+        Requested times.
+    lfp_valid_times : np.ndarray, shape (n_valid, 2)
+        In seconds.
+
+    Raises
+    ------
+    ValueError
+        If they do not overlap.
+    """
+    if not len(target.intersect(lfp_valid_times)):
         raise ValueError(
             f"the target interval ({target.times.min()} to "
             f"{target.times.max()} s) has no valid LFP, whose valid times run "
-            f"from {stored_lfp.valid_times.min()} to "
-            f"{stored_lfp.valid_times.max()} s. Choose another interval or LFP"
+            f"from {lfp_valid_times.min()} to {lfp_valid_times.max()} s. "
+            "Choose another interval or LFP"
         )
-    return [params.fetch1(), stored_lfp, references, artifacts, target.times]
 
 
 @schema

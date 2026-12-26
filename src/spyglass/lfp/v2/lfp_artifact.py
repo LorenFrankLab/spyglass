@@ -17,6 +17,7 @@ from spyglass.lfp.v2.stored_lfp import StoredLFP, fetch_stored_lfp
 from spyglass.lfp.v2.table_checks import (
     FixedRowsMixin,
     check_key_fields,
+    fetch_params,
     naming_row,
 )
 from spyglass.lfp.v2.valid_times import artifact_free_times
@@ -152,17 +153,10 @@ def _fetch_inputs(key: dict) -> list:
     ValueError
         If something is missing or does not belong to the session.
     """
-    params = LFPArtifactParams & {
-        "lfp_artifact_params_name": key["lfp_artifact_params_name"]
-    }
-    if not params:
-        raise ValueError(
-            "there are no parameters with this name. Choose one from "
-            "LFPArtifactParams, after LFPArtifactParams.insert_default() for "
-            "the shipped ones"
-        )
+    params = fetch_params(LFPArtifactParams, key["lfp_artifact_params_name"])
     return [
-        *params.fetch1("algorithm", "params"),
+        params["algorithm"],
+        params["params"],
         fetch_stored_lfp(key["nwb_file_name"], key["lfp_merge_id"]),
     ]
 

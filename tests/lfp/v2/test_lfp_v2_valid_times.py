@@ -9,10 +9,31 @@ def test_lfp_margin_only_at_gaps_and_ends(v2, make_segments):
     times, segments = make_segments([1000, 1000])
     # The second segment starts at 2.0 s, a second later than without a gap.
     grid = v2.segments.plan_output(times, segments, [[0.25, 2.5]], 10)
-    kept = grid.read_timestamps(times)
-    valid = v2.valid.lfp_valid_times(grid, kept, 25, 0.0)
+    valid = v2.valid.lfp_valid_times(grid, times, 25, 0.0)
     # The last raw sample of the first segment is 999, so 974 is the limit.
     np.testing.assert_allclose(valid, [[0.25, 0.97], [2.03, 2.5]])
+
+
+@pytest.mark.parametrize("step", [1, 7, 30])
+def test_lfp_margin_sample_by_sample(v2, make_segments, step):
+    """Every kept sample outside the margin is valid, and no other."""
+    lengths = [400, 90, 1000, 61]
+    times, segments = make_segments(lengths)
+    requests = [[0.013, 0.2], [0.33, 1.44], [2.6, 2.9], [3.1, 9]]
+    grid = v2.segments.plan_output(times, segments, requests, step)
+    valid = v2.valid.lfp_valid_times(grid, times, 37, 0.0)
+    stops = np.cumsum(lengths)
+    expected = [
+        times[i]
+        for i in grid.input_indices()
+        for segment in [np.searchsorted(stops, i, side="right")]
+        if 37 <= i - (stops[segment] - lengths[segment])
+        and i < stops[segment] - 37
+    ]
+    kept = times[grid.input_indices()]
+    is_valid = v2.valid.samples_in_intervals(kept, valid)
+    np.testing.assert_array_equal(kept[is_valid], expected)
+    assert np.isin(valid, expected).all()
 
 
 def test_lfp_short_stretches_are_dropped(v2, make_segments):

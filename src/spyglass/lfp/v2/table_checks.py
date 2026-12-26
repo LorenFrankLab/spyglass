@@ -166,7 +166,7 @@ def _row_to_dict(row, columns: list[str]) -> dict:
     return dict(zip(columns, row))
 
 
-def _fetch_row(table: dj.Table, name: str) -> dict | None:
+def _fetch_row(table: dj.Table | type[dj.Table], name: str) -> dict | None:
     """Fetch the stored row with this name, if there is one."""
     found = (table & {table.primary_key[0]: name}).fetch(as_dict=True)
     return found[0] if found else None
@@ -196,6 +196,35 @@ def check_key_fields(table: dj.Table, key: Mapping) -> dict:
             f"{list(key)}"
         )
     return {field: key[field] for field in table.primary_key}
+
+
+def fetch_params(table: type[dj.Table], name: str) -> dict:
+    """Fetch the row of a parameter table with this name.
+
+    Parameters
+    ----------
+    table : type of dj.Table
+        Parameter table with one primary key attribute, the name.
+    name : str
+
+    Returns
+    -------
+    dict
+
+    Raises
+    ------
+    ValueError
+        If there is no such row.
+    """
+    row = _fetch_row(table, name)
+    if row is None:
+        names = table().fetch(table.primary_key[0], log_export=False)
+        raise ValueError(
+            f"{table.__name__} has no parameters named '{name}', only "
+            f"{list(names)}. Choose one of those, or insert the shipped ones "
+            f"with {table.__name__}.insert_default()"
+        )
+    return row
 
 
 def check_session(nwb_file_name: str) -> None:
