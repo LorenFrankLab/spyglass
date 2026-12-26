@@ -53,6 +53,10 @@ extract the theta band power and phase from the LFP data. Finally the
 [Ripple Detection](./32_Ripple_Detection.ipynb) notebook shows how to detect
 ripples in the LFP data.
 
+The [LFP V2](./33_LFP_V2.ipynb) notebook covers version 2 of the pipeline, from
+raw data to bands, phase and power. Its bands cannot be used for ripple
+detection yet, so use the first three notebooks for ripples.
+
 ## 4. Decoding Pipeline
 
 This series of notebooks covers the process of decoding the position of the

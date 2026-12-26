@@ -14,6 +14,9 @@
 
 # # LFP Extraction
 #
+# _Version 2 of this pipeline is in the [LFP V2](./33_LFP_V2.ipynb) notebook. Use
+# version 1, shown here, to detect ripples._
+#
 
 # ## Overview
 #
