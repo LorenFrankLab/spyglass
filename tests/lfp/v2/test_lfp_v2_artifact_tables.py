@@ -319,10 +319,14 @@ def test_none_keeps_every_valid_time(tables, waves, make_lfp, detect_in):
     )
 
 
-def test_artifact_on_one_electrode(tables, waves, make_lfp, detect_in):
-    """Too few electrodes for the group, but kept for that electrode."""
+@pytest.mark.parametrize("source", SOURCES)
+def test_artifact_on_one_electrode(tables, waves, make_lfp, detect_in, source):
+    """Too few electrodes for the group, but kept for that electrode.
+
+    The columns of the imported LFP are not in the order of the electrodes.
+    """
     tables.artifact_params.insert1(_mad("mad half"))
-    merge_id, _ = make_lfp("LFPV2", waves.name, "read", waves.electrodes)
+    merge_id, _ = make_lfp(source, waves.name, "read", waves.electrodes)
     key = detect_in(waves.name, merge_id, "mad half")
     group = (tables.artifacts & key).fetch1("artifact_times")
     electrodes = (tables.artifacts.Electrode & key).fetch(as_dict=True)

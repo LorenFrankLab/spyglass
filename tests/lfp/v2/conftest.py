@@ -313,7 +313,13 @@ def make_lfp(tables, lfp, firfilters_table, ingest_recording, verbose_context):
     """
     made = set()
 
-    def make(source, nwb_file_name, group_name, electrodes):
+    def make(
+        source,
+        nwb_file_name,
+        group_name,
+        electrodes,
+        target="raw data valid times",
+    ):
         if source == "ImportedLFP":
             key = (lfp.ImportedLFP & {"nwb_file_name": nwb_file_name}).fetch1(
                 "KEY"
@@ -324,7 +330,7 @@ def make_lfp(tables, lfp, firfilters_table, ingest_recording, verbose_context):
             key = {
                 "nwb_file_name": nwb_file_name,
                 "lfp_electrode_group_name": group_name,
-                "target_interval_list_name": "raw data valid times",
+                "target_interval_list_name": target,
             }
             if not tables.group & key:
                 tables.group.create_lfp_electrode_group(

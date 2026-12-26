@@ -7,6 +7,7 @@ without filtering.
 import h5py
 import numpy as np
 import pytest
+from scipy.signal import hilbert
 
 SOURCES = ["LFPV1", "LFPV2", "ImportedLFP"]
 EDGES = {"theta_5_11": (4, 5, 11, 12), "ripple_150_250": (140, 150, 250, 260)}
@@ -45,13 +46,14 @@ def make_key(tables, make_lfp, detect_in):
         source="LFPV2",
         lfp_group="band lfp",
         lfp_electrodes=(2, 5, 9, 11),
+        lfp_target=RAW_TIMES,
         band_group="group",
         artifacts="mad_default",
         params="theta_5_11",
         target=RAW_TIMES,
     ):
         merge_id, lfp_group = make_lfp(
-            source, name, lfp_group, list(lfp_electrodes)
+            source, name, lfp_group, list(lfp_electrodes), lfp_target
         )
         return {
             **detect_in(name, merge_id, artifacts),
@@ -338,6 +340,46 @@ def test_gap_is_carried_to_the_band(
     is_valid[553 : 8000 - 553] = True
     is_valid[8000 + 553 : len(band) - 553] = True
     np.testing.assert_array_equal(phase[3].notna(), is_valid)
+    # Each side is transformed as if the other did not exist.
+    analytic = np.concatenate([hilbert(side[:, 0]) for side in expected])
+    difference = phase[3][is_valid] - (np.angle(analytic) + np.pi)[is_valid]
+    difference = np.angle(np.exp(1j * difference))
+    np.testing.assert_allclose(difference, 0, atol=1e-4)
+
+
+@pytest.mark.parametrize("min_segment_s", [0.0, 1.0])
+def test_short_stretches_are_not_valid(
+    tables, waves, make_key, populate, add_target, min_segment_s
+):
+    """Stretches shorter than ``min_segment_s`` are left out."""
+    params = f"ripple at least {min_segment_s} s"
+    tables.band_params.insert1(
+        (params, 140, 150, 250, 260, None, min_segment_s)
+    )
+    target = add_target(waves.name, "long and short", [[52, 54], [55, 55.8]])
+    row = populate(make_key(waves.name, params=params, target=target))
+    expected = [[52, 54], [55, 55.8]][: 1 if min_segment_s else 2]
+    valid = row.fetch1_dataframe().attrs["valid_times"]
+    np.testing.assert_allclose(valid, expected, atol=1e-9)
+
+
+def test_only_valid_lfp_is_valid(tables, waves, make_key, populate, add_target):
+    """The LFP has a stretch that it left out of its own valid times."""
+    params = "ripple of any length"
+    tables.band_params.insert1((params, 140, 150, 250, 260, None, 0.0))
+    target = add_target(waves.name, "long and short", [[52, 54], [55, 55.8]])
+    row = populate(
+        make_key(
+            waves.name, lfp_group="short", lfp_target=target, params=params
+        )
+    )
+    assert len(row.fetch1("segment_times")) == 2
+    # The band has a margin at each end of the stored LFP.
+    np.testing.assert_allclose(
+        row.fetch1_dataframe().attrs["valid_times"],
+        [[52.053, 53.947]],
+        atol=1e-9,
+    )
 
 
 # --------------------------------- Artifacts ---------------------------------

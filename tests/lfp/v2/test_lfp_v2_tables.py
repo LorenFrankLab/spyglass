@@ -434,6 +434,46 @@ def test_gap_and_true_rate(
     ]
 
 
+@pytest.mark.parametrize("min_segment_s", [0.0, 1.0])
+def test_kept_and_valid_times(
+    tables, make_session, make_key, populate, min_segment_s
+):
+    """Raw data that someone marked as not valid is never used as LFP."""
+    name = f"lfpv2cut{min_segment_s:.0f}"
+    times = 50 + np.arange(N_RAW) / 30_000
+    name = make_session(name, times, timestamps=times)
+    valid_raw = [[50.5, 52.0], [53.0, 53.6], [53.9, 60.0]]
+    tables.intervals.update1(
+        {
+            "nwb_file_name": name,
+            "interval_list_name": RAW_TIMES,
+            "valid_times": np.array(valid_raw),
+        }
+    )
+    tables.intervals.insert1(
+        {
+            "nwb_file_name": name,
+            "interval_list_name": "everything",
+            "valid_times": np.array([[40.0, 70.0]]),
+        }
+    )
+    params = f"at least {min_segment_s} s"
+    tables.params.insert1((params, 400, 500, 1000, min_segment_s))
+    key = make_key(name, "cut", [4], params)
+    row = populate({**key, "target_interval_list_name": "everything"})
+    df = row.fetch1_dataframe()
+
+    kept = times[::30]
+    pieces = [kept[(kept >= a) & (kept <= b)] for a, b in valid_raw]
+    np.testing.assert_array_equal(df.index, np.concatenate(pieces))
+    # Only the end of the recording needs a margin.
+    expected = [[p[0], p[-1]] for p in pieces]
+    expected[-1][1] = _away_from_ends(kept, N_RAW)[1]
+    if min_segment_s:
+        del expected[1]  # 0.6 s
+    assert df.attrs["valid_times"] == expected
+
+
 def test_file_with_only_a_rate(make_session, make_key, populate):
     times = np.arange(N_RAW) / 30_000
     name = make_session("lfpv2rate", times, rate=30_000.0)
