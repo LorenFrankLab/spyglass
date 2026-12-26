@@ -1,10 +1,16 @@
+from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from pynwb import NWBHDF5IO
+from pynwb.ecephys import LFP, ElectricalSeries
+from pynwb.testing.mock.file import mock_NWBFile, mock_Subject
 from scipy.signal import oaconvolve
 
 RAW_RATE = 30_000
+UV_PER_COUNT = 0.195
 
 
 @pytest.fixture(scope="session")
@@ -118,3 +124,103 @@ def make_segments(v2):
         return times, segments
 
     return make
+
+
+# --------------------------------- Database ---------------------------------
+
+
+@pytest.fixture(scope="session")
+def tables(lfp):
+    """Tables under test, with the shipped parameters."""
+    from spyglass.common import AnalysisNwbfile, IntervalList
+    from spyglass.lfp.v2.lfp import LFPV2, LFPParams, LFPSelection
+
+    LFPParams.insert_default()
+    return SimpleNamespace(
+        params=LFPParams,
+        selection=LFPSelection,
+        lfp=LFPV2,
+        group=lfp.LFPElectrodeGroup,
+        output=lfp.LFPOutput,
+        intervals=IntervalList,
+        files=AnalysisNwbfile,
+    )
+
+
+@pytest.fixture(scope="module")
+def ingest_recording(common, verbose_context):
+    """Write and ingest a recording, and delete it after the module."""
+    from spyglass.data_import import insert_sessions
+    from spyglass.settings import raw_dir
+    from spyglass.utils.nwb_helper_fn import (
+        close_nwb_files,
+        get_nwb_copy_filename,
+    )
+
+    made = []
+
+    def make(name, uv, electrode_ids, *, offset=0.0, bad=(), lfp=None, **times):
+        """Store microvolts as int16 counts. Returns the database name.
+
+        The electrode table is in increasing order, whatever the column order.
+        ``lfp`` has the arguments of an LFP series on the same electrodes.
+        """
+        nwbf = mock_NWBFile(
+            identifier=name,
+            session_description=name,
+            session_start_time=datetime(2024, 1, 1, tzinfo=timezone.utc),
+        )
+        nwbf.subject = mock_Subject()
+        group = nwbf.create_electrode_group(
+            name="0",
+            description="d",
+            location="CA1",
+            device=nwbf.create_device(name="p"),
+        )
+        nwbf.add_electrode_column("bad_channel", "d")
+        table_ids = sorted(electrode_ids)
+        for e in table_ids:
+            nwbf.add_electrode(
+                id=e, location="CA1", group=group, bad_channel=e in bad
+            )
+
+        def make_series(**kwargs):
+            return ElectricalSeries(
+                electrodes=nwbf.create_electrode_table_region(
+                    region=[table_ids.index(e) for e in electrode_ids],
+                    description="d",
+                ),
+                **kwargs,
+            )
+
+        nwbf.add_acquisition(
+            make_series(
+                name="e-series",
+                data=np.round((uv - offset) / UV_PER_COUNT).astype(np.int16),
+                conversion=UV_PER_COUNT * 1e-6,
+                offset=offset * 1e-6,
+                **times,
+            )
+        )
+        if lfp is not None:
+            nwbf.create_processing_module("ecephys", "d").add(
+                LFP(electrical_series=make_series(name="stored lfp", **lfp))
+            )
+        path = Path(raw_dir) / f"{name}.nwb"
+        with NWBHDF5IO(path, "w") as io:
+            io.write(nwbf)
+        copy_name = get_nwb_copy_filename(path.name)
+        made.append((path, copy_name))
+        insert_sessions([str(path)], raise_err=True)
+        return copy_name
+
+    yield make
+
+    close_nwb_files()
+    with verbose_context:
+        for path, copy_name in made:
+            (common.Nwbfile & {"nwb_file_name": copy_name}).delete(
+                safemode=False
+            )
+            path.unlink()
+            path.with_name(copy_name).unlink(missing_ok=True)

@@ -9,6 +9,7 @@ import datajoint as dj
 import numpy as np
 import pandas as pd
 
+from spyglass.common.common_interval import Interval, IntervalList
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
 from spyglass.lfp.v2.sources import series_electrode_ids
 
@@ -28,6 +29,66 @@ def naming_row(table_name: str, key: Mapping) -> Iterator[None]:
         yield
     except ValueError as err:
         raise ValueError(f"{table_name} row {dict(key)}: {err}") from err
+
+
+class FixedRowsMixin:
+    """Rules for a parameter table whose stored rows never change.
+
+    The table has one primary key attribute, the name. It must set
+    ``_default_rows``, a list of tuples in column order, and ``_check_row``,
+    which takes a complete row and returns the values to store or raises
+    ``ValueError``.
+    """
+
+    _default_rows: list[tuple]
+    _check_row: Callable[[dict], dict]
+
+    @classmethod
+    def insert_default(cls) -> None:
+        """Insert the shipped rows, keeping any that are already stored."""
+        (name_column,) = cls.primary_key
+        cls().insert(
+            [
+                row
+                for row in cls._default_rows
+                if not cls() & {name_column: row[0]}
+            ]
+        )
+
+    def insert(
+        self, rows, *, ignore_extra_fields: bool = False, **kwargs
+    ) -> None:
+        """Check rows, then insert those that are not stored yet.
+
+        Parameters
+        ----------
+        rows : iterable
+            Rows as dictionaries, numpy records or sequences in column order,
+            or a DataFrame.
+        ignore_extra_fields : bool, optional
+            Drop fields that are not columns instead of raising.
+        **kwargs
+            Passed to ``datajoint.Table.insert``.
+
+        Raises
+        ------
+        ValueError
+            If a row is incomplete or not valid, or if its name is already used
+            for different values.
+        """
+        super().insert(
+            new_parameter_rows(
+                self, rows, self._check_row, ignore_extra_fields
+            ),
+            **kwargs,
+        )
+
+    def update1(self, row) -> None:
+        """Refuse to change a stored row, which existing results depend on."""
+        raise NotImplementedError(
+            f"{type(self).__name__} rows cannot be changed. Insert the new "
+            f"values under a new name instead of {row}"
+        )
 
 
 def new_parameter_rows(
@@ -106,6 +167,63 @@ def _fetch_row(table: dj.Table, name: str) -> dict | None:
     """Fetch the stored row with this name, if there is one."""
     found = (table & {table.primary_key[0]: name}).fetch(as_dict=True)
     return found[0] if found else None
+
+
+def check_key_fields(table: dj.Table, key: Mapping) -> dict:
+    """Return a key in column order if it has exactly the primary key fields.
+
+    Parameters
+    ----------
+    table : dj.Table
+        Table that the key is for.
+    key : mapping
+
+    Returns
+    -------
+    dict
+
+    Raises
+    ------
+    ValueError
+        If ``key`` has missing or unknown fields.
+    """
+    if set(key) != set(table.primary_key):
+        raise ValueError(
+            f"{type(table).__name__} needs exactly {table.primary_key}, not "
+            f"{list(key)}"
+        )
+    return {field: key[field] for field in table.primary_key}
+
+
+def fetch_times(session_key: Mapping, interval_list_name: str) -> Interval:
+    """Fetch an interval list that has at least one interval.
+
+    Parameters
+    ----------
+    session_key : mapping
+        ``nwb_file_name`` of the session.
+    interval_list_name : str
+        Name of the interval list.
+
+    Returns
+    -------
+    Interval
+
+    Raises
+    ------
+    ValueError
+        If the interval list does not exist or is empty.
+    """
+    row = (
+        IntervalList & session_key & {"interval_list_name": interval_list_name}
+    )
+    times = row.fetch_interval() if row else None
+    if times is None or len(times) == 0:
+        raise ValueError(
+            f"the interval list '{interval_list_name}' does not exist or is "
+            "empty. Choose one from IntervalList"
+        )
+    return times
 
 
 def check_electrode_group(lfp_key: Mapping, lfp_series) -> None:

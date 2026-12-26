@@ -91,6 +91,46 @@ def design_filter(
     )
 
 
+def describe_filter(
+    edges_hz: Sequence[float],
+    n_taps: int,
+    sampling_rate: float,
+    decimation: int,
+) -> str:
+    """Say in words how a series was filtered, to store with it.
+
+    Parameters
+    ----------
+    edges_hz : sequence of float
+        Frequencies as in ``design_filter``.
+    n_taps : int
+        Number of filter coefficients.
+    sampling_rate : float
+        Rate of the filtered data before downsampling, in Hz.
+    decimation : int
+        Number of input samples per kept sample.
+
+    Returns
+    -------
+    str
+    """
+    if len(edges_hz) == 2:
+        kind = "lowpass"
+        edges = f"pass {edges_hz[0]} Hz, stop {edges_hz[1]} Hz"
+    else:
+        kind = "bandpass"
+        edges = (
+            f"stop {edges_hz[0]} Hz, pass {edges_hz[1]} to {edges_hz[2]} Hz, "
+            f"stop {edges_hz[3]} Hz"
+        )
+    return (
+        f"Zero-phase linear-phase FIR {kind} filter: {edges}, {n_taps} taps, "
+        f"designed for {sampling_rate} Hz. Applied to each stretch without "
+        "time gaps on its own, with its first and last samples repeated beyond "
+        f"its ends. Samples kept: 1 of every {decimation}."
+    )
+
+
 def edge_margin_samples(coefficients: np.ndarray) -> int:
     """Return how far the end of the data disturbs the filter output.
 

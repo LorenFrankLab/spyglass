@@ -6,18 +6,12 @@ of 0.195 uV with a 40 uV offset, so the right LFP is known without filtering.
 
 import subprocess
 import sys
-from datetime import datetime, timezone
-from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
-from pynwb import NWBHDF5IO
-from pynwb.ecephys import ElectricalSeries
-from pynwb.testing.mock.file import mock_NWBFile, mock_Subject
 
-UV_PER_COUNT = 0.195
+UV_PER_COUNT = 0.195  # as in ingest_recording
 OFFSET_UV = 40.0
 # Amplitude in uV and frequency in Hz of the sinusoid on each electrode.
 SIGNALS = {4: (300.0, 7.0), 7: (120.0, 60.0), 12: (500.0, 200.0)}
@@ -43,86 +37,20 @@ def _away_from_ends(kept_times, n_raw):
 
 
 @pytest.fixture(scope="module")
-def tables(lfp):
-    """Tables under test, with the shipped parameters."""
-    from spyglass.common import AnalysisNwbfile, IntervalList
-    from spyglass.lfp.v2.lfp import LFPV2, LFPParams, LFPSelection
-
-    LFPParams.insert_default()
-    return SimpleNamespace(
-        params=LFPParams,
-        selection=LFPSelection,
-        lfp=LFPV2,
-        group=lfp.LFPElectrodeGroup,
-        output=lfp.LFPOutput,
-        intervals=IntervalList,
-        files=AnalysisNwbfile,
-    )
-
-
-@pytest.fixture(scope="module")
-def make_session(common, verbose_context):
-    """Write and ingest a recording. Returns its name in the database."""
-    from spyglass.data_import import insert_sessions
-    from spyglass.settings import raw_dir
-    from spyglass.utils.nwb_helper_fn import (
-        close_nwb_files,
-        get_nwb_copy_filename,
-    )
-
-    made = []
+def make_session(ingest_recording):
+    """Ingest a recording of ``SIGNALS``. Returns its name in the database."""
 
     def make(name, signal_times, **times):
-        nwbf = mock_NWBFile(
-            identifier=name,
-            session_description=name,
-            session_start_time=datetime(2024, 1, 1, tzinfo=timezone.utc),
-        )
-        nwbf.subject = mock_Subject()
-        group = nwbf.create_electrode_group(
-            name="0",
-            description="d",
-            location="CA1",
-            device=nwbf.create_device(name="p"),
-        )
-        for electrode_id in SIGNALS:
-            nwbf.add_electrode(id=electrode_id, location="CA1", group=group)
         uv = np.stack([_signal(e, signal_times) for e in COLUMN_ORDER], axis=1)
-        nwbf.add_acquisition(
-            ElectricalSeries(
-                name="e-series",
-                data=np.round((uv - OFFSET_UV) / UV_PER_COUNT).astype(np.int16),
-                electrodes=nwbf.create_electrode_table_region(
-                    region=[list(SIGNALS).index(e) for e in COLUMN_ORDER],
-                    description="d",
-                ),
-                conversion=UV_PER_COUNT * 1e-6,
-                offset=OFFSET_UV * 1e-6,
-                **times,
-            )
+        return ingest_recording(
+            name, uv, COLUMN_ORDER, offset=OFFSET_UV, **times
         )
-        path = Path(raw_dir) / f"{name}.nwb"
-        with NWBHDF5IO(path, "w") as io:
-            io.write(nwbf)
-        copy_name = get_nwb_copy_filename(path.name)
-        made.append((path, copy_name))
-        insert_sessions([str(path)], raise_err=True)
-        return copy_name
 
-    yield make
-
-    close_nwb_files()
-    with verbose_context:
-        for path, copy_name in made:
-            (common.Nwbfile & {"nwb_file_name": copy_name}).delete(
-                safemode=False
-            )
-            path.unlink()
-            path.with_name(copy_name).unlink(missing_ok=True)
+    return make
 
 
 @pytest.fixture(scope="module")
-def session(make_session):
+def session(tables, make_session):
     """Five seconds at exactly 30 kHz, starting at 50 s, without gaps."""
     times = 50 + np.arange(N_RAW) / 30_000
     return make_session("lfpv2plain", times, timestamps=times)
@@ -427,7 +355,7 @@ def test_stored_series(session, make_key, populate):
         np.testing.assert_allclose(
             series.get_data_in_units()[60:-60], volts, atol=1.2e-6
         )
-        for text in ("400.0 Hz", "500.0 Hz", "taps", "repeated", "30th"):
+        for text in ("400.0 Hz", "500.0 Hz", "taps", "repeated", "every 30"):
             assert text in series.filtering
         assert ".".join(__version__.split(".")[:3]) in series.description
         assert DEFAULT in series.description
