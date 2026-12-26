@@ -211,4 +211,7 @@ def _long_enough(times: np.ndarray, min_segment_s: float) -> np.ndarray:
 
 def _raise_if_none_left(is_left: np.ndarray, step: str) -> None:
     if not np.any(is_left):
-        raise ValueError(f"No valid times are left after {step}")
+        raise ValueError(
+            f"No valid times are left after {step}. Choose a longer target "
+            "interval, or other parameters"
+        )

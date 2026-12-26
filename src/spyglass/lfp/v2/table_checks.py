@@ -219,10 +219,14 @@ def fetch_params(table: type[dj.Table], name: str) -> dict:
     row = _fetch_row(table, name)
     if row is None:
         names = table().fetch(table.primary_key[0], log_export=False)
+        choose = (
+            f"Choose one of {list(names)}, or insert"
+            if len(names)
+            else "Insert"
+        )
         raise ValueError(
-            f"{table.__name__} has no parameters named '{name}', only "
-            f"{list(names)}. Choose one of those, or insert the shipped ones "
-            f"with {table.__name__}.insert_default()"
+            f"{table.__name__} has no parameters named '{name}'. {choose} the "
+            f"shipped ones with {table.__name__}.insert_default()"
         )
     return row
 

@@ -78,7 +78,8 @@ def design_filter(
     if edges_hz[-1] >= sampling_rate / 2:
         raise ValueError(
             f"The highest filter frequency ({edges_hz[-1]} Hz) must be below "
-            f"half the sampling rate ({sampling_rate / 2} Hz)"
+            f"half the sampling rate ({sampling_rate / 2} Hz). Choose "
+            "parameters with lower frequencies"
         )
     # The wider one would leave the filter too weak on its narrow side.
     transition_width = np.min(np.diff(edges_hz)[::2])
@@ -198,7 +199,8 @@ def plan_decimation(
         raise ValueError(
             f"Cannot reach {target_rate} Hz: the data are at {sampling_rate} "
             f"Hz and only whole-number downsampling is possible. The nearest "
-            f"rate is {output_rate} Hz"
+            f"rate is {output_rate} Hz. Choose parameters whose "
+            "target_sampling_rate is near that"
         )
     pass_hz, stop_hz = edges_hz[-2:]
     if stop_hz > output_rate - pass_hz:
