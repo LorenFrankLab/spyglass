@@ -6,13 +6,11 @@ import numpy as np
 from scipy.signal import hilbert
 
 
-def analytic_signal(
-    data, segment_bounds: np.ndarray, margin_samples: int
-) -> np.ndarray:
+def analytic_signal(data, segment_bounds: np.ndarray) -> np.ndarray:
     """Compute the analytic signal of each segment, one electrode at a time.
 
-    The Hilbert transform is wrong near the ends of a segment, even where the
-    signal itself is right, so those samples become NaN.
+    It is wrong near the ends of a segment, even where the signal itself is
+    right. Leave out the edge margin of the band filter there.
 
     Parameters
     ----------
@@ -21,20 +19,16 @@ def analytic_signal(
     segment_bounds : np.ndarray, shape (n_segments, 2)
         Bounds of the stored segments, which together cover every sample. Use
         whole segments, not the stretches between artifacts.
-    margin_samples : int
-        Edge margin of the band filter, in samples of ``data``.
 
     Returns
     -------
     np.ndarray of complex, shape (n_time, n_electrodes)
-        NaN within the margin of each segment end.
     """
-    out = np.full(data.shape, np.nan, dtype=np.complex128)
+    out = np.empty(data.shape, dtype=np.complex128)
     for column in range(data.shape[1]):
         signal = np.asarray(data[:, column], dtype=np.float64)
         for a, b in segment_bounds:
-            inner = slice(margin_samples, max(b - a - margin_samples, 0))
-            out[a:b, column][inner] = hilbert(signal[a:b])[inner]
+            out[a:b, column] = hilbert(signal[a:b])
     return out
 
 

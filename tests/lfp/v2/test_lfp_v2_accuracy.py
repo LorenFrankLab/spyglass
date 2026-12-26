@@ -86,7 +86,21 @@ def run_all_steps(v2, make_segments):
         # Band
         coefficients = v2.filtering.design_filter(edges, rate)
         margin = v2.filtering.edge_margin_samples(coefficients)
-        grid = v2.segments.plan_output(lfp_times, segments, target, 1)
+        # Stored with a margin on each side of the target, for its phase.
+        stored = v2.segments.widen_bounds(
+            v2.segments.mask_to_bounds(
+                v2.valid.samples_in_intervals(lfp_times, target),
+                segments.bounds,
+            ),
+            margin,
+            segments.bounds,
+        )
+        grid = v2.segments.plan_output(
+            lfp_times,
+            segments,
+            v2.segments.bounds_to_times(lfp_times, stored),
+            1,
+        )
         band = v2.filtering.filter_and_decimate(
             v2.sources.make_band_source(
                 lfp_source, references, artifact_bounds, segments
@@ -106,9 +120,7 @@ def run_all_steps(v2, make_segments):
         band_times = grid.read_timestamps(lfp_times)
         return SimpleNamespace(
             band=band,
-            analytic=v2.analytic.analytic_signal(
-                band, grid.output_bounds, margin
-            ),
+            analytic=v2.analytic.analytic_signal(band, grid.output_bounds),
             is_valid=v2.valid.samples_in_intervals(band_times, valid_times),
             raw_index=raw_grid.input_indices()[grid.input_indices()],
             bounds=grid.output_bounds,
@@ -185,14 +197,13 @@ def _errors(
     ok = found.is_valid & known
     difference = np.abs(found.band / std - truth.real)
     phase = np.degrees(np.abs(np.angle(found.analytic * np.conj(truth))))
-    has_phase = ok[:, None] & np.isfinite(phase) & (np.abs(truth) >= 1)
+    has_phase = ok[:, None] & (np.abs(truth) >= 1)
     return SimpleNamespace(
         amplitude=difference[ok].max(),
-        analytic=np.nanmax(np.abs(found.analytic / std - truth)[ok]),
+        analytic=np.abs(found.analytic / std - truth)[ok].max(),
         phase=phase[has_phase].max(),
         left_out=difference[known & ~found.is_valid].max(initial=0),
         valid_index=raw_index[ok],
-        phase_missing=np.mean(~np.isfinite(found.analytic[ok])),
         n_artifacts=found.n_artifacts,
     )
 
@@ -258,9 +269,6 @@ def test_valid_samples_match_clean_recording(
         if case == "band made for part of the LFP":
             # The band itself is right up to its ends, where it saw real data.
             assert errors.amplitude < 0.01
-            assert 0 < errors.phase_missing < 0.12
-        else:
-            assert errors.phase_missing == 0
     if case != "band made for part of the LFP":
         # The samples left out are worse than the tolerance.
         assert worst_left_out > max_amplitude
@@ -321,12 +329,8 @@ def test_phase_needs_the_margin_at_every_stored_end(
     truth = hilbert(clean, axis=0)[stored]
     strong = np.abs(truth) > clean[10_000:50_000].std()
     margin = v2.filtering.edge_margin_samples(taps)
-    worst = {}
-    for used in (0, margin):
-        found = v2.analytic.analytic_signal(
-            clean[stored], np.array([[0, 20_000]]), used
-        )
-        phase = np.degrees(np.abs(np.angle(found * np.conj(truth))))
-        worst[used] = np.nanmax(phase[strong])
-    assert worst[0] > 10
-    assert worst[margin] < 3
+    found = v2.analytic.analytic_signal(clean[stored], np.array([[0, 20_000]]))
+    error = np.degrees(np.abs(np.angle(found * np.conj(truth))))
+    error[~strong] = 0
+    assert error.max() > 10
+    assert error[margin:-margin].max() < 3

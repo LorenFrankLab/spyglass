@@ -315,6 +315,21 @@ def test_phase_at_the_edges_of_the_target(
             )
 
 
+def test_every_valid_sample_of_a_slower_band_has_a_phase(
+    tables, waves, make_key, populate
+):
+    """The band is stored at every fourth sample of the LFP."""
+    tables.band_params.insert1(("250 Hz", 4, 5, 11, 12, 250, 1.0))
+    row = populate(make_key(waves.name, params="250 Hz"))
+    band = row.fetch1_dataframe()
+    assert len(band.attrs["valid_times"]) > 1
+    phase = row.compute_signal_phase()
+    for frame in (phase, row.compute_signal_power()):
+        np.testing.assert_array_equal(frame.notna(), band.notna())
+    analytic = waves.analytic("theta", 2, None, phase.index.to_numpy())
+    assert _phase_error(phase[2], analytic) < 6
+
+
 def test_gap_is_carried_to_the_band(
     tables,
     ingest_recording,

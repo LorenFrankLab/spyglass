@@ -690,7 +690,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
 
             # 4. Filter each segment and store the target with its margins.
             # Whole output samples, or the first target sample lacks a phase.
-            stored_margin = _margin_in_output(margin, decimation) * decimation
+            stored_margin = -(-margin // decimation) * decimation
             target_bounds = mask_to_bounds(
                 samples_in_intervals(timestamps, target_times), segments.bounds
             )
@@ -1009,7 +1009,7 @@ edge_margin_s, valid_times, segment_times, target_times
 
     def _fetch_frame(
         self,
-        compute: Callable[[np.ndarray, np.ndarray, int], np.ndarray],
+        compute: Callable[[np.ndarray, np.ndarray], np.ndarray],
         unit: str,
         electrode_list: Sequence[int] | None = None,
         include_invalid: bool = False,
@@ -1019,9 +1019,9 @@ edge_margin_s, valid_times, segment_times, target_times
         Parameters
         ----------
         compute : callable
-            Takes the band, shape (n_stored, n_electrodes), the bounds of its
-            segments, shape (n_segments, 2), and the margin in samples. Returns
-            values of the shape of the band.
+            Takes the band, shape (n_stored, n_electrodes), and the bounds of
+            its segments, shape (n_segments, 2). Returns values of the shape of
+            the band.
         unit : str
             Unit of the values.
         electrode_list : sequence of int, optional
@@ -1056,12 +1056,7 @@ edge_margin_s, valid_times, segment_times, target_times
             self.close_nwb()
 
         valid_times = _fetch_valid_times(row)
-        margin = _margin_in_output(
-            row["edge_margin_s"] * row["lfp_band_sampling_rate"]
-        )
-        values = compute(
-            band, times_to_bounds(times, row["segment_times"]), margin
-        )
+        values = compute(band, times_to_bounds(times, row["segment_times"]))
         if not include_invalid:
             values[~samples_in_intervals(times, valid_times)] = np.nan
         in_target = samples_in_intervals(times, row["target_times"])
@@ -1126,9 +1121,3 @@ def _fetch_valid_times(row: Mapping) -> np.ndarray:
         IntervalList
         & {k: row[k] for k in ("nwb_file_name", "interval_list_name")}
     ).fetch1("valid_times")
-
-
-def _margin_in_output(margin: float, decimation: int = 1) -> int:
-    """Whole output samples that cover a margin in input samples."""
-    # Rounded first, so that a stored time in seconds gives the same number.
-    return int(np.ceil(np.round(margin / decimation, 6)))
