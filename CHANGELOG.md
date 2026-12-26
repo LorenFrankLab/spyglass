@@ -91,7 +91,7 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Document admin-only table declaration and MySQL role activation #1678
 - Rewrite the Data Sync notebook for the shared-store workflow, keeping kachery
     in an appendix #1686
-- Add an LFP V2 notebook, and a page on what changed since version 1 #TBD
+- Add an LFP V2 notebook, and a page on what changed since version 1 #1743
 
 ### Infrastructure
 
@@ -170,36 +170,37 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
         is stored in microvolts at the true sampling rate and is not filtered
         across time gaps. `LFPV2` stores the times it was made for, so an
         interval that was edited afterwards is noticed. `LFPV1` and its data are
-        unchanged
+        unchanged #1743
     - `LFPOutput` gains an `LFPV2` part. Everyone who shares a database must
         upgrade, because older versions have no code for it. Pass `part_name` to
         `LFPOutput.insert`, or a key that fits rows of two sources raises
+        #1743
     - Restrict `LFPOutput` by `merge_id` once an `LFPV1` and an `LFPV2` share an
         electrode group and interval. The key of an LFP then matches both
         sources, and these raise "Found 2 potential parts" or "parents":
         `merge_get_part` and `fetch_nwb` with a partial key, and
         `merge_get_parent`, `merge_restrict_class` and `get_source_from_key`
-        with any key that is not a `merge_id`
+        with any key that is not a `merge_id` #1743
     - Add `LFPArtifactParams`, `LFPArtifactSelection` and `LFPArtifactDetection`
         in `spyglass.lfp.v2.lfp_artifact`. They work on `LFPV1`, `LFPV2` and
         `ImportedLFP` rows of `LFPOutput`. Register an imported LFP first, with
         `LFPOutput.insert1(key, part_name="ImportedLFP")`. `mad_default` needs an
         artifact on more than 25% of the electrodes, not 10% as in version 1,
-        because fewer ripples are then marked as artifacts
+        because fewer ripples are then marked as artifacts #1743
     - Add `LFPBandElectrodeGroup`, `LFPBandParams`, `LFPBandSelection` and
         `LFPBandV2` in `spyglass.lfp.v2.lfp_band`. Artifacts, including those on
         a reference electrode, are left out of the valid times, and phase is
         right up to the edges of the requested interval. These bands cannot be
-        used for ripple detection yet
+        used for ripple detection yet #1743
     - Add `plot_response` to `LFPParams` and `LFPBandParams`, which draws a
         filter and its edge margin, and `LFPBandV2.plot_example`, which draws a
         band under its LFP. It shades the margins, the artifacts that were
-        removed and those of the electrode that were left in
+        removed and those of the electrode that were left in #1743
     - Add `spyglass.lfp.v2.pipeline` for use in notebooks. `run_lfp_v2` makes an
         LFP, its artifacts and its bands in one call that is safe to repeat,
         `preflight_lfp_v2` first lists every problem with its fix, and
         `find_lfp_results` lists what a session already has. Also
-        `initialize_lfp_v2_defaults` and `describe_lfp_electrodes`
+        `initialize_lfp_v2_defaults` and `describe_lfp_electrodes` #1743
 
 - Position
 
