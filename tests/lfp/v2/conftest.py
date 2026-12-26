@@ -15,6 +15,7 @@ def v2(lfp):
         filtering,
         sources,
         time_segments,
+        valid_times,
     )
 
     return SimpleNamespace(
@@ -22,6 +23,7 @@ def v2(lfp):
         filtering=filtering,
         sources=sources,
         segments=time_segments,
+        valid=valid_times,
     )
 
 
