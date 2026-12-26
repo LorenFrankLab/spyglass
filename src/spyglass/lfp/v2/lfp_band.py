@@ -13,7 +13,7 @@ from spyglass.common.common_interval import (  # noqa: F401
     Interval,
     IntervalList,
 )
-from spyglass.common.common_nwbfile import AnalysisNwbfile
+from spyglass.common.common_nwbfile import AnalysisNwbfile  # noqa: F401
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
 from spyglass.lfp.v2.analytic import (
     analytic_signal,
@@ -671,7 +671,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
                 if stored_lfp.analysis_file_name
                 else None
             )
-            with AnalysisNwbfile().build(
+            with self.analysis_table.build(
                 key["nwb_file_name"], share_parents=share_parents
             ) as builder:
                 series = add_empty_series(

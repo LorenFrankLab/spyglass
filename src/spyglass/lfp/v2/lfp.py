@@ -17,7 +17,10 @@ from spyglass.common.common_interval import (  # noqa: F401
     Interval,
     IntervalList,
 )
-from spyglass.common.common_nwbfile import AnalysisNwbfile, Nwbfile
+from spyglass.common.common_nwbfile import (  # noqa: F401
+    AnalysisNwbfile,
+    Nwbfile,
+)
 from spyglass.common.common_session import Session  # noqa: F401
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup  # noqa: F401
 from spyglass.lfp.v2.filtering import filter_and_decimate, plan_filter
@@ -396,7 +399,7 @@ requested_times
             )
 
             # 4. Filter each segment and store the kept samples.
-            with AnalysisNwbfile().build(key["nwb_file_name"]) as builder:
+            with self.analysis_table.build(key["nwb_file_name"]) as builder:
                 series = add_empty_series(
                     builder,
                     "lfp",
