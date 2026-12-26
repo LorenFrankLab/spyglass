@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from uuid import UUID
 
 import datajoint as dj
@@ -197,33 +196,14 @@ def _fetch_inputs(key: dict) -> list:
     return [
         params,
         Nwbfile.get_abs_path(key["nwb_file_name"]),
-        raw.object_id,
+        raw["raw_object_id"],
         electrode_ids,
-        raw.valid_times,
+        raw["valid_times"],
         limit_to_raw(target, raw),
     ]
 
 
-@dataclass(frozen=True)
-class RawSeries:
-    """What the database says about the raw data of a session.
-
-    Parameters
-    ----------
-    object_id : str
-        Object id of the raw series in the NWB file.
-    interval_list_name : str
-        Name of its valid times.
-    valid_times : np.ndarray, shape (n_intervals, 2)
-        In seconds.
-    """
-
-    object_id: str
-    interval_list_name: str
-    valid_times: np.ndarray
-
-
-def fetch_raw(nwb_file_name: str) -> RawSeries:
+def fetch_raw(nwb_file_name: str) -> dict:
     """Look up the raw data of a session.
 
     Parameters
@@ -233,7 +213,9 @@ def fetch_raw(nwb_file_name: str) -> RawSeries:
 
     Returns
     -------
-    RawSeries
+    dict
+        ``raw_object_id``, ``interval_list_name`` of its valid times, and
+        ``valid_times``, shape (n_intervals, 2), in seconds.
 
     Raises
     ------
@@ -247,17 +229,22 @@ def fetch_raw(nwb_file_name: str) -> RawSeries:
             "with insert_sessions"
         )
     object_id, name = raw.fetch1("raw_object_id", "interval_list_name")
-    return RawSeries(object_id, name, fetch_times(nwb_file_name, name).times)
+    return {
+        "raw_object_id": object_id,
+        "interval_list_name": name,
+        "valid_times": fetch_times(nwb_file_name, name).times,
+    }
 
 
-def limit_to_raw(target: Interval, raw: RawSeries) -> np.ndarray:
+def limit_to_raw(target: Interval, raw: Mapping) -> np.ndarray:
     """Return the part of the target times that has valid raw data.
 
     Parameters
     ----------
     target : Interval
         Requested times.
-    raw : RawSeries
+    raw : mapping
+        From ``fetch_raw``.
 
     Returns
     -------
@@ -269,13 +256,14 @@ def limit_to_raw(target: Interval, raw: RawSeries) -> np.ndarray:
     ValueError
         If there is none.
     """
-    requested = target.intersect(raw.valid_times)
+    valid_times = raw["valid_times"]
+    requested = target.intersect(valid_times)
     if not len(requested):
         raise ValueError(
             f"the target interval ({target.times.min()} to "
             f"{target.times.max()} s) has no valid raw data. The valid times "
-            f"'{raw.interval_list_name}' run from {raw.valid_times.min()} to "
-            f"{raw.valid_times.max()} s. Choose another interval. If the file "
+            f"'{raw['interval_list_name']}' run from {valid_times.min()} to "
+            f"{valid_times.max()} s. Choose another interval. If the file "
             "stores a starting_time that these valid times ignore, correct "
             "them in IntervalList first"
         )
