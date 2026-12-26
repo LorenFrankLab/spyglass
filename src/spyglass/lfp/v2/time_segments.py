@@ -382,6 +382,40 @@ def segments_from_times(
     return TimeSegments(bounds, np.asarray(segment_times), sampling_rate)
 
 
+def split_at_breaks(
+    timestamps: np.ndarray, segments: TimeSegments, valid_times: np.ndarray
+) -> TimeSegments:
+    """Split segments between samples that valid times put in two intervals.
+
+    A raw gap too short to be seen in downsampled timestamps still ends one
+    valid interval and starts another. If samples lie between the two, they
+    were left out for another reason, and the segment is not split.
+
+    Parameters
+    ----------
+    timestamps : np.ndarray, shape (n_time,)
+        Sample times in seconds.
+    segments : TimeSegments
+        Segments of ``timestamps``.
+    valid_times : np.ndarray, shape (n_valid, 2)
+        In seconds, in any order.
+
+    Returns
+    -------
+    TimeSegments
+        With the rate measured again, now without the steps across the breaks.
+    """
+    valid_times = valid_times[np.argsort(valid_times[:, 0])]
+    # One interval can reach beyond the start or stop of the next.
+    stops = np.maximum.accumulate(valid_times[:-1, 1])
+    before = np.searchsorted(timestamps, stops, side="right")
+    after = np.searchsorted(timestamps, valid_times[1:, 0], side="left")
+    edges = np.unique(np.r_[segments.bounds.ravel(), after[before == after]])
+    return _measure_segments(
+        timestamps, np.column_stack([edges[:-1], edges[1:]])
+    )
+
+
 def evenly_spaced_segments(
     segment_times: np.ndarray, sampling_rate: float
 ) -> tuple[np.ndarray, TimeSegments]:

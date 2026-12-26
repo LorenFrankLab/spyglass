@@ -271,6 +271,32 @@ def test_stored_segments_round_trip(v2, make_segments):
             v2.segments.segments_from_times(times, wrong, 999.9)
 
 
+def test_breaks_that_timestamps_do_not_show(v2):
+    """Valid times end a segment, unless they left out samples in between."""
+    hidden = 0.1003
+    times = np.r_[np.arange(100) / 1000, hidden + np.arange(200) / 1000]
+    found = v2.segments.find_segments(times)
+    assert len(found.bounds) == 1
+    stop, last = times[99], times[-1]
+    for valid, bounds in (
+        ([[0, stop], [hidden, last]], [[0, 100], [100, 300]]),
+        ([[hidden, last], [0, stop]], [[0, 100], [100, 300]]),
+        # As stored for raw data: a little wider than the samples.
+        ([[-1e-7, stop + 1e-7], [hidden - 1e-7, 1]], [[0, 100], [100, 300]]),
+        ([[0, 0.05], [0.06, last]], [[0, 300]]),
+        ([[0, last], [0.01, stop], [hidden, 0.2]], [[0, 300]]),
+        ([[0, last]], [[0, 300]]),
+        ([[5, 6], [7, 8]], [[0, 300]]),
+    ):
+        split = v2.segments.split_at_breaks(times, found, np.array(valid))
+        np.testing.assert_array_equal(split.bounds, bounds)
+    split = v2.segments.split_at_breaks(
+        times, found, np.array([[0, stop], [hidden, last]])
+    )
+    assert split.sampling_rate == pytest.approx(1000, abs=1e-6)
+    assert found.sampling_rate < 999.9
+
+
 def test_bounds_and_masks(v2):
     """Runs of marked samples end at segment edges."""
     segments = np.array([[0, 5], [5, 6], [6, 12]])

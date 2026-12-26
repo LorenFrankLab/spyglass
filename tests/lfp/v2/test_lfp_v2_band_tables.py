@@ -361,6 +361,88 @@ def test_gap_is_carried_to_the_band(
     np.testing.assert_allclose(difference, 0, atol=1e-4)
 
 
+def test_gap_that_only_the_valid_times_of_v1_show(
+    ingest_recording, make_key, populate
+):
+    """Five lost raw samples cannot be seen in the timestamps of the LFP."""
+    index = np.r_[0:80_000, 80_005:200_000]
+    times = index / 10_000
+    wave = 200 * np.sin(2 * np.pi * 8 * times + 2 * (index >= 80_005))
+    name = ingest_recording("lfpv2v1gap", wave[:, None], [3], timestamps=times)
+    key = make_key(
+        name,
+        [3],
+        source="LFPV1",
+        lfp_electrodes=[3],
+        artifacts="none",
+        params="ripple_150_250",
+    )
+    row = populate(key)
+    band = row.fetch1_dataframe()
+    assert np.diff(band.index).max() < 1.75e-3
+    segments = row.fetch1("segment_times")
+    np.testing.assert_allclose(segments, [[0, 7.999], [8.0005, 19.9995]])
+    np.testing.assert_allclose(
+        band.attrs["valid_times"],
+        segments + np.array([0.053, -0.053]),
+        atol=1e-6,
+    )
+
+
+@pytest.mark.parametrize("rate", [1500.0, 2000.0])
+def test_imported_lfp_at_another_rate_and_with_a_gap(
+    ingest_recording, make_key, populate, design_reference, rate
+):
+    hz = {"theta_5_11": 8, "ripple_150_250": 200}
+    amplitude = {"theta_5_11": 200, "ripple_150_250": 50}
+
+    def wave(name, t):
+        # It restarts at the gap, so filtering across that would show.
+        phase = 2 * np.pi * hz[name] * t + 2 * (t > 8)
+        return amplitude[name] * np.sin(phase)
+
+    index = np.arange(int(20 * rate))
+    lfp_times = index[(index < 8 * rate) | (index >= 8.01 * rate)] / rate
+    raw_times = np.arange(200_000) / 10_000
+    name = ingest_recording(
+        f"lfpv2imported{rate:.0f}",
+        np.zeros((len(raw_times), 1)),
+        [3],
+        timestamps=raw_times,
+        lfp=dict(
+            data=sum(wave(band, lfp_times) for band in hz)[:, None] / 1000,
+            conversion=1e-3,
+            timestamps=lfp_times,
+        ),
+    )
+    for params, edges in EDGES.items():
+        key = make_key(
+            name, [3], source="ImportedLFP", artifacts="none", params=params
+        )
+        row = populate(key)
+        stored_rate, margin = row.fetch1(
+            "lfp_band_sampling_rate", "edge_margin_s"
+        )
+        assert stored_rate == pytest.approx(rate, abs=1e-6)
+        assert margin == pytest.approx(MARGIN[params] / 1000, abs=2e-3)
+        segments = row.fetch1("segment_times")
+        assert len(segments) == 2
+        band = row.fetch1_dataframe()
+        np.testing.assert_allclose(
+            band.attrs["valid_times"],
+            segments + margin * np.array([1, -1]),
+            atol=1e-6,
+        )
+        half_filter = len(design_reference(edges, rate)) // 2 / rate
+        times = band.index.to_numpy()
+        error = (band[3] - wave(params, times)).abs()
+        assert error.max() < 0.1 * amplitude[params]
+        distance = np.abs(times - segments.reshape(-1, 1)).min(axis=0)
+        error = error[distance > half_filter]
+        assert len(error) > 0.4 * len(band)
+        assert error.max() < 0.01 * amplitude[params]
+
+
 @pytest.mark.parametrize("min_segment_s", [0.0, 1.0])
 def test_short_stretches_are_not_valid(
     tables, waves, make_key, populate, add_target, min_segment_s

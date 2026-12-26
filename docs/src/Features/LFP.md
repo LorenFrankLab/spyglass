@@ -249,13 +249,12 @@ supported.
     LFPOutput.insert1(key, part_name="ImportedLFP")
     ```
 
-- **`LFPV1`** is wrong beside each gap in the raw data. A gap shorter than about
-    1.75 ms can go unnoticed in the 1 kHz LFP, and then the samples beside it
-    count as valid. In simulated LFP, the largest error of the ripple band
-    beside such a gap was 1 to 8 times its standard deviation, depending on the
-    electrode. Errors above 0.2 standard deviations reached up to 70 ms from the
-    gap. Theta was hardly affected. If your recording has such gaps, make an
-    `LFPV2` from the raw data instead.
+- **`LFPV1`** is wrong beside each gap in the raw data. Its timestamps do not
+    show the shortest gaps, but its valid times do, so version 2 uses both. A
+    band then leaves out its margin beside every gap. In 40 simulated recordings
+    the error beyond the margin was at most 0.2 standard deviations of the
+    ripple band. If someone edited the valid times of the LFP, short gaps can go
+    unnoticed.
 
 ### Changing things after a result was made
 

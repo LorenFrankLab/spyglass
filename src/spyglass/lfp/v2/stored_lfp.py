@@ -25,6 +25,7 @@ from spyglass.lfp.v2.time_segments import (
     find_segments,
     get_timestamps,
     segments_from_times,
+    split_at_breaks,
 )
 
 
@@ -49,7 +50,7 @@ class StoredLFP:
         which is in the raw file.
     segment_times : np.ndarray, shape (n_segments, 2), or None
         Stretches without gaps that were stored with the LFP, in seconds.
-        None if they must be found from the timestamps.
+        None if they must be found from the timestamps and ``valid_times``.
     sampling_rate : float or None
         True rate stored with ``segment_times``, in Hz.
     scaling_path, scaling_object_id : str or None
@@ -94,7 +95,9 @@ class StoredLFP:
             stored_times = get_timestamps(series)
             timestamps = stored_times[:]
             if self.segment_times is None:
-                segments = find_segments(stored_times)
+                segments = split_at_breaks(
+                    timestamps, find_segments(stored_times), self.valid_times
+                )
             else:
                 segments = segments_from_times(
                     timestamps, self.segment_times, self.sampling_rate
