@@ -143,6 +143,7 @@ def test_simulation_resembles_recordings(simulated, run):
     peaks = np.array([size.loc[start:stop].max() for start, stop in ripples])
     assert 1.2 < np.median(peaks) < 3.5
     assert 4 < np.percentile(peaks, 99) < 65
+    assert peaks.max() > 6
 
 
 @pytest.mark.parametrize("kind", ["jump", "on a ripple", "large muscle"])
@@ -195,28 +196,34 @@ def test_valid_samples_match_the_undamaged_recording(
 ):
     """Largest error in standard deviations (SD) of the band.
 
-    The noisy electrode and the bursts of muscle are left out.
+    The noisy electrode and the bursts of muscle are left out. So are the ends,
+    where the undamaged recording was filtered without a margin.
     """
     error = (bands[name] - clean_bands[name]).abs() / clean_bands[name].std()
     error = error.drop(columns=error.columns[simulated.noisy_electrode])
-    error = error.max(axis=1)[~_is_near(error.index, muscle, REACH[name])]
+    error = error.max(axis=1).loc[error.index[0] + 3 : error.index[-1] - 3]
+    error = error[~_is_near(error.index, muscle, REACH[name])]
     assert error.notna().mean() > 0.7
     # A ripple of many SD is partly missing beside an artifact that covers it.
     covered = simulated.artifacts["on a ripple"]
     is_beside = _is_near(error.index, covered, 0.2)
     assert error[~is_beside].max() < tolerance
-    assert not (error[is_beside] > 0.6).any()
+    if name == "ripple_150_250":
+        assert error[is_beside].max() < 0.6
+    else:
+        # Its margin is longer than that.
+        assert error[is_beside].isna().all()
 
 
 def test_ripples_are_those_of_the_undamaged_recording(
     simulated, bands, clean_bands, muscle
 ):
-    """Neither gaps nor jumps make a ripple, and no valid ripple is lost.
+    """Jumps on every electrode make no ripple, and no valid ripple is lost.
 
     Ripples are looked for on the electrodes in the cell layer, as usual. The
     noisy one is left out, as the warning of the run says, because its jumps
-    can make a ripple. So are the bursts of muscle: together they raise the
-    threshold of the ripple detector, and hide weak ripples.
+    can make a ripple. So are the bursts of muscle, which make some, as the
+    next test shows. Three gaps are too few to say that gaps make none.
     """
     is_used = simulated.layers == "pyramidal"
     is_used[simulated.noisy_electrode] = False
@@ -244,9 +251,13 @@ def test_ripples_are_those_of_the_undamaged_recording(
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="mad_default looks at the size of the LFP, not at its frequency",
 )
-def test_small_muscle_bursts_are_not_taken_for_ripples(simulated, bands):
-    band = bands["ripple_150_250"].loc[:, simulated.layers == "pyramidal"]
-    bursts = simulated.artifacts["small muscle"]
-    assert not _overlaps(_find_ripples(band), bursts).any()
+@pytest.mark.parametrize("kind", ["small muscle", "large muscle"])
+def test_muscle_bursts_are_not_taken_for_ripples(simulated, bands, kind):
+    """Small bursts are not found, and large ones can leave their weak ends."""
+    is_used = simulated.layers == "pyramidal"
+    is_used[simulated.noisy_electrode] = False
+    found = _find_ripples(bands["ripple_150_250"].loc[:, is_used])
+    assert not _overlaps(simulated.artifacts[kind], found).any()

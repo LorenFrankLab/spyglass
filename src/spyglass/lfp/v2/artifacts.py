@@ -125,7 +125,8 @@ class ArtifactTimes:
     group : np.ndarray, shape (n_artifacts, 2)
         Artifacts that meet the proportion rule, in seconds.
     by_electrode : dict of int to np.ndarray, shape (n_artifacts, 2)
-        For each electrode, the times when it alone is above threshold.
+        For each electrode, the times when it is above its threshold, whether
+        or not others are.
     """
 
     group: np.ndarray

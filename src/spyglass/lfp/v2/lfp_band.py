@@ -587,11 +587,12 @@ def check_target_has_lfp(target: Interval, lfp_valid_times: np.ndarray) -> None:
 class LFPBandV2(SpyglassMixin, dj.Computed):
     """LFP filtered to a frequency band, in microvolts.
 
-    The file holds the target interval and some of the LFP on each side of it,
-    so that phase is right up to the edges of the target. It also holds samples
-    that are not valid: near gaps, and during artifacts, where a straight line
-    was filtered instead of the data. Read it with ``fetch1_dataframe``, which
-    leaves out the first and marks the second as NaN.
+    The file holds the target interval and a margin on each side of it, so that
+    phase is right up to the edges of the target. It also holds samples that
+    are not valid: near gaps and artifacts, and during artifacts, where a
+    straight line was filtered instead of the data. Read it with
+    ``fetch1_dataframe``, which leaves out the margins on each side and marks
+    the samples that are not valid as NaN.
 
     An artifact that is only on a few signal electrodes is not removed. See
     ``LFPArtifactDetection.Electrode`` for the artifacts of each electrode.

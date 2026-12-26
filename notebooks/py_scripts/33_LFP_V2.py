@@ -204,7 +204,7 @@ settings = dict(
 
 print(preflight_lfp_v2(**settings).summary())
 
-# If something is wrong, it lists every problem at once, each with a fix. Here
+# If something is wrong, it lists the problems it finds, each with a fix. Here
 # is a call with two mistakes.
 #
 
@@ -218,7 +218,8 @@ print(
 #
 
 # `run_lfp_v2` repeats the check, makes the LFP, finds its artifacts, and makes
-# each band. Running the same settings again reuses what is stored.
+# each band. It logs its warnings, which are also in the summary. Running the
+# same settings again reuses what is stored.
 #
 
 run = run_lfp_v2(**settings)
@@ -236,8 +237,9 @@ print(run.summary())
 #   much of the time is left without them.
 # - **theta_5_11** and **ripple_150_250**: the share of the time that you can
 #   use. It is smaller than the share in the line above, because each band also
-#   loses its edge margin beside every artifact, gap and end. **Check this
-#   number first.** If it is low, see the section on artifacts and margins.
+#   loses its edge margin beside every artifact, gap and end, and any stretch
+#   shorter than 1 s that is left. **Check this number first.** If it is low,
+#   see the section on artifacts and margins.
 # - **LFP electrodes** and **Band electrodes**: what was filtered, and the
 #   reference of each band electrode. The group in parentheses is a row in
 #   `LFPBandElectrodeGroup`, which the run made for you.
@@ -254,7 +256,8 @@ print(run.summary())
 # ### LFP
 #
 # Values are in microvolts. Columns are electrode ids. The index is time in
-# seconds.
+# seconds. Samples beside gaps and ends are included, but they are not reliable.
+# `lfp_df.attrs["valid_times"]` lists the start and stop of the others.
 #
 
 lfp_df = run.lfp().fetch1_dataframe()
@@ -263,7 +266,8 @@ lfp_df
 # ### A band
 #
 # Samples outside the valid times are `NaN`, so you cannot mistake them for
-# data. A message says how many there are. Here we show only the others.
+# data. A message says how many there are. To see what was stored there, use
+# `fetch1_dataframe(include_invalid=True)`. Here we show only the valid ones.
 #
 
 theta_df = run.band("theta_5_11").fetch1_dataframe()
@@ -271,8 +275,8 @@ theta_df.dropna()
 
 # The unit and the valid times come with the dataframe. Each row of the valid
 # times is the start and stop of one stretch, in seconds. We subtract the start
-# of the recording to make them easier to read. There are two stretches, because
-# this recording has a gap of 21 s.
+# of the recording to make them easier to read. There are two stretches, one on
+# each side of a gap of 21 s in this recording.
 #
 
 print(theta_df.attrs["unit"])

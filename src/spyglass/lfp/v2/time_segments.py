@@ -337,8 +337,8 @@ def _nominal_step(timestamps) -> float:
     """Typical time between neighbouring samples, from the first ones."""
     steps = np.diff(timestamps[:_N_RATE_ESTIMATE])
     typical = np.nanmedian(steps)
-    # The median alone is off by up to half a percent for times stored as
-    # seconds since 1970, which float64 resolves to 0.24 microseconds.
+    # The median alone is off by a few tenths of a percent at 30 kHz for times
+    # in seconds since 1970, which float64 resolves to 0.24 microseconds.
     return float(np.mean(steps[steps <= GAP_THRESHOLD_SAMPLES * typical]))
 
 

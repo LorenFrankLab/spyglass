@@ -41,8 +41,8 @@ class LFPArtifactParams(FixedRowsMixin, SpyglassMixin, dj.Lookup):
     mad_default
         The threshold of v1's ``default_mad``. An artifact has to be on more
         than 25% of the electrodes instead of 10%, because ripples can pass
-        the threshold on a few electrodes. It removes 50 ms around each
-        artifact instead of 10 ms, because the tail of an artifact disturbs
+        the threshold on a few electrodes. It removes 25 ms on each side of
+        an artifact instead of 5 ms, because the tail of an artifact disturbs
         the theta band.
     difference_default
         The numbers of v1's ``default_difference``. The thresholds are in
@@ -184,7 +184,7 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
     -> LFPArtifactSelection
     ---
     -> IntervalList           # valid times of the LFP without artifacts
-    artifact_times: longblob  # first and last sample time of each artifact, shape (n, 2), in s
+    artifact_times: longblob  # first and last sample time of each artifact, with the removal window, shape (n, 2), in s
     """
 
     class Electrode(SpyglassMixin, dj.Part):
@@ -194,7 +194,7 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
         -> master
         electrode_id: int         # electrode of the LFP
         ---
-        artifact_times: longblob  # first and last sample time of each artifact, shape (n, 2), in s
+        artifact_times: longblob  # first and last sample time of each artifact, with the removal window, shape (n, 2), in s
         """
 
     def make_fetch(self, key: dict) -> list:

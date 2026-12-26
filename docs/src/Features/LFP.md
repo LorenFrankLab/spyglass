@@ -27,13 +27,13 @@ as in version 1, so check your imports: these tables are in the modules `lfp`,
 
 `spyglass.lfp.v2.pipeline` has functions for everyday use:
 
-| Function                     | What it does                                         |
-| ---------------------------- | ---------------------------------------------------- |
-| `initialize_lfp_v2_defaults` | Inserts the shipped parameters                       |
-| `describe_lfp_electrodes`    | Lists the electrodes of a session                    |
-| `preflight_lfp_v2`           | Checks your settings, and says how to fix each error |
-| `run_lfp_v2`                 | Does all three steps. Repeating it reuses results    |
-| `find_lfp_results`           | Lists the LFPs and bands that a session has          |
+| Function                     | What it does                                       |
+| ---------------------------- | -------------------------------------------------- |
+| `initialize_lfp_v2_defaults` | Inserts the shipped parameters                     |
+| `describe_lfp_electrodes`    | Lists the electrodes of a session                  |
+| `preflight_lfp_v2`           | Checks your settings, and says how to fix problems |
+| `run_lfp_v2`                 | Does all three steps, and logs what to look at     |
+| `find_lfp_results`           | Lists the LFPs and bands that a session has        |
 
 ## What changed since version 1
 
@@ -89,9 +89,21 @@ Version 1 keeps them. The margin depends on the filter:
 
 Beyond the margin the error is small, but not zero. In 200 simulated cuts it was
 at most 0.12 standard deviations of the band for ripple and 0.22 for theta.
+Beside artifacts it can be larger: up to 0.3 for theta in 40 simulated
+recordings, and up to 0.6 for ripple where the artifact covered part of a
+ripple.
 
-**Invalid samples are `NaN` when you load a band.** The file itself still holds
-the filtered straight lines, and so does what `fetch_nwb` returns.
+**Many short gaps cost a lot of theta.** Each gap costs theta its margin on both
+sides, 1.1 s in all, and also any stretch between gaps that is then shorter than
+1 s. With 333 gaps at random times in 18.6 minutes, 69% of the time was valid.
+The ripple band loses 0.1 s at each gap. The preflight and the summary of a run
+do not warn about this, so look at the valid share in the summary.
+
+**Invalid samples are `NaN` when you load a band.** To see what was stored
+there, use `fetch1_dataframe(include_invalid=True)`. The file itself still holds
+the filtered straight lines, and so does what `fetch_nwb` returns. When you load
+an `LFPV2`, all samples are included, also those near gaps and ends. Its valid
+times are in `attrs["valid_times"]` of the dataframe.
 
 **Phase up to the edges of the interval.** `LFPBandV2` stores a margin of the
 band on each side of your interval. So phase and power are right up to its
@@ -101,32 +113,32 @@ at the lowest point of the wave.
 
 ## From version 1 to version 2
 
-| Version 1                                                    | Version 2                                                                                     |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `LFPElectrodeGroup`                                          | The same table                                                                                |
-| `FirFilterParameters`, `LFP 0-400 Hz`                        | `LFPParams`, `v1_400_425_1khz` for the same frequencies. The default is `lowpass_400_1khz`    |
-| `filter_sampling_rate`                                       | No equivalent. The filter is designed for the true rate                                       |
-| `LFPSelection`                                               | `LFPSelection`                                                                                |
-| `LFPSelection.target_sampling_rate`                          | `LFPParams.target_sampling_rate`                                                              |
-| `LFPV1`                                                      | `LFPV2`                                                                                       |
-| `LFPArtifactDetectionParameters`                             | `LFPArtifactParams`                                                                           |
-| `default_mad`                                                | `mad_default`. It needs more than 25% of electrodes, not 10%, and removes 50 ms, not 10 ms    |
-| `default_difference`                                         | `difference_default`. Its thresholds are in microvolts                                        |
-| `amplitude_thresh_1st`, `amplitude_thresh_2nd`               | `amplitude_thresh_1st_uv`, `amplitude_thresh_2nd_uv`                                          |
-| `default_difference_ref` and other `referencing`             | No equivalent. Artifacts are found without a reference                                        |
-| `none`                                                       | `none`                                                                                        |
-| `LFPArtifactDetectionSelection`                              | `LFPArtifactSelection`. It takes the `merge_id` of the LFP                                    |
-| `LFPArtifactDetection`                                       | `LFPArtifactDetection`. Its `Electrode` part has the artifacts of each electrode              |
-| `LFPArtifactRemovedIntervalList`                             | No equivalent. The times without artifacts are in `IntervalList`                              |
-| `FirFilterParameters`, a bandpass filter                     | `LFPBandParams`                                                                               |
-| `LFPBandSelection.set_lfp_band_electrodes`                   | `LFPBandElectrodeGroup.create_group`, then `LFPBandSelection.insert_selection`                |
-| `reference_electrode_list`, with -1 for no reference         | `references`, a dictionary of electrode to reference. Leave an electrode out for no reference |
-| `lfp_band_sampling_rate`                                     | `LFPBandParams.target_sampling_rate`. `None` keeps the rate of the LFP                        |
-| `min_interval_len`                                           | `LFPBandParams.min_segment_s`. It applies after artifacts and margins are left out            |
-| The list of times without artifacts, as `interval_list_name` | The name of the artifact parameters. Your target interval stays the one you chose             |
-| `LFPBandV1`                                                  | `LFPBandV2`                                                                                   |
-| Columns `electrode 0`, `electrode 1` in phase and power      | Columns `0`, `1`: the electrode ids                                                           |
-| `RippleLFPSelection` and `RippleTimesV1`                     | No equivalent yet                                                                             |
+| Version 1                                                    | Version 2                                                                                             |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `LFPElectrodeGroup`                                          | The same table                                                                                        |
+| `FirFilterParameters`, `LFP 0-400 Hz`                        | `LFPParams`, `v1_400_425_1khz` for the same frequencies. The default is `lowpass_400_1khz`            |
+| `filter_sampling_rate`                                       | No equivalent. The filter is designed for the true rate                                               |
+| `LFPSelection`                                               | `LFPSelection`                                                                                        |
+| `LFPSelection.target_sampling_rate`                          | `LFPParams.target_sampling_rate`                                                                      |
+| `LFPV1`                                                      | `LFPV2`                                                                                               |
+| `LFPArtifactDetectionParameters`                             | `LFPArtifactParams`                                                                                   |
+| `default_mad`                                                | `mad_default`. It needs more than 25% of electrodes, not 10%. It removes 25 ms on each side, not 5 ms |
+| `default_difference`                                         | `difference_default`. Its thresholds are in microvolts                                                |
+| `amplitude_thresh_1st`, `amplitude_thresh_2nd`               | `amplitude_thresh_1st_uv`, `amplitude_thresh_2nd_uv`                                                  |
+| `default_difference_ref` and other `referencing`             | No equivalent. Artifacts are found without a reference                                                |
+| `none`                                                       | `none`                                                                                                |
+| `LFPArtifactDetectionSelection`                              | `LFPArtifactSelection`. It takes the `merge_id` of the LFP                                            |
+| `LFPArtifactDetection`                                       | `LFPArtifactDetection`. Its `Electrode` part has the artifacts of each electrode                      |
+| `LFPArtifactRemovedIntervalList`                             | No equivalent. The times without artifacts are in `IntervalList`                                      |
+| `FirFilterParameters`, a bandpass filter                     | `LFPBandParams`                                                                                       |
+| `LFPBandSelection.set_lfp_band_electrodes`                   | `LFPBandElectrodeGroup.create_group`, then `LFPBandSelection.insert_selection`                        |
+| `reference_electrode_list`, with -1 for no reference         | `references`, a dictionary of electrode to reference. Leave an electrode out for no reference         |
+| `lfp_band_sampling_rate`                                     | `LFPBandParams.target_sampling_rate`. `None` keeps the rate of the LFP                                |
+| `min_interval_len`                                           | `LFPBandParams.min_segment_s`. It applies after artifacts and margins are left out                    |
+| The list of times without artifacts, as `interval_list_name` | The name of the artifact parameters. Your target interval stays the one you chose                     |
+| `LFPBandV1`                                                  | `LFPBandV2`                                                                                           |
+| Columns `electrode 0`, `electrode 1` in phase and power      | Columns `0`, `1`: the electrode ids                                                                   |
+| `RippleLFPSelection` and `RippleTimesV1`                     | No equivalent yet                                                                                     |
 
 ## Shipped parameters
 
@@ -161,11 +173,19 @@ at some with `LFPBandV2.plot_example`, because large sharp waves and dentate
 spikes are counted as well. If they are artifacts, leave the electrode out: a
 jump on one electrode can look like a ripple.
 
-**Small bursts of muscle activity**, such as chewing, are a problem for both.
-They have power between 150 and 250 Hz, so they can look like ripples, but they
-are no larger than the rest of the LFP. In simulated recordings, `mad_default`
-found none of them, and each made a false ripple. `difference_default` found
-about two in three, but also marked many ripples.
+**Bursts of muscle activity**, such as chewing, are a problem for both. They
+have power between 150 and 250 Hz, so they can look like ripples. In simulated
+recordings with `mad_default`:
+
+- **Small bursts**, no larger than the rest of the LFP, were never found, and
+    each made a false ripple. `difference_default` found about two in three, but
+    also marked many ripples.
+- **Large bursts** were nearly always found, but not always whole. Their weak
+    beginning or end can stay in the valid times and look like a ripple. This
+    happened to 24 of 200 bursts, in 22 of 40 recordings.
+
+So look at the ripples you detect beside artifacts, or while the animal chews or
+grooms.
 
 In a small group, a few electrodes are enough. `mad_default` needs one electrode
 in a group of up to 3, and two in a group of 4 to 7. `difference_default` needs
@@ -185,9 +205,9 @@ A likely reason is where the electrodes are. Sharp waves are largest in the
 stratum radiatum, and dentate spikes in the dentate gyrus, so a few electrodes
 there can pass the threshold together. In 12 simulated recordings with 2 of 16
 electrodes in the dentate gyrus, 10% of the electrodes removed every dentate
-spike, and 25% removed none.
+spike, and 25% removed none. `difference_default` also removed every one.
 
-In the animal with 21%, most of the marked events that we looked at were
+In the animal with 21%, most of the marked events that we looked at seemed to be
 movement artifacts. A higher proportion also misses artifacts that are on fewer
 electrodes. So look at some examples with `LFPBandV2.plot_example` before you
 trust any of them.

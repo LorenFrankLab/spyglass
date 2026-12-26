@@ -182,7 +182,7 @@ def _add_ripples(rng, x, centers, wave_gain, ripple_gain):
 
 
 def _add_dentate_spikes(rng, x, centers, gain):
-    """Add spikes of some 2 to 4 mV in the dentate that last under 30 ms."""
+    """Add spikes of around 3 mV in the dentate that last under 30 ms."""
     for center in centers:
         part, t = _around(len(x), center, 0.1)
         x[part] += np.outer(rng.uniform(15, 28) * _bell(t, 0.006), gain)
