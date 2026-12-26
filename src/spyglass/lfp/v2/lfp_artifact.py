@@ -21,7 +21,7 @@ from spyglass.lfp.v2.table_checks import (
     naming_row,
 )
 from spyglass.lfp.v2.valid_times import artifact_free_times
-from spyglass.utils import SpyglassMixin
+from spyglass.utils import SpyglassMixin, SpyglassMixinPart
 
 schema = dj.schema("lfp_v2")
 
@@ -187,7 +187,7 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
     artifact_times: longblob  # first and last sample time of each artifact, with the removal window, shape (n, 2), in s
     """
 
-    class Electrode(SpyglassMixin, dj.Part):
+    class Electrode(SpyglassMixinPart):
         """Artifacts of each electrode, also where too few others have one."""
 
         definition = """

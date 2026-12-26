@@ -49,7 +49,7 @@ from spyglass.lfp.v2.time_segments import (
     widen_bounds,
 )
 from spyglass.lfp.v2.valid_times import band_valid_times, samples_in_intervals
-from spyglass.utils import SpyglassMixin
+from spyglass.utils import SpyglassMixin, SpyglassMixinPart
 
 schema = dj.schema("lfp_v2")
 
@@ -68,7 +68,7 @@ class LFPBandElectrodeGroup(SpyglassMixin, dj.Manual):
     lfp_band_electrode_group_name: varchar(64)  # name of this set of electrodes and references
     """
 
-    class Electrode(SpyglassMixin, dj.Part):
+    class Electrode(SpyglassMixinPart):
         """Electrodes to filter."""
 
         definition = """
