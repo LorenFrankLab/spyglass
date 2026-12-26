@@ -538,6 +538,53 @@ def test_preflight_uses_stored_artifacts(pipeline, session, add_target):
     assert re.search("ripple_150_250: No valid times are left", problem)
 
 
+def test_preflight_sees_artifacts_on_references(pipeline, session, add_target):
+    """The pulse on electrode 9 is only removed where 9 is subtracted."""
+    target = add_target(session.name, "around 70 s", [[69.2, 70.8]])
+    call = (session.name, "good", target, DEFAULT, "mad half")
+    pipeline.run_lfp_v2(*call)
+    bands = ("ripple_150_250", [2])
+    assert pipeline.preflight_lfp_v2(*call, *bands, {2: 5})
+    (problem,) = pipeline.preflight_lfp_v2(*call, *bands, {2: 9}).problems
+    assert re.search("ripple_150_250: No valid times are left", problem)
+
+
+def test_preflight_sees_a_leftover_entry(pipeline, tables, session, add_target):
+    """It would stop the run after the LFP was computed."""
+    target = add_target(session.name, "leftover", [[62, 65]])
+    call = (session.name, "good", target)
+    first = pipeline.run_lfp_v2(*call)
+    entry = {"merge_id": first.lfp_merge_id}
+    (tables.output.LFPV2 & entry).delete_quick()
+    first.lfp().delete_quick()
+    (problem,) = pipeline.preflight_lfp_v2(*call).problems
+    command = f"(LFPOutput & {{'merge_id': '{first.lfp_merge_id}'}})"
+    assert problem.startswith("LFP: ") and command in problem
+    (tables.output & entry).super_delete(warn=False, safemode=False)
+    assert pipeline.run_lfp_v2(*call).lfp_merge_id == first.lfp_merge_id
+
+
+@pytest.fixture(scope="module")
+def with_gap(tables, ingest_recording):
+    """A recording from 0 to 4 s and from 5 to 9 s."""
+    times = np.r_[0:40_000, 50_000:90_000] / 10_000
+    wave = 100 * np.sin(2 * np.pi * 8 * times)[:, None]
+    name = ingest_recording("lfpv2gap", wave, [3], timestamps=times)
+    tables.group.create_lfp_electrode_group(name, "all", [3])
+    return name
+
+
+def test_preflight_sees_a_gap(pipeline, with_gap, add_target):
+    """1.4 s on each side hold no valid second of theta. 3.8 s would."""
+    target = add_target(with_gap, "around the gap", [[2.6, 6.4]])
+    call = (with_gap, "all", target, DEFAULT, "none")
+    for _ in ("before", "after"):
+        assert pipeline.preflight_lfp_v2(*call, "ripple_150_250")
+        (problem,) = pipeline.preflight_lfp_v2(*call, "theta_5_11").problems
+        assert problem.startswith("theta_5_11: No valid times are left")
+        pipeline.run_lfp_v2(*call)
+
+
 def test_raw_times_that_someone_changed(pipeline, tables, ingest_recording):
     """The checks of the raw file, and valid times that end inside it."""
     times = np.arange(50_000) / 10_000
@@ -811,6 +858,12 @@ def test_requested_time_without_data(pipeline, session):
     assert "no data for 20.0 of the 30.0 s requested (66.7%)" in text
 
 
+def test_requested_time_in_a_gap(pipeline, with_gap, add_target):
+    target = add_target(with_gap, "across the gap", [[1, 8]])
+    text = pipeline.run_lfp_v2(with_gap, "all", target).summary()
+    assert "no data for 1.0 of the 7.0 s requested (14.3%)" in text
+
+
 @pytest.mark.parametrize(
     "artifacts, references, found, on_references",
     [
@@ -892,6 +945,13 @@ def test_warnings_without_bands(pipeline, session):
         band_electrodes=[2, 5],
     )
     assert run.warnings == [bad]
+
+
+def test_artifact_outside_the_bands_is_not_counted(pipeline, session):
+    call = (session.name, "good", "both pulses", DEFAULT, "mad half", BANDS)
+    assert pipeline.run_lfp_v2(*call, [2, 5]).warnings == []
+    (warning,) = pipeline.run_lfp_v2(*call, [2, 9]).warnings
+    assert "(number of artifacts): 9 (1)." in warning
 
 
 def test_artifact_outside_the_target_is_not_counted(
@@ -1026,6 +1086,24 @@ def test_find_results_across_settings(
 
     with pytest.raises(ValueError, match="'none_.nwb' does not exist"):
         pipeline.find_lfp_results("none_.nwb")
+
+
+def test_find_results_of_two_lfp_params(pipeline, session, add_target):
+    """The LFPs differ in nothing else."""
+    target = add_target(session.name, "two params", [[62, 65]])
+    ids = {
+        params: pipeline.run_lfp_v2(
+            session.name, "good", target, params, "none", "ripple_150_250"
+        ).lfp_merge_id
+        for params in (DEFAULT, "v1_400_425_1khz")
+    }
+    found = pipeline.find_lfp_results(session.name)
+    found = found[found.target_interval_list_name == target]
+    assert list(found.result) == ["LFP", "band"] * 2
+    assert list(found.lfp_params_name) == [n for n in ids for _ in range(2)]
+    assert list(found.lfp_merge_id) == [
+        i for i in ids.values() for _ in range(2)
+    ]
 
 
 def test_describe_electrodes(pipeline, tables, session, ingest_recording):
