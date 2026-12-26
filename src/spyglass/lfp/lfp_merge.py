@@ -61,15 +61,19 @@ class LFPOutput(_Merge, SpyglassMixin):
             order of the file. Values are as stored: microvolts for ``LFPV2``
             rows, but the counts of the raw data for ``LFPV1`` rows.
             ``LFPV2.fetch1_dataframe`` names the columns by electrode.
+            ``attrs["unit"]`` is "uV" for ``LFPV2`` rows and missing for others.
         """
         # Note: `proj` below facilitates operator syntax eg Table & restrict
         _ = self.ensure_single_entry()
         try:
             nwb_lfp = self.fetch_nwb(self.proj())[0]
-            return pd.DataFrame(
+            lfp = pd.DataFrame(
                 nwb_lfp["lfp"].data,
                 index=pd.Index(nwb_lfp["lfp"].timestamps, name="time"),
             )
         finally:
             # Same projection the fetch used, or release misses the sources
             self.close_nwb(self.proj())
+        if self.fetch1("source") == "LFPV2":
+            lfp.attrs["unit"] = "uV"
+        return lfp

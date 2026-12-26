@@ -384,6 +384,7 @@ def test_populate_test_recording(
         assert output.fetch1("source") == "LFPV2"
         merged = output.fetch1_dataframe()
         assert list(merged.columns) == [0, 1]
+        assert merged.attrs["unit"] == "uV"
         np.testing.assert_array_equal(merged, df)
         np.testing.assert_array_equal(merged.index, df.index)
     finally:
@@ -580,6 +581,8 @@ def test_two_v1_and_two_v2_rows(
     # leaves out the offset, which the filter scales by the sum of its weights.
     offset = OFFSET_UV * design_reference((400, 425), 30_000).sum()
     v1 = (lfp.v1.LFPV1 & v1_keys[0]).fetch1_dataframe()
+    merged_v1 = lfp.LFPOutput & (lfp.LFPOutput.LFPV1 & v1_keys[0]).fetch1("KEY")
+    assert "unit" not in merged_v1.fetch1_dataframe().attrs
     v2 = v2.fetch1_dataframe()
     np.testing.assert_array_equal(v1.index, v2.index)
     counts = (v2 - offset) / UV_PER_COUNT
