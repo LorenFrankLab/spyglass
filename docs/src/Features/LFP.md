@@ -112,6 +112,7 @@ at the lowest point of the wave.
 | `LFPArtifactDetectionParameters`                             | `LFPArtifactParams`                                                                           |
 | `default_mad`                                                | `mad_default`. It needs more than 25% of electrodes, not 10%, and removes 50 ms, not 10 ms    |
 | `default_difference`                                         | `difference_default`. Its thresholds are in microvolts                                        |
+| `amplitude_thresh_1st`, `amplitude_thresh_2nd`               | `amplitude_thresh_1st_uv`, `amplitude_thresh_2nd_uv`                                          |
 | `default_difference_ref` and other `referencing`             | No equivalent. Artifacts are found without a reference                                        |
 | `none`                                                       | `none`                                                                                        |
 | `LFPArtifactDetectionSelection`                              | `LFPArtifactSelection`. It takes the `merge_id` of the LFP                                    |
@@ -270,11 +271,11 @@ supported.
 
 ### Artifact thresholds
 
-The thresholds of the `difference` algorithm are in microvolts. In version 1
-they were in the units of the raw file. The numbers mean the same only if the
-`conversion` of the raw series is 1e-6, as in files from `trodes_to_nwb`. For
-other files, multiply a version 1 threshold by the microvolts per count
-(`conversion` times 1e6).
+The thresholds of the `difference` algorithm are in microvolts, and their names
+end in `_uv`. In version 1 they were in the units of the raw file, so its names
+are refused. The numbers mean the same only if the `conversion` of the raw
+series is 1e-6, as in files from `trodes_to_nwb`. For other files, multiply a
+version 1 threshold by the microvolts per count (`conversion` times 1e6).
 
 ### Deleting an electrode group
 

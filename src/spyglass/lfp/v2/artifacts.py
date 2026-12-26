@@ -69,13 +69,13 @@ class DifferenceParams:
     """Parameters of the ``difference`` algorithm.
 
     A sample is an artifact when the signal changes by more than
-    ``amplitude_thresh_1st`` over the 15 ms around it, and its range within the
-    local window exceeds ``amplitude_thresh_2nd``. Each condition must hold on
-    at least its own proportion of the electrodes.
+    ``amplitude_thresh_1st_uv`` over the 15 ms around it, and its range within
+    the local window exceeds ``amplitude_thresh_2nd_uv``. Each condition must
+    hold on at least its own proportion of the electrodes.
 
     Parameters
     ----------
-    amplitude_thresh_1st, amplitude_thresh_2nd : float
+    amplitude_thresh_1st_uv, amplitude_thresh_2nd_uv : float
         Thresholds in microvolts.
     proportion_above_thresh_1st, proportion_above_thresh_2nd : float
         Proportion of electrodes, above 0 and up to 1.
@@ -85,17 +85,17 @@ class DifferenceParams:
         Full width of the window for the second threshold.
     """
 
-    amplitude_thresh_1st: float
+    amplitude_thresh_1st_uv: float
     proportion_above_thresh_1st: float
-    amplitude_thresh_2nd: float
+    amplitude_thresh_2nd_uv: float
     proportion_above_thresh_2nd: float
     removal_window_ms: float
     local_window_ms: float
 
     def __post_init__(self) -> None:
         for name in (
-            "amplitude_thresh_1st",
-            "amplitude_thresh_2nd",
+            "amplitude_thresh_1st_uv",
+            "amplitude_thresh_2nd_uv",
             "local_window_ms",
         ):
             _check(self, name, "above 0", lambda x: x > 0)
@@ -300,8 +300,8 @@ def _exceeds_difference(
         local_range = maximum_filter1d(x, **window) - minimum_filter1d(
             x, **window
         )
-        exceeds[0, a:b] = np.abs(change) > params.amplitude_thresh_1st
-        exceeds[1, a:b] = local_range > params.amplitude_thresh_2nd
+        exceeds[0, a:b] = np.abs(change) > params.amplitude_thresh_1st_uv
+        exceeds[1, a:b] = local_range > params.amplitude_thresh_2nd_uv
     return exceeds
 
 

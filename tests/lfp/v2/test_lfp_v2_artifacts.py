@@ -5,9 +5,9 @@ import pytest
 
 MAD = dict(mad_thresh=6.0, proportion_above_thresh=0.1, removal_window_ms=10.0)
 DIFFERENCE = dict(
-    amplitude_thresh_1st=500.0,
+    amplitude_thresh_1st_uv=500.0,
     proportion_above_thresh_1st=0.1,
-    amplitude_thresh_2nd=1000.0,
+    amplitude_thresh_2nd_uv=1000.0,
     proportion_above_thresh_2nd=0.05,
     removal_window_ms=10.0,
     local_window_ms=40.0,
@@ -59,7 +59,11 @@ def _noise(n_time, n_electrodes, seed=0, scale=100.0):
         ("mad", {"proportion_above_thresh": 1.0}, "below 1"),
         ("mad", {"proportion_above_thresh": -0.1}, "below 1"),
         ("mad", {"removal_window_ms": -1}, "removal_window_ms"),
-        ("difference", {"amplitude_thresh_2nd": -1}, "amplitude_thresh_2nd"),
+        (
+            "difference",
+            {"amplitude_thresh_2nd_uv": -1},
+            "amplitude_thresh_2nd_uv",
+        ),
         ("difference", {"proportion_above_thresh_1st": 0}, "1st"),
         ("difference", {"proportion_above_thresh_2nd": 1.1}, "2nd"),
         ("difference", {"local_window_ms": np.inf}, "local_window_ms"),
@@ -174,6 +178,7 @@ def test_difference_matches_v1(detect, lfp):
     with pytest.MonkeyPatch.context() as patch:
         # Its log calls have the wrong number of arguments.
         patch.setattr(v1, "logger", SimpleNamespace(info=lambda *a: None))
+        params = {name.removesuffix("_uv"): params[name] for name in params}
         _, found = v1.difference_artifact_detector(x, run.times, **params)
     v1_samples = np.round(np.asarray(found) * 1000).astype(int)
     in_v1 = np.zeros(6000, dtype=bool)

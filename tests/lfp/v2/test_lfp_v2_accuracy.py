@@ -22,9 +22,9 @@ LOWPASS = (400, 500)
 BANDS = {"theta": (4, 5, 11, 12), "ripple": (140, 150, 250, 260)}
 MAD = dict(mad_thresh=6.0, proportion_above_thresh=0.1, removal_window_ms=50.0)
 DIFFERENCE = dict(
-    amplitude_thresh_1st=500.0,
+    amplitude_thresh_1st_uv=500.0,
     proportion_above_thresh_1st=0.1,
-    amplitude_thresh_2nd=1000.0,
+    amplitude_thresh_2nd_uv=1000.0,
     proportion_above_thresh_2nd=0.05,
     removal_window_ms=10.0,
     local_window_ms=40.0,

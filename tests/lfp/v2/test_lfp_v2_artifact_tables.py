@@ -47,7 +47,12 @@ def test_shipped_params(tables, lfp):
             "removal_window_ms": 50,
         },
     )
-    assert v2("difference_default") == ("difference", v1("default_difference"))
+    of_v1 = v1("default_difference")
+    in_uv = {k + "_uv" * k.startswith("amplitude"): of_v1[k] for k in of_v1}
+    assert v2("difference_default") == ("difference", in_uv)
+    # Their thresholds were in counts, so the names of v1 are refused.
+    with pytest.raises(ValueError, match="unknown.*amplitude_thresh_1st'"):
+        tables.artifact_params.insert1(("from v1", "difference", of_v1))
     n_rows = len(tables.artifact_params())
     tables.artifact_params.insert_default()
     assert len(tables.artifact_params()) == n_rows

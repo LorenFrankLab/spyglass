@@ -186,7 +186,11 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
         `ImportedLFP` rows of `LFPOutput`. Register an imported LFP first, with
         `LFPOutput.insert1(key, part_name="ImportedLFP")`. `mad_default` needs an
         artifact on more than 25% of the electrodes, not 10% as in version 1,
-        because fewer ripples are then marked as artifacts #1743
+        because fewer ripples are then marked as artifacts. It removes 50 ms
+        around each artifact, not 10 ms. The thresholds of `difference` are in
+        microvolts and are now called `amplitude_thresh_1st_uv` and
+        `amplitude_thresh_2nd_uv`, so that settings of version 1 are not used
+        by mistake #1743
     - Add `LFPBandElectrodeGroup`, `LFPBandParams`, `LFPBandSelection` and
         `LFPBandV2` in `spyglass.lfp.v2.lfp_band`. Artifacts, including those on
         a reference electrode, are left out of the valid times, and phase is

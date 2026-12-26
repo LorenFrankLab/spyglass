@@ -73,9 +73,9 @@ class LFPArtifactParams(FixedRowsMixin, SpyglassMixin, dj.Lookup):
             "difference_default",
             "difference",
             {
-                "amplitude_thresh_1st": 500.0,
+                "amplitude_thresh_1st_uv": 500.0,
                 "proportion_above_thresh_1st": 0.1,
-                "amplitude_thresh_2nd": 1000.0,
+                "amplitude_thresh_2nd_uv": 1000.0,
                 "proportion_above_thresh_2nd": 0.05,
                 "removal_window_ms": 10.0,
                 "local_window_ms": 40.0,
