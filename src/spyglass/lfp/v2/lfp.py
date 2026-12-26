@@ -142,9 +142,10 @@ class LFPSelection(SpyglassMixin, dj.Manual):
         Raises
         ------
         ValueError
-            If ``key`` has missing or unknown fields, if an LFP cannot be made
-            from it, or if one was made and its electrode group or its times
-            changed since.
+            If ``key`` has missing or unknown fields, if its parts do not exist
+            or do not fit together, or if an LFP was made and its electrode
+            group or its times changed since. What only shows in the raw file,
+            such as NaN, is found by ``LFPV2.populate``.
         """
         key = check_key_fields(cls(), key)
         with naming_row(cls.__name__, key):

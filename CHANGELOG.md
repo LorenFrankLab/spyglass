@@ -202,9 +202,10 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
         band under its LFP. It shades the margins, the artifacts that were
         removed and those of the electrode that were left in #1743
     - Add `spyglass.lfp.v2.pipeline` for use in notebooks. `run_lfp_v2` makes an
-        LFP, its artifacts and its bands in one call that is safe to repeat,
-        `preflight_lfp_v2` first lists every problem with its fix, and
-        `find_lfp_results` lists what a session already has. Also
+        LFP, its artifacts and its bands in one call that is safe to repeat. It
+        logs what to look at, such as requested time without data.
+        `preflight_lfp_v2` first lists the problems it finds, each with its fix,
+        and `find_lfp_results` lists what a session already has. Also
         `initialize_lfp_v2_defaults` and `describe_lfp_electrodes` #1743
 
 - Position

@@ -6,8 +6,8 @@
 - ``find_lfp_results``: list what was already made for a session.
 - ``describe_lfp_electrodes``: list the electrodes of a session.
 
-Everything here only calls public methods of the tables in ``lfp``,
-``lfp_artifact`` and ``lfp_band``, which can also be used one by one.
+The tables in ``lfp``, ``lfp_artifact`` and ``lfp_band`` can also be used one
+by one.
 
 Examples
 --------
@@ -284,9 +284,9 @@ def preflight_lfp_v2(
     """Check a call of ``run_lfp_v2``. Takes the same arguments.
 
     Nothing is inserted and no signal is read. A check that needs something
-    that is missing is left out. A few problems can only be found by the run
-    itself: signal values that are NaN, timestamps that do not increase, and
-    artifacts that leave no valid times.
+    that is missing is left out. Some problems can only be found by the run
+    itself, such as signal values that are NaN, timestamps that do not
+    increase, and artifacts that leave no valid times.
 
     Parameters
     ----------
@@ -298,8 +298,9 @@ band_electrode_group_name
     Returns
     -------
     LFPPreflight
-        True if the run can start. ``summary()`` lists every problem with its
-        fix, what already exists, the true output rates and the edge margins.
+        True if the run can start. ``summary()`` lists the problems found, each
+        with its fix, what already exists, the true output rates and the edge
+        margins.
     """
     bands = [bands] if isinstance(bands, str) else dict.fromkeys(bands or ())
     lfp_key = {
@@ -382,6 +383,11 @@ band_electrode_group_name
     requested = None
     if raw is not None and target is not None:
         requested = attempt("LFP", limit_to_raw, target, raw)
+        # Without any data it is a problem, not a warning.
+        if requested is not None and (
+            missing := _describe_missing(target, requested)
+        ):
+            warnings.append(missing)
     lfp = None
     stored_lfp = LFPV2 & lfp_key
     if stored_lfp:
@@ -689,7 +695,8 @@ def run_lfp_v2(
 
     Runs ``preflight_lfp_v2``, then inserts the selection of each stage and
     populates it. Results that already exist are reused, so the same call
-    gives the same ids and adds no rows.
+    gives the same ids and adds no rows. What to look at before using the
+    results is logged as warnings.
 
     Parameters
     ----------
@@ -731,7 +738,8 @@ def run_lfp_v2(
     ValueError
         If the preflight found problems. Nothing was inserted.
     RuntimeError
-        If a stage failed. The message names it and what was kept.
+        If a stage failed. The message names it and what was kept. If this
+        call inserted the selection of that stage, it is deleted again.
     """
     report = preflight_lfp_v2(
         nwb_file_name,
@@ -750,10 +758,18 @@ def run_lfp_v2(
     kept, computed = [], set()
 
     def make(stage, selection, table, key) -> dict:
+        is_new = not selection & key
         key = selection.insert_selection(key)
-        if not table & key:
-            computed.add(stage)
-        table.populate(key)
+        if table & key:
+            return key
+        try:
+            table.populate(key)
+        except Exception:
+            # Or a later populate of the whole table would stop here too.
+            if is_new:
+                (selection & key).delete_quick()
+            raise
+        computed.add(stage)
         return key
 
     lfp_key = report.lfp_key
@@ -793,7 +809,7 @@ def run_lfp_v2(
         with _stage(band, kept):
             band_keys[band] = make(band, LFPBandSelection, LFPBandV2, band_key)
 
-    return LFPRun(
+    run = LFPRun(
         lfp_key=lfp_key,
         lfp_merge_id=lfp_merge_id,
         artifact_key=artifact_key,
@@ -801,6 +817,9 @@ def run_lfp_v2(
         computed=frozenset(computed),
         made_band_electrode_group=report.makes_band_electrode_group,
     )
+    for warning in run.warnings:
+        logger.warning(f"run_lfp_v2: {warning}")
+    return run
 
 
 @contextmanager
@@ -908,6 +927,14 @@ class LFPRun:
             found.append(_NOT_CHECKED)
         references = self.references
         members = fetch_group_electrodes(self.lfp_key)
+        session_key = {"nwb_file_name": self.lfp_key["nwb_file_name"]}
+        target = fetch_times(
+            session_key, self.lfp_key["target_interval_list_name"]
+        )
+        raw = fetch_raw(session_key["nwb_file_name"])
+        covered = target.intersect(raw.valid_times).times
+        if missing := _describe_missing(target, covered):
+            found.append(missing)
         if bad := _describe_bad(members, references):
             found.append(bad)
         if left := self._count_artifacts_left(references):
@@ -1024,14 +1051,6 @@ class LFPRun:
             )
         lines.append(f"  LFP merge id: {self.lfp_merge_id}")
 
-        raw = fetch_raw(session_key["nwb_file_name"])
-        covered_s = _duration(target.intersect(raw.valid_times).times)
-        missing_s = requested_s - covered_s
-        if missing_s > _NOTICEABLE_SHARE * requested_s:
-            lines.append(
-                f"  The recording has no data for {missing_s:.1f} of the "
-                f"{requested_s:.1f} s requested ({missing_s / requested_s:.1%})"
-            )
         lines += _bullets("Warnings", self.warnings)
         if self.band_keys:
             lines.append(
@@ -1050,6 +1069,18 @@ def _searches(artifact_key: dict) -> bool:
     """Whether these artifact parameters search for anything."""
     name = artifact_key["lfp_artifact_params_name"]
     return fetch_params(LFPArtifactParams, name)["algorithm"] != "none"
+
+
+def _describe_missing(target: Interval, covered: np.ndarray) -> str | None:
+    """Say how much of the target the recording does not cover, if any."""
+    requested_s = _duration(target.times)
+    missing_s = requested_s - _duration(covered)
+    if missing_s <= _NOTICEABLE_SHARE * requested_s:
+        return None
+    return (
+        f"the recording has no data for {missing_s:.1f} of the "
+        f"{requested_s:.1f} s requested ({missing_s / requested_s:.1%})"
+    )
 
 
 def _describe_bad(

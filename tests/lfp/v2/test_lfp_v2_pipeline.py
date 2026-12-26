@@ -850,8 +850,11 @@ def test_numbers_in_the_summary(pipeline, tables, session):
 
 
 def test_requested_time_without_data(pipeline, session):
-    """It counts in the share, and is named."""
-    run = pipeline.run_lfp_v2(session.name, "good", "past the end")
+    """It counts in the share, and is a warning before and after the run."""
+    call = (session.name, "good", "past the end")
+    report = pipeline.preflight_lfp_v2(*call)
+    run = pipeline.run_lfp_v2(*call)
+    assert run.warnings == report.warnings
     text = run.summary()
     # 10 s, less 5.4 ms at the end of the recording.
     _, share, requested = _stage_lines(text)["LFP"]
@@ -930,6 +933,17 @@ def test_warnings(pipeline, session, group, artifacts, references, expected):
     known = [w for w in run.warnings if "of their own" not in w]
     assert report.warnings == known
     assert ("Warnings" in run.summary()) == bool(expected)
+
+
+def test_run_logs_its_warnings(pipeline, session, monkeypatch):
+    """Also when it reuses everything."""
+    logged = []
+    monkeypatch.setattr(pipeline.logger, "warning", logged.append)
+    for _ in range(2):
+        logged.clear()
+        run = pipeline.run_lfp_v2(session.name, "ca1", "past the end")
+        assert len(run.warnings) == 3
+        assert logged == [f"run_lfp_v2: {w}" for w in run.warnings]
 
 
 def test_warnings_without_bands(pipeline, session):
@@ -1024,6 +1038,11 @@ def test_failed_band_keeps_what_came_before(
     ):
         assert text in str(error.value)
     assert isinstance(error.value.__cause__, OSError)
+    # Nothing is left that would stop a populate of the whole table.
+    target = {"target_interval_list_name": call["target_interval_list_name"]}
+    assert (tables.band_selection & target).fetch(
+        "lfp_band_params_name"
+    ).tolist() == ["theta_5_11"]
 
     run = pipeline.run_lfp_v2(**call)
     assert run.computed == {"ripple_150_250"}
@@ -1034,6 +1053,29 @@ def test_failed_band_keeps_what_came_before(
         "reused",
         "computed",
     ]
+
+
+def test_failure_keeps_a_selection_that_was_there(
+    pipeline, tables, session, monkeypatch, add_target
+):
+    key = {
+        "nwb_file_name": session.name,
+        "lfp_electrode_group_name": "good",
+        "target_interval_list_name": add_target(
+            session.name, "selected before", [[62, 68]]
+        ),
+        "lfp_params_name": DEFAULT,
+    }
+    tables.selection.insert_selection(key)
+
+    def fail(self, *args):
+        raise OSError("disk is full")
+
+    monkeypatch.setattr(tables.lfp, "make_compute", fail)
+    with pytest.raises(RuntimeError, match="disk is full"):
+        pipeline.run_lfp_v2(*key.values())
+    assert tables.selection & key
+    (tables.selection & key).delete_quick()
 
 
 # ---------------------------------- Look up ----------------------------------
