@@ -9,7 +9,6 @@ import datajoint as dj
 import numpy as np
 import pandas as pd
 
-from spyglass.common.common_ephys import Electrode
 from spyglass.common.common_interval import IntervalList
 from spyglass.common.common_nwbfile import AnalysisNwbfile
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
@@ -34,6 +33,8 @@ from spyglass.lfp.v2.stored_lfp import StoredLFP, fetch_stored_lfp
 from spyglass.lfp.v2.table_checks import (
     FixedRowsMixin,
     check_key_fields,
+    check_session,
+    fetch_group_electrodes,
     fetch_times,
     naming_row,
 )
@@ -108,28 +109,19 @@ class LFPBandElectrodeGroup(SpyglassMixin, dj.Manual):
         Raises
         ------
         ValueError
-            If an electrode or reference is not in the LFP electrode group, if
-            a reference is marked as bad or subtracted from itself, or if the
-            name is already used for other electrodes or references.
+            If the session or the LFP electrode group does not exist, if an
+            electrode or reference is not in that group, if a reference is
+            marked as bad or subtracted from itself, or if the name is already
+            used for other electrodes or references.
         """
         key = {
             "nwb_file_name": nwb_file_name,
             "lfp_electrode_group_name": lfp_electrode_group_name,
             "lfp_band_electrode_group_name": lfp_band_electrode_group_name,
         }
-        references = {int(e): r for e, r in (references or {}).items()}
-        electrodes = sorted({int(e) for e in electrodes})
         with naming_row(cls.__name__, key):
-            if unused := sorted(set(references) - set(electrodes)):
-                raise ValueError(
-                    f"references has electrodes {unused}, which are not in "
-                    f"electrodes {electrodes}. Add them to electrodes or leave "
-                    "them out of references"
-                )
-            wanted = {
-                e: None if references.get(e) is None else int(references[e])
-                for e in electrodes
-            }
+            check_session(nwb_file_name)
+            wanted = pair_references(electrodes, references)
             bad = check_band_electrodes(key, wanted)
             if cls() & key:
                 stored = cls.fetch_references(key)
@@ -183,6 +175,55 @@ class LFPBandElectrodeGroup(SpyglassMixin, dj.Manual):
         return {r["electrode_id"]: r["reference_electrode_id"] for r in rows}
 
 
+def pair_references(
+    electrodes: Sequence[int], references: Mapping[int, int] | None
+) -> dict[int, int | None]:
+    """Give every band electrode its reference, or None.
+
+    Parameters
+    ----------
+    electrodes : sequence of int
+        Electrodes to filter.
+    references : mapping of int to int, optional
+        Electrode to subtract from each of ``electrodes``.
+
+    Returns
+    -------
+    dict of int to int or None
+        Reference of each electrode, in increasing order of electrodes.
+
+    Raises
+    ------
+    ValueError
+        If there are no electrodes, or if ``references`` is not a mapping or
+        names an electrode that is not in ``electrodes``.
+    """
+    electrodes = sorted({int(e) for e in electrodes})
+    if not electrodes:
+        raise ValueError(
+            "no electrodes were given. List at least one electrode of the LFP "
+            "electrode group"
+        )
+    if references is None:
+        references = {}
+    if not isinstance(references, Mapping):
+        raise ValueError(
+            "references must be a dictionary of electrode to reference, such "
+            f"as {{12: 40, 13: 40}}, not {references!r}"
+        )
+    references = {int(e): r for e, r in references.items()}
+    if unused := sorted(set(references) - set(electrodes)):
+        raise ValueError(
+            f"references has electrodes {unused}, which are not in electrodes "
+            f"{electrodes}. Add them to electrodes or leave them out of "
+            "references"
+        )
+    return {
+        e: None if references.get(e) is None else int(references[e])
+        for e in electrodes
+    }
+
+
 def check_band_electrodes(
     lfp_group_key: Mapping, references: Mapping[int, int | None]
 ) -> list[int]:
@@ -204,33 +245,16 @@ def check_band_electrodes(
     Raises
     ------
     ValueError
-        If there are no electrodes, if one or its reference is not in the
-        group, or if a reference is marked as bad or subtracted from itself.
+        If the group does not exist or has no electrodes, if an electrode or
+        its reference is not in it, or if a reference is marked as bad or
+        subtracted from itself.
     """
-    if not references:
-        raise ValueError(
-            "the band electrode group does not exist in this session or has "
-            "no electrodes. Make it with LFPBandElectrodeGroup.create_group"
-        )
-    group_key = {
-        k: lfp_group_key[k]
-        for k in ("nwb_file_name", "lfp_electrode_group_name")
-    }
-    # Restricted before the join, because an export logs what was joined.
-    members = (LFPElectrodeGroup.LFPElectrode & group_key) * (
-        Electrode & {"nwb_file_name": group_key["nwb_file_name"]}
-    )
-    is_bad = {
-        int(electrode): bad_channel == "True"
-        for electrode, bad_channel in zip(
-            *members.fetch("electrode_id", "bad_channel")
-        )
-    }
+    is_bad = fetch_group_electrodes(lfp_group_key)
     used = {r for r in references.values() if r is not None}
     if missing := sorted((set(references) | used) - set(is_bad)):
         raise ValueError(
             f"electrodes {missing} are not in the LFP electrode group "
-            f"'{group_key['lfp_electrode_group_name']}', which has "
+            f"'{lfp_group_key['lfp_electrode_group_name']}', which has "
             f"{sorted(is_bad)}. Choose from those, or make an LFP from a group "
             "that has them, using LFPElectrodeGroup.create_lfp_electrode_group"
         )
@@ -385,6 +409,11 @@ def _fetch_inputs(key: dict) -> list:
             "LFPBandElectrodeGroup.create_group"
         )
     references = LFPBandElectrodeGroup.fetch_references(key)
+    if not references:
+        raise ValueError(
+            "the band electrode group does not exist in this session or has "
+            "no electrodes. Make it with LFPBandElectrodeGroup.create_group"
+        )
     check_band_electrodes(key, references)
 
     detection = LFPArtifactDetection & {

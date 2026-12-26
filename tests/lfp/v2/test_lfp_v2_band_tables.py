@@ -430,7 +430,10 @@ def test_group_can_be_repeated(tables, group_args):
         ([2], {5: 9}, r"references has electrodes \[5\]"),
         ([2, 9], {2: 9, 9: 9}, r"\[9\] are their own reference"),
         ([2], {2: 11}, r"reference electrodes \[11\] are marked as bad"),
-        ([], None, "has no electrodes"),
+        ([], None, "no electrodes were given"),
+        ([2, 5], [9, 9], r"dictionary of electrode to reference.*\[9, 9\]"),
+        ([2, 5], [], "dictionary of electrode to reference"),
+        ([2], 9, "dictionary of electrode to reference"),
     ],
 )
 def test_bad_groups(tables, group_args, electrodes, references, message):
@@ -439,6 +442,21 @@ def test_bad_groups(tables, group_args, electrodes, references, message):
             *group_args, "bad", electrodes, references
         )
     assert not tables.band_group & {"lfp_band_electrode_group_name": "bad"}
+
+
+def test_group_needs_a_session_and_an_lfp_group(tables, group_args):
+    session, group = group_args
+    file_name = session.replace("_.nwb", ".nwb")
+    with pytest.raises(
+        ValueError, match=f"session '{file_name}' does not exist.*'_.nwb'"
+    ):
+        tables.band_group.create_group(file_name, group, "bad", [2])
+    with pytest.raises(
+        ValueError,
+        match=r"group 'ca9' does not exist in this session, which has "
+        r"\[.*'band lfp'.*create_lfp_electrode_group",
+    ):
+        tables.band_group.create_group(session, "ca9", "bad", [2])
 
 
 def test_bad_signal_electrode_warns(tables, group_args, monkeypatch):

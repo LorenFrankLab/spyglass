@@ -29,6 +29,8 @@ from spyglass.lfp.v2.table_checks import (
     FixedRowsMixin,
     check_electrode_group,
     check_key_fields,
+    check_session,
+    fetch_group_electrodes,
     fetch_times,
     leftover_entry_message,
     naming_row,
@@ -157,15 +159,15 @@ def _fetch_inputs(key: dict) -> list:
         If something is missing, if the target has no valid raw data, or if
         ``LFPOutput`` still has the entry of a deleted LFP with this key.
     """
+    check_session(key["nwb_file_name"])
     session_key = {"nwb_file_name": key["nwb_file_name"]}
-
     check_no_leftover_entry(key)
 
     raw = Raw & session_key
     if not raw:
         raise ValueError(
-            "the session has no raw data in Raw. Insert the file with "
-            "insert_sessions"
+            "the session has no raw data in Raw. Insert a file that has some, "
+            "with insert_sessions"
         )
     raw_object_id, raw_interval_name = raw.fetch1(
         "raw_object_id", "interval_list_name"
@@ -178,19 +180,7 @@ def _fetch_inputs(key: dict) -> list:
             "LFPParams, after LFPParams.insert_default() for the shipped ones"
         )
 
-    electrode_ids = (
-        LFPElectrodeGroup.LFPElectrode
-        & {
-            **session_key,
-            "lfp_electrode_group_name": key["lfp_electrode_group_name"],
-        }
-    ).fetch("electrode_id")
-    if not len(electrode_ids):
-        raise ValueError(
-            "the electrode group does not exist or has no electrodes. Make it "
-            "with LFPElectrodeGroup.create_lfp_electrode_group"
-        )
-
+    electrode_ids = list(fetch_group_electrodes(key))
     raw_times = fetch_times(session_key, raw_interval_name)
     target = fetch_times(session_key, key["target_interval_list_name"])
     requested = target.intersect(raw_times)
@@ -207,7 +197,7 @@ def _fetch_inputs(key: dict) -> list:
         params.fetch1(),
         Nwbfile.get_abs_path(key["nwb_file_name"]),
         raw_object_id,
-        sorted(int(e) for e in electrode_ids),
+        electrode_ids,
         raw_times.times,
         requested.times,
     ]

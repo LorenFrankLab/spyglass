@@ -10,7 +10,9 @@ import datajoint as dj
 import numpy as np
 import pandas as pd
 
+from spyglass.common.common_ephys import Electrode
 from spyglass.common.common_interval import Interval, IntervalList
+from spyglass.common.common_session import Session
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
 from spyglass.lfp.v2.sources import series_electrode_ids
 
@@ -194,6 +196,83 @@ def check_key_fields(table: dj.Table, key: Mapping) -> dict:
             f"{list(key)}"
         )
     return {field: key[field] for field in table.primary_key}
+
+
+def check_session(nwb_file_name: str) -> None:
+    """Raise if a session does not exist.
+
+    Parameters
+    ----------
+    nwb_file_name : str
+        Name of the session.
+
+    Raises
+    ------
+    ValueError
+        If ``Session`` has no such row.
+    """
+    if not Session & {"nwb_file_name": nwb_file_name}:
+        raise ValueError(
+            f"session '{nwb_file_name}' does not exist. Choose an "
+            "nwb_file_name from Session, which ends in '_.nwb', or add the "
+            "file with insert_sessions"
+        )
+
+
+def fetch_group_electrodes(group_key: Mapping) -> dict[int, bool]:
+    """Fetch the electrodes of an LFP electrode group.
+
+    Parameters
+    ----------
+    group_key : mapping
+        ``nwb_file_name`` and ``lfp_electrode_group_name``. May have more
+        fields.
+
+    Returns
+    -------
+    dict of int to bool
+        Whether each electrode is marked as bad, in increasing order of
+        electrodes.
+
+    Raises
+    ------
+    ValueError
+        If the group does not exist or has no electrodes.
+    """
+    session_key = {"nwb_file_name": group_key["nwb_file_name"]}
+    name = group_key["lfp_electrode_group_name"]
+    group = LFPElectrodeGroup & {
+        **session_key,
+        "lfp_electrode_group_name": name,
+    }
+    if not group:
+        names = (LFPElectrodeGroup & session_key).fetch(
+            "lfp_electrode_group_name", log_export=False
+        )
+        raise ValueError(
+            f"the LFP electrode group '{name}' does not exist in this "
+            f"session, which has {list(names)}. Choose one of those, or make "
+            "it with LFPElectrodeGroup.create_lfp_electrode_group"
+        )
+    # Restricted before the join, because an export logs what was joined.
+    members = (LFPElectrodeGroup.LFPElectrode & group.fetch1("KEY")) * (
+        Electrode & session_key
+    )
+    electrodes = {
+        int(electrode): bad_channel == "True"
+        for electrode, bad_channel in zip(
+            *members.fetch(
+                "electrode_id", "bad_channel", order_by="electrode_id"
+            )
+        )
+    }
+    if not electrodes:
+        raise ValueError(
+            f"the LFP electrode group '{name}' has no electrodes. Delete it "
+            "and make it again with "
+            "LFPElectrodeGroup.create_lfp_electrode_group"
+        )
+    return electrodes
 
 
 def fetch_times(session_key: Mapping, interval_list_name: str) -> Interval:
