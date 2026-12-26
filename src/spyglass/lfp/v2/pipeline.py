@@ -86,12 +86,12 @@ from spyglass.lfp.v2.lfp_artifact import (
     LFPArtifactSelection,
 )
 from spyglass.lfp.v2.lfp_band import (
-    BAND_ELECTRODE_CHECKS,
     LFPBandElectrodeGroup,
     LFPBandParams,
     LFPBandSelection,
     LFPBandV2,
     band_edges,
+    band_electrode_problems,
     check_group_name,
     check_same_references,
     check_target_has_lfp,
@@ -654,8 +654,10 @@ def _choose_band_group(
         )
     if wanted is None:
         return name, {}, False
-    for check in BAND_ELECTRODE_CHECKS:
-        problems.attempt(stage, check, wanted, members)
+    problems += [
+        f"{stage}: {problem}"
+        for problem in band_electrode_problems(wanted, members)
+    ]
 
     if name in stored:
         problems.attempt(stage, check_same_references, stored[name], wanted)

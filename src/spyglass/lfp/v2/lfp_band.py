@@ -264,54 +264,48 @@ def check_band_electrodes(
         subtracted from itself.
     """
     is_bad = fetch_group_electrodes(lfp_group_key)
-    for check in BAND_ELECTRODE_CHECKS:
-        check(references, is_bad)
+    if problems := band_electrode_problems(references, is_bad):
+        raise ValueError(problems[0])
     return [e for e in references if is_bad[e]]
 
 
-def _check_in_group(
+def band_electrode_problems(
     references: Mapping[int, int | None], is_bad: Mapping[int, bool]
-) -> None:
-    """Raise if an electrode or a reference is not in the LFP."""
+) -> list[str]:
+    """List why electrodes and references do not fit an LFP.
+
+    Parameters
+    ----------
+    references : mapping of int to int or None
+        Reference of each band electrode, or None if it has none.
+    is_bad : mapping of int to bool
+        Whether each electrode of the LFP is marked as bad.
+
+    Returns
+    -------
+    list of str
+        One message for each rule that is broken. Empty if they fit.
+    """
+    problems = []
     used = {*references, *references.values()} - {None}
     if missing := sorted(used - set(is_bad)):
-        raise ValueError(
+        problems.append(
             f"electrodes {missing} are not in the LFP electrode group, which "
             f"has {sorted(is_bad)}. Choose from those, or make an LFP from a "
             "group that has them, using "
             "LFPElectrodeGroup.create_lfp_electrode_group"
         )
-
-
-def _check_no_own_reference(
-    references: Mapping[int, int | None], is_bad: Mapping[int, bool]
-) -> None:
-    """Raise if an electrode is subtracted from itself."""
     if own := [e for e, r in references.items() if e == r]:
-        raise ValueError(
+        problems.append(
             f"electrodes {own} are their own reference, which leaves no "
             "signal. Leave them out of references, or out of electrodes"
         )
-
-
-def _check_good_references(
-    references: Mapping[int, int | None], is_bad: Mapping[int, bool]
-) -> None:
-    """Raise if a reference is marked as bad."""
     if bad := sorted({r for r in references.values() if is_bad.get(r)}):
-        raise ValueError(
+        problems.append(
             f"reference electrodes {bad} are marked as bad in Electrode. "
             "Choose other references"
         )
-
-
-# Each takes the reference of every band electrode, and whether each electrode
-# of the LFP is marked as bad.
-BAND_ELECTRODE_CHECKS = (
-    _check_in_group,
-    _check_no_own_reference,
-    _check_good_references,
-)
+    return problems
 
 
 def check_same_references(
