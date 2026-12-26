@@ -47,7 +47,7 @@ Check the settings, run them and look at the result.
 >>> print(run.summary())
 >>> lfp = run.lfp().fetch1_dataframe()
 >>> theta = run.band("theta_5_11").fetch1_dataframe()
->>> run.band("theta_5_11").plot_example()
+>>> fig = run.band("theta_5_11").plot_example()
 """
 
 from __future__ import annotations
