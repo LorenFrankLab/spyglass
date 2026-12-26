@@ -349,7 +349,7 @@ band_electrode_group_name
             if artifact_row["algorithm"] == "none":
                 warnings.append(_NOT_CHECKED)
     elif bands:
-        attempt("Artifacts", _ask_for_artifact_params)
+        problems.append(f"Artifacts: {_choices_of_artifact_params()}")
     else:
         warnings.append(_NOT_CHECKED)
     if not bands and not (
@@ -494,13 +494,13 @@ def _shipped_names(table) -> list[str]:
     return [row[0] for row in table._default_rows]
 
 
-def _ask_for_artifact_params() -> None:
-    """Raise with the choices for ``artifact_params``."""
+def _choices_of_artifact_params() -> str:
+    """Say that ``artifact_params`` is needed, and what it can be."""
     stored = LFPArtifactParams().fetch(
         "lfp_artifact_params_name", log_export=False
     )
     names = list(dict.fromkeys([*_shipped_names(LFPArtifactParams), *stored]))
-    raise ValueError(
+    return (
         "artifact_params is needed to make bands and has no default. Choose "
         f"one of {names}, where 'none' keeps the artifacts"
     )
@@ -803,17 +803,58 @@ def run_lfp_v2(
         with _stage(band, kept):
             band_keys[band] = make(band, LFPBandSelection, LFPBandV2, band_key)
 
-    run = LFPRun(
+    warnings = list(report.warnings)
+    if left := _count_artifacts_left(
+        artifact_key, band_keys, report.references
+    ):
+        warnings.append(
+            "some electrodes have artifacts of their own that were not "
+            "removed from the bands, because too few other electrodes had "
+            f"them. Electrode (number of artifacts): {_counts(left)}. "
+            "Look at some with plot_example, because large sharp waves and "
+            "dentate spikes can be among them. Leave out the electrodes "
+            "with real artifacts"
+        )
+    for warning in warnings:
+        logger.warning(f"run_lfp_v2: {warning}")
+    return LFPRun(
         lfp_key=lfp_key,
         lfp_merge_id=lfp_merge_id,
         artifact_key=artifact_key,
         band_keys=band_keys,
         computed=frozenset(computed),
+        references=report.references,
         made_band_electrode_group=report.makes_band_electrode_group,
+        warnings=warnings,
     )
-    for warning in run.warnings:
-        logger.warning(f"run_lfp_v2: {warning}")
-    return run
+
+
+def _count_artifacts_left(
+    artifact_key: dict | None,
+    band_keys: Mapping[str, dict],
+    electrodes: Iterable[int],
+) -> dict[int, int]:
+    """Count the artifacts of each electrode that reach valid band times.
+
+    The valid times leave out the artifacts that were removed, so what is left
+    was only on too few signal electrodes.
+    """
+    if not band_keys:
+        return {}
+    valid = [
+        fetch_valid_times((LFPBandV2 & key).fetch1())
+        for key in band_keys.values()
+    ]
+    found = fetch_artifact_times(artifact_key).by_electrode
+    left = {
+        electrode: int(
+            np.any(
+                [_overlaps(found[electrode], v) for v in valid], axis=0
+            ).sum()
+        )
+        for electrode in electrodes
+    }
+    return {electrode: n for electrode, n in left.items() if n}
 
 
 @contextmanager
@@ -872,8 +913,12 @@ class LFPRun:
     computed : frozenset of str
         Stages that were computed by this call: ``LFP``, ``Artifacts`` or the
         name of a band. The others were reused.
+    references : dict of int to int or None
+        Electrodes of the bands and the reference of each.
     made_band_electrode_group : bool
         Whether this call made the band electrode group.
+    warnings : list of str
+        What to look at before using the results, as found by this call.
     """
 
     lfp_key: dict
@@ -881,7 +926,9 @@ class LFPRun:
     artifact_key: dict | None = None
     band_keys: dict[str, dict] = field(default_factory=dict)
     computed: frozenset[str] = frozenset()
+    references: dict[int, int | None] = field(default_factory=dict)
     made_band_electrode_group: bool = False
+    warnings: list[str] = field(default_factory=list)
 
     def lfp(self) -> LFPV2:
         """Return ``LFPV2`` restricted to the LFP of this run."""
@@ -905,68 +952,6 @@ class LFPRun:
         raise ValueError(
             f"This run has no band '{name}'. It has {list(self.band_keys)}"
         )
-
-    @property
-    def references(self) -> dict[int, int | None]:
-        """Electrodes of the bands and the reference of each."""
-        for key in self.band_keys.values():
-            return LFPBandElectrodeGroup.fetch_references(key)
-        return {}
-
-    @property
-    def warnings(self) -> list[str]:
-        """What to look at before using the results."""
-        found = []
-        if self.artifact_key is None or not _searches(self.artifact_key):
-            found.append(_NOT_CHECKED)
-        references = self.references
-        members = fetch_group_electrodes(self.lfp_key)
-        nwb_file_name = self.lfp_key["nwb_file_name"]
-        target = fetch_times(
-            nwb_file_name, self.lfp_key["target_interval_list_name"]
-        )
-        raw = fetch_raw(nwb_file_name)
-        covered = target.intersect(raw.valid_times).times
-        if missing := _describe_missing(target, covered):
-            found.append(missing)
-        if bad := _describe_bad(members, references):
-            found.append(bad)
-        if left := self._count_artifacts_left(references):
-            found.append(
-                "some electrodes have artifacts of their own that were not "
-                "removed from the bands, because too few other electrodes had "
-                f"them. Electrode (number of artifacts): {_counts(left)}. "
-                "Look at some with plot_example, because large sharp waves and "
-                "dentate spikes can be among them. Leave out the electrodes "
-                "with real artifacts"
-            )
-        return found
-
-    def _count_artifacts_left(
-        self, electrodes: Iterable[int]
-    ) -> dict[int, int]:
-        """Count the artifacts of each electrode that reach valid band times.
-
-        The valid times leave out the artifacts that were removed, so what is
-        left was only on too few signal electrodes.
-        """
-        valid = [
-            fetch_valid_times(self.band(name).fetch1())
-            for name in self.band_keys
-        ]
-        if not valid:
-            return {}
-        rows = (LFPArtifactDetection.Electrode & self.artifact_key).fetch(
-            "electrode_id", "artifact_times", order_by="electrode_id"
-        )
-        left = {
-            int(electrode): int(
-                np.any([_overlaps(times, v) for v in valid], axis=0).sum()
-            )
-            for electrode, times in zip(*rows)
-            if electrode in electrodes
-        }
-        return {electrode: n for electrode, n in left.items() if n}
 
     def _count_reference_artifacts(self) -> dict[int, int]:
         """Count the artifacts of each reference that the LFP as a whole lacks.
@@ -1030,10 +1015,11 @@ class LFPRun:
         lines = [_title("LFP v2", self.lfp_key), *_align(rows)]
         electrodes = fetch_group_electrodes(self.lfp_key)
         lines.append(f"  LFP electrodes: {_ranges(electrodes)}")
-        for key in list(self.band_keys.values())[:1]:
+        if self.band_keys:
+            band_key = next(iter(self.band_keys.values()))
             lines.append(
                 _band_electrodes_line(
-                    key["lfp_band_electrode_group_name"],
+                    band_key["lfp_band_electrode_group_name"],
                     self.made_band_electrode_group,
                     self.references,
                 )
@@ -1145,17 +1131,15 @@ def find_lfp_results(nwb_file_name: str) -> pd.DataFrame:
     registered = _look_up(LFPOutput.LFPV2, session_key).fetch(
         as_dict=True, log_export=False
     )
+
+    def lfp_key(row) -> tuple:
+        return tuple(row[k] for k in LFPV2.primary_key)
+
+    merge_ids = {lfp_key(row): row["merge_id"] for row in registered}
     rows = []
     for lfp in lfps:
         lfp["result"] = "LFP"
-        lfp["lfp_merge_id"] = next(
-            (
-                r["merge_id"]
-                for r in registered
-                if all(r[k] == lfp[k] for k in LFPV2.primary_key)
-            ),
-            None,
-        )
+        lfp["lfp_merge_id"] = merge_ids.get(lfp_key(lfp))
         rows.append(lfp)
         for band in bands:
             if band["lfp_merge_id"] == lfp["lfp_merge_id"]:
@@ -1217,23 +1201,17 @@ def describe_lfp_electrodes(nwb_file_name: str) -> pd.DataFrame:
     """
     check_session(nwb_file_name)
     session_key = {"nwb_file_name": nwb_file_name}
+    columns = [
+        "electrode_id",
+        "electrode_group_name",
+        "region_name",
+        "bad_channel",
+    ]
     electrodes = pd.DataFrame(
         _look_up(Electrode, session_key)
         .join(BrainRegion(), log_export=False)
-        .fetch(
-            "electrode_id",
-            "electrode_group_name",
-            "region_name",
-            "bad_channel",
-            as_dict=True,
-            order_by="electrode_id",
-        ),
-        columns=[
-            "electrode_id",
-            "electrode_group_name",
-            "region_name",
-            "bad_channel",
-        ],
+        .fetch(*columns, as_dict=True, order_by="electrode_id"),
+        columns=columns,
     )
     electrodes["bad_channel"] = electrodes["bad_channel"] == "True"
     names, members = _look_up(
@@ -1337,13 +1315,10 @@ def _counts(by_electrode: Mapping[int, int]) -> str:
 
 def _ranges(electrodes: Iterable[int]) -> str:
     """List numbers, with runs of three or more shortened: ``1, 4-7``."""
-    runs = []
-    for electrode in sorted(electrodes):
-        if runs and electrode == runs[-1][-1] + 1:
-            runs[-1].append(electrode)
+    parts = []
+    for first, last in Interval.from_inds(list(electrodes)):
+        if last - first > 1:
+            parts.append(f"{first}-{last}")
         else:
-            runs.append([electrode])
-    return ", ".join(
-        f"{run[0]}-{run[-1]}" if len(run) > 2 else ", ".join(map(str, run))
-        for run in runs
-    )
+            parts += map(str, range(first, last + 1))
+    return ", ".join(parts)
