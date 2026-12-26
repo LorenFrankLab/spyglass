@@ -167,7 +167,9 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 
     - Add `LFPParams`, `LFPSelection` and `LFPV2` in `spyglass.lfp.v2.lfp`. LFP
         is stored in microvolts at the true sampling rate and is not filtered
-        across time gaps. `LFPV1` and its data are unchanged
+        across time gaps. `LFPV2` stores the times it was made for, so an
+        interval that was edited afterwards is noticed. `LFPV1` and its data are
+        unchanged
     - `LFPOutput` gains an `LFPV2` part. Everyone who shares a database must
         upgrade, because older versions have no code for it. Pass `part_name` to
         `LFPOutput.insert`, or a key that fits rows of two sources raises

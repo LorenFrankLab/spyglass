@@ -577,6 +577,10 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
     An artifact that is only on a few signal electrodes is not removed. See
     ``LFPArtifactDetection.Electrode`` for the artifacts of each electrode.
 
+    The target interval is looked up again when a band is read. Give changed
+    times a new name in ``IntervalList``, because a stored band does not notice
+    that its target was edited.
+
     Steps
     -----
     1. Design the bandpass filter for the true rate of the LFP.

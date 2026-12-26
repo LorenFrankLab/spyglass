@@ -554,6 +554,58 @@ def test_row_inserted_by_hand_in_another_case(
     assert pipeline.run_lfp_v2(*call).computed == set()
 
 
+@pytest.fixture
+def stored_call(pipeline, session, add_target):
+    """Arguments of a run that was made before its raw file was archived."""
+    from pathlib import Path
+
+    from spyglass.common import Nwbfile
+    from spyglass.utils.nwb_helper_fn import close_nwb_files
+
+    target = add_target(session.name, "edited", [[62, 66]])
+    call = (session.name, "good", target, DEFAULT, "none")
+    pipeline.run_lfp_v2(*call, "ripple_150_250")
+    close_nwb_files()
+    path = Path(Nwbfile.get_abs_path(session.name))
+    archived = path.rename(path.with_suffix(".archived"))
+    yield call
+    archived.rename(path)
+
+
+@pytest.mark.parametrize(
+    "edited, times",
+    [
+        ("target", [[62, 65]]),  # shorter
+        ("target", [[62, 69]]),  # longer
+        ("target", [[52, 58]]),  # no time in common
+        (RAW_TIMES, [[50, 64], [70, 80]]),
+    ],
+)
+def test_times_that_changed_after_the_lfp_was_made(
+    pipeline, tables, session, count_rows, stored_call, edited, times
+):
+    """Seen without the raw file, and before a new band or a reused one."""
+    key = {"nwb_file_name": session.name, "interval_list_name": edited}
+    if edited == "target":
+        key["interval_list_name"] = "edited"
+    before = count_rows()
+    old = (tables.intervals & key).fetch1("valid_times")
+    tables.intervals.update1({**key, "valid_times": np.array(times)})
+    try:
+        for band in ("ripple_150_250", "theta_5_11"):
+            report = pipeline.preflight_lfp_v2(*stored_call, band)
+            (problem,) = report.problems
+            assert problem.startswith("LFP: the target interval 'edited'")
+            assert "changed after this LFP was made" in problem
+            assert "new name" in problem and ").delete()" in problem
+            with pytest.raises(ValueError, match="Fix before running"):
+                pipeline.run_lfp_v2(*stored_call, band)
+    finally:
+        tables.intervals.update1({**key, "valid_times": old})
+    assert count_rows() == before
+    assert pipeline.run_lfp_v2(*stored_call, "ripple_150_250").computed == set()
+
+
 def test_bands_settings_need_bands(pipeline, session):
     for extra in (
         dict(references={2: 9}),

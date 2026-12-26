@@ -143,13 +143,15 @@ class LFPSelection(SpyglassMixin, dj.Manual):
         ------
         ValueError
             If ``key`` has missing or unknown fields, if an LFP cannot be made
-            from it, or if one was made and its electrode group changed since.
+            from it, or if one was made and its electrode group or its times
+            changed since.
         """
         key = check_key_fields(cls(), key)
         with naming_row(cls.__name__, key):
-            _fetch_inputs(key)
+            *_, requested_times = _fetch_inputs(key)
             if made := LFPV2 & key:
                 made.check_electrodes()
+                made.check_times(requested_times)
         cls().insert1(key, skip_duplicates=True)
         return key
 
@@ -325,6 +327,7 @@ class LFPV2(SpyglassMixin, dj.Computed):
     lfp_object_id: varchar(40)  # object ID of the LFP in the file
     lfp_sampling_rate: double  # true rate, not rounded, in Hz
     segment_times: longblob    # first and last sample time of each stored stretch without gaps, shape (n, 2), in s
+    requested_times: longblob  # target times with valid raw data when the LFP was made, to notice later edits of the interval, shape (n, 2), in s
     """
 
     def make_fetch(self, key: dict) -> list:
@@ -363,6 +366,7 @@ requested_times
         lfp_sampling_rate : float
         valid_times : np.ndarray, shape (n_valid, 2)
         segment_times : np.ndarray, shape (n_pieces, 2)
+        requested_times : np.ndarray, shape (n_intervals, 2)
         """
         with (
             naming_row("LFPSelection", key),
@@ -424,6 +428,7 @@ requested_times
             lfp_rate,
             valid_times,
             bounds_to_times(lfp_times, grid.output_bounds),
+            requested_times,
         ]
 
     def make_insert(
@@ -434,6 +439,7 @@ requested_times
         lfp_sampling_rate: float,
         valid_times: np.ndarray,
         segment_times: np.ndarray,
+        requested_times: np.ndarray,
     ) -> None:
         """Insert the valid times, the row and its entry in ``LFPOutput``.
 
@@ -442,7 +448,7 @@ requested_times
         key : dict
             Primary key of ``LFPSelection``.
         analysis_file_name, lfp_object_id, lfp_sampling_rate, valid_times, \
-segment_times
+segment_times, requested_times
             From ``make_compute``.
         """
         from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
@@ -464,6 +470,7 @@ segment_times
                 "lfp_object_id": lfp_object_id,
                 "lfp_sampling_rate": lfp_sampling_rate,
                 "segment_times": segment_times,
+                "requested_times": requested_times,
             }
         )
         # LFPV1 rows on the same group and interval also match this key.
@@ -516,6 +523,40 @@ segment_times
                 check_electrode_group(row, row["lfp"])
         finally:
             self.close_nwb()
+
+    def check_times(self, requested_times: np.ndarray) -> None:
+        """Raise if the times to keep changed after this LFP was made.
+
+        Parameters
+        ----------
+        requested_times : np.ndarray, shape (n_intervals, 2)
+            Times that an LFP with this key would be made for now, in seconds,
+            from ``limit_to_raw``.
+
+        Raises
+        ------
+        ValueError
+            If the LFP of this one row was made for other times.
+        """
+        key, made_for = self.fetch1("KEY", "requested_times", log_export=False)
+        if not np.array_equal(made_for, requested_times):
+            raise ValueError(
+                f"the target interval '{key['target_interval_list_name']}', or "
+                "the valid times of the raw data, changed after this LFP was "
+                f"made. It was made for {_describe_times(made_for)}, but now "
+                f"{_describe_times(requested_times)} would be used. Give the "
+                "new times to an interval with a new name, or delete the LFP "
+                f"with (LFPV2 & {key}).delete() and make it again"
+            )
+
+
+def _describe_times(times: np.ndarray) -> str:
+    """Number and range of intervals, shape (n, 2), in seconds."""
+    n = len(times)
+    return (
+        f"{n} interval{'s' if n > 1 else ''} from {times.min()} to "
+        f"{times.max()} s"
+    )
 
 
 def add_empty_series(

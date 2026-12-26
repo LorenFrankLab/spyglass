@@ -233,7 +233,7 @@ class _LFPTimes:
     sampling_rate : float
         True rate in Hz.
     segment_times, valid_times : np.ndarray, shape (n, 2), or None
-        In seconds. None if the LFP would have no valid times.
+        In seconds. None if the LFP would have none, or should not be used.
     """
 
     sampling_rate: float
@@ -335,9 +335,13 @@ band_electrode_group_name
     stored_lfp = LFPV2 & lfp_key
     if stored_lfp:
         attempt("LFP", stored_lfp.check_electrodes)
+        n_problems = len(problems)
+        if requested is not None:
+            attempt("LFP", stored_lfp.check_times, requested)
+        is_changed = len(problems) > n_problems
         lfp = _LFPTimes(
             *stored_lfp.fetch1("lfp_sampling_rate", "segment_times"),
-            _valid_times(stored_lfp),
+            None if is_changed else _valid_times(stored_lfp),
         )
     elif lfp_row and raw:
         lfp = _plan_lfp(
@@ -394,7 +398,7 @@ band_electrode_group_name
         elif planned := attempt(band, _plan_band, row, lfp.sampling_rate):
             rate, margin = planned
             margin_s = margin / lfp.sampling_rate
-            if target is not None and lfp.valid_times is not None:
+            if requested is not None and lfp.valid_times is not None:
                 attempt(
                     band, _check_band_times, row, margin, lfp, target, artifacts
                 )

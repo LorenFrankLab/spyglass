@@ -4,6 +4,7 @@ The made-up recordings hold one sinusoid per electrode, stored as int16 counts
 of 0.195 uV with a 40 uV offset, so the right LFP is known without filtering.
 """
 
+import re
 import subprocess
 import sys
 from uuid import UUID
@@ -652,6 +653,40 @@ def test_group_that_gained_an_electrode_is_refused(
     ):
         with pytest.raises(ValueError, match=r"\[4, 12\].*LFP has \[4\]"):
             check()
+
+
+def test_changed_times_are_refused(tables, session, make_key, populate):
+    """The name of the target no longer says which times the LFP has."""
+    target = {"nwb_file_name": session, "interval_list_name": "edited"}
+    tables.intervals.insert1({**target, "valid_times": np.array([[49, 53.0]])})
+    key = make_key(session, "times", [4])
+    key["target_interval_list_name"] = "edited"
+    row = populate(key)
+    # The recording starts at 50 s.
+    stored = row.fetch1("requested_times")
+    np.testing.assert_allclose(stored, [[50, 53]], atol=1e-6)
+    assert tables.selection.insert_selection(key) == key
+
+    # A change outside the recording does not matter, and any other does.
+    changes = [
+        [[48, 53]],
+        [[50, 53 + 1e-6]],
+        [[50, 51], [51.5, 53]],
+    ]
+    for i, times in enumerate(changes):
+        tables.intervals.update1({**target, "valid_times": np.array(times)})
+        if i == 0:
+            assert tables.selection.insert_selection(key) == key
+            continue
+        with pytest.raises(ValueError, match="'edited'.*changed") as error:
+            tables.selection.insert_selection(key)
+        assert "a new name" in str(error.value)
+    command = re.search(r"\(LFPV2 & .*\)\.delete\(\)", str(error.value))[0]
+    with dj.config(safemode=False):
+        exec(command, {"LFPV2": tables.lfp})
+    assert not tables.lfp & key
+    stored = populate(key).fetch1("requested_times")
+    np.testing.assert_allclose(stored, changes[-1], atol=1e-6)
 
 
 @pytest.mark.parametrize("stage", ["compute", "insert"])
