@@ -8,13 +8,20 @@ from scipy.signal import freqz
 LOWPASS = (400, 500)
 RIPPLE = (140, 150, 250, 260)
 THETA = (4, 5, 11, 12)
+UNEVEN = (2, 4, 8, 20)
 
 
 @pytest.mark.parametrize(
-    "edges, rate", [(LOWPASS, 30_000), (LOWPASS, 29_999), (THETA, 999.967)]
+    "edges, rate",
+    [
+        (LOWPASS, 30_000),
+        (LOWPASS, 29_999),
+        (THETA, 999.967),
+        (UNEVEN, 1000),
+    ],
 )
 def test_filter_response(v2, edges, rate):
-    """Gain is 1 in the passband and tiny in the stopbands."""
+    """Gain is 1 in the passband and tiny in both stopbands."""
     coefficients = v2.filtering.design_filter(edges, rate)
     np.testing.assert_array_equal(coefficients, coefficients[::-1])
     freq, response = freqz(coefficients, worN=2**17, fs=rate)

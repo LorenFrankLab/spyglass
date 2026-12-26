@@ -35,7 +35,7 @@ def design_reference():
     from spyglass.common import _fir_filter as fir
 
     def design(edges, rate):
-        width = (edges[-1] - edges[-2] + edges[1] - edges[0]) / 2
+        width = min(edges[-1] - edges[-2], edges[1] - edges[0])
         gains = {2: [1, 0], 4: [0, 1, 1, 0]}[len(edges)]
         return fir.firdesign(
             fir.estimate_taps(rate, width),

@@ -80,7 +80,8 @@ def design_filter(
             f"The highest filter frequency ({edges_hz[-1]} Hz) must be below "
             f"half the sampling rate ({sampling_rate / 2} Hz)"
         )
-    transition_width = np.mean(np.diff(edges_hz)[::2])
+    # The wider one would leave the filter too weak on its narrow side.
+    transition_width = np.min(np.diff(edges_hz)[::2])
     return fir.firdesign(
         fir.estimate_taps(sampling_rate, transition_width),
         edges_hz,
