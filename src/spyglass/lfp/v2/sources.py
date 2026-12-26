@@ -66,10 +66,19 @@ class MicrovoltSource:
         ValueError
             If a value is NaN or infinite, which filtering would spread.
         """
-        # h5py only accepts increasing, unique columns.
-        columns, order = np.unique(self.columns, return_inverse=True)
-        block = np.asarray(self.data[start:stop, columns], dtype=np.float64)
-        block = block[:, order] * self.gain + self.offset
+        # h5py is slow for a list of columns. A slice within each chunk of the
+        # file is fast and reads no chunk that is not needed.
+        chunks = getattr(self.data, "chunks", None)
+        width = chunks[1] if chunks else self.data.shape[1]
+        block = np.empty((stop - start, self.n_electrodes))
+        for chunk in np.unique(self.columns // width):
+            here = np.flatnonzero(self.columns // width == chunk)
+            columns = self.columns[here]
+            first = columns.min()
+            values = self.data[start:stop, first : columns.max() + 1]
+            block[:, here] = values[:, columns - first]
+        block *= self.gain
+        block += self.offset
         if not np.all(np.isfinite(block)):
             row, column = np.argwhere(~np.isfinite(block))[0]
             raise ValueError(

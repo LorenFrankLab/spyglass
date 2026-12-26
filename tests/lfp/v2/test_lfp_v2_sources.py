@@ -85,20 +85,20 @@ def test_v1_lfp_takes_its_scaling_from_raw(v2, make_series):
         )
 
 
-def test_unordered_columns_on_disk(v2, tmp_path):
-    """Electrodes come back in the requested order from an h5py dataset."""
-    data = np.arange(40.0).reshape(10, 4)
+@pytest.mark.parametrize("chunks", [None, (4, 1), (4, 3), (10, 8)])
+def test_unordered_columns_on_disk(v2, tmp_path, chunks):
+    """Electrodes come back in the requested order, however they are stored."""
+    data = np.arange(80.0).reshape(10, 8)
+    columns = [7, 0, 2, 1, 6]
     with h5py.File(tmp_path / "x.h5", "w") as f:
         source = v2.sources.MicrovoltSource(
-            f.create_dataset("x", data=data),
-            np.array([9, 8, 7]),
-            np.array([3, 0, 2]),
-            np.ones(3),
+            f.create_dataset("x", data=data, chunks=chunks),
+            np.arange(5),
+            np.array(columns),
+            np.ones(5),
             0.0,
         )
-        np.testing.assert_array_equal(
-            source.read(2, 5), data[2:5][:, [3, 0, 2]]
-        )
+        np.testing.assert_array_equal(source.read(2, 5), data[2:5][:, columns])
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf])

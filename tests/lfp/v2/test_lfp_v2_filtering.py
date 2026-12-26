@@ -248,6 +248,7 @@ class _GeneratedData:
     def __getitem__(self, item):
         rows, columns = item
         rows = np.arange(rows.start, rows.stop)
+        columns = np.arange(4)[columns]
         return np.sin(rows[:, None] * 0.001 * (1 + columns)).astype(np.float32)
 
 
