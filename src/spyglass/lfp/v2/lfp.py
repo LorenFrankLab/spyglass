@@ -543,14 +543,14 @@ segment_times, requested_times
             raise ValueError(
                 f"the target interval '{key['target_interval_list_name']}', or "
                 "the valid times of the raw data, changed after this LFP was "
-                f"made. It was made for {_describe_times(made_for)}, but now "
-                f"{_describe_times(requested_times)} would be used. Give the "
+                f"made. It was made for {describe_times(made_for)}, but now "
+                f"{describe_times(requested_times)} would be used. Give the "
                 "new times to an interval with a new name, or delete the LFP "
                 f"with (LFPV2 & {key}).delete() and make it again"
             )
 
 
-def _describe_times(times: np.ndarray) -> str:
+def describe_times(times: np.ndarray) -> str:
     """Number and range of intervals, shape (n, 2), in seconds."""
     n = len(times)
     return (

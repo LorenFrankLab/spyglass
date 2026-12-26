@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from operator import index
 from uuid import uuid4
 
@@ -27,7 +27,7 @@ from spyglass.lfp.v2.filtering import (
     filter_and_decimate,
     plan_decimation,
 )
-from spyglass.lfp.v2.lfp import add_empty_series
+from spyglass.lfp.v2.lfp import add_empty_series, describe_times
 from spyglass.lfp.v2.lfp_artifact import LFPArtifactDetection
 from spyglass.lfp.v2.plotting import plot_band_window, plot_filter_response
 from spyglass.lfp.v2.sources import make_band_source, series_electrode_ids
@@ -443,12 +443,15 @@ class LFPBandSelection(SpyglassMixin, dj.Manual):
         Raises
         ------
         ValueError
-            If ``key`` has missing or unknown fields, or if its parts do not
-            exist or do not fit together.
+            If ``key`` has missing or unknown fields, if its parts do not exist
+            or do not fit together, or if the band was made and its target
+            interval changed since.
         """
         key = check_key_fields(cls(), key)
         with naming_row(cls.__name__, key):
-            _fetch_inputs(key)
+            _, stored_lfp, *_, target_times = _fetch_inputs(key)
+            if made := LFPBandV2 & key:
+                made.check_times(target_times, stored_lfp.valid_times)
         cls().insert1(key, skip_duplicates=True)
         return key
 
@@ -593,9 +596,8 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
     An artifact that is only on a few signal electrodes is not removed. See
     ``LFPArtifactDetection.Electrode`` for the artifacts of each electrode.
 
-    The target interval is looked up again when a band is read. Give changed
-    times a new name in ``IntervalList``, because a stored band does not notice
-    that its target was edited.
+    The target times are stored with the band, so it stays the same if someone
+    edits the interval in ``IntervalList``.
 
     Steps
     -----
@@ -615,6 +617,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
     lfp_band_sampling_rate: double  # true rate, not rounded, in Hz
     edge_margin_s: double           # time beside an artifact, gap or end that is not valid, in s
     segment_times: longblob         # first and last sample time of each stored stretch without gaps, shape (n, 2), in s
+    target_times: longblob          # target interval when the band was made, shape (n, 2), in s
     """
 
     def make_fetch(self, key: dict) -> list:
@@ -652,6 +655,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         edge_margin_s : float
         valid_times : np.ndarray, shape (n_valid, 2)
         segment_times : np.ndarray, shape (n_pieces, 2)
+        target_times : np.ndarray, shape (n_targets, 2)
         """
         with (
             naming_row("LFPBandSelection", key),
@@ -741,6 +745,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             margin / segments.sampling_rate,
             valid_times,
             bounds_to_times(band_times, grid.output_bounds),
+            target_times,
         ]
 
     def make_insert(
@@ -752,6 +757,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         edge_margin_s: float,
         valid_times: np.ndarray,
         segment_times: np.ndarray,
+        target_times: np.ndarray,
     ) -> None:
         """Insert the valid times and the row.
 
@@ -760,7 +766,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         key : dict
             Primary key of ``LFPBandSelection``.
         analysis_file_name, lfp_band_object_id, lfp_band_sampling_rate, \
-edge_margin_s, valid_times, segment_times
+edge_margin_s, valid_times, segment_times, target_times
             From ``make_compute``.
         """
         # A name made from the key would clash with the interval that stays
@@ -781,6 +787,7 @@ edge_margin_s, valid_times, segment_times
                 "lfp_band_sampling_rate": lfp_band_sampling_rate,
                 "edge_margin_s": edge_margin_s,
                 "segment_times": segment_times,
+                "target_times": target_times,
             }
         )
 
@@ -870,6 +877,40 @@ edge_margin_s, valid_times, segment_times
             electrode_list,
         )
 
+    def check_times(
+        self, target_times: np.ndarray, lfp_valid_times: np.ndarray
+    ) -> None:
+        """Raise if the target interval changed after this band was made.
+
+        Changes where the LFP is not valid make no difference.
+
+        Parameters
+        ----------
+        target_times : np.ndarray, shape (n_targets, 2)
+            Target interval as it is now, in seconds.
+        lfp_valid_times : np.ndarray, shape (n_valid, 2)
+            Valid times of the LFP, in seconds.
+
+        Raises
+        ------
+        ValueError
+            If the band of this one row was made for other times.
+        """
+        key, made_for = self.fetch1("KEY", "target_times", log_export=False)
+        old, new = (
+            Interval(times).intersect(lfp_valid_times).times
+            for times in (made_for, target_times)
+        )
+        if not np.array_equal(old, new):
+            raise ValueError(
+                f"the target interval '{key['target_interval_list_name']}' "
+                "changed after this band was made. It was made for "
+                f"{describe_times(old)}, but now {describe_times(new)} would "
+                "be used. Give the new times to an interval with a new name, "
+                f"or delete the band with (LFPBandV2 & {key}).delete() and "
+                "make it again"
+            )
+
     def plot_example(
         self,
         electrode: int | None = None,
@@ -920,7 +961,7 @@ edge_margin_s, valid_times, segment_times
         artifact_times = np.vstack(
             [found.group, *(found.by_electrode[e] for e in used_as_reference)]
         )
-        valid_times, _ = _fetch_valid_and_target_times(row)
+        valid_times = _fetch_valid_times(row)
 
         if duration_s is None:
             duration_s = max(2.0, 4 * row["edge_margin_s"])
@@ -1014,7 +1055,7 @@ edge_margin_s, valid_times, segment_times
         finally:
             self.close_nwb()
 
-        valid_times, target_times = _fetch_valid_and_target_times(row)
+        valid_times = _fetch_valid_times(row)
         margin = _margin_in_output(
             row["edge_margin_s"] * row["lfp_band_sampling_rate"]
         )
@@ -1023,7 +1064,7 @@ edge_margin_s, valid_times, segment_times
         )
         if not include_invalid:
             values[~samples_in_intervals(times, valid_times)] = np.nan
-        in_target = samples_in_intervals(times, target_times)
+        in_target = samples_in_intervals(times, row["target_times"])
         frame = pd.DataFrame(
             values[in_target],
             index=pd.Index(times[in_target], name="time"),
@@ -1079,16 +1120,12 @@ def _choose_start(
     return starts[0]
 
 
-def _fetch_valid_and_target_times(row: Mapping) -> Iterator[np.ndarray]:
-    """Valid times and target times of a row, each shape (n, 2), in seconds."""
-    for column in ("interval_list_name", "target_interval_list_name"):
-        yield (
-            IntervalList
-            & {
-                "nwb_file_name": row["nwb_file_name"],
-                "interval_list_name": row[column],
-            }
-        ).fetch1("valid_times")
+def _fetch_valid_times(row: Mapping) -> np.ndarray:
+    """Valid times of a row of ``LFPBandV2``, shape (n, 2), in seconds."""
+    return (
+        IntervalList
+        & {k: row[k] for k in ("nwb_file_name", "interval_list_name")}
+    ).fetch1("valid_times")
 
 
 def _margin_in_output(margin: float, decimation: int = 1) -> int:

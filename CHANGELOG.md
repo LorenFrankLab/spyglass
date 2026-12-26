@@ -190,8 +190,9 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     - Add `LFPBandElectrodeGroup`, `LFPBandParams`, `LFPBandSelection` and
         `LFPBandV2` in `spyglass.lfp.v2.lfp_band`. Artifacts, including those on
         a reference electrode, are left out of the valid times, and phase is
-        right up to the edges of the requested interval. These bands cannot be
-        used for ripple detection yet #1743
+        right up to the edges of the requested interval. A band stores its
+        target times, so it stays the same if the interval is edited. These
+        bands cannot be used for ripple detection yet #1743
     - Add `plot_response` to `LFPParams` and `LFPBandParams`, which draws a
         filter and its edge margin, and `LFPBandV2.plot_example`, which draws a
         band under its LFP. It shades the margins, the artifacts that were

@@ -6,6 +6,7 @@ without filtering.
 
 import h5py
 import numpy as np
+import pandas as pd
 import pytest
 from scipy.signal import hilbert
 
@@ -196,6 +197,30 @@ def test_stored_series(tables, waves, make_key, populate, add_target):
     np.testing.assert_array_equal(
         valid, everything.where(valid.notna(), np.nan)
     )
+
+
+def test_target_that_was_edited(tables, waves, make_key, populate, add_target):
+    """A band keeps its times, and is not reused for other ones."""
+    target = add_target(waves.name, "edited", [[52, 56]])
+    key = make_key(waves.name, target=target)
+    row = populate(key)
+    before = row.fetch1_dataframe()
+    interval = {"nwb_file_name": waves.name, "interval_list_name": target}
+
+    def edit(times):
+        tables.intervals.update1({**interval, "valid_times": np.array(times)})
+
+    edit([[53.0, 54.5]])
+    after = row.fetch1_dataframe()
+    pd.testing.assert_frame_equal(after, before)
+    assert after.attrs == before.attrs
+    np.testing.assert_array_equal(row.fetch1("target_times"), [[52, 56]])
+    with pytest.raises(ValueError, match="changed after this band was made"):
+        tables.band_selection.insert_selection(key)
+
+    # The LFP ends at 80 s, so what lies beyond it does not matter.
+    edit([[52.0, 56.0], [90.0, 95.0]])
+    assert tables.band_selection.insert_selection(key) == key
 
 
 def test_says_how_many_samples_are_nan(

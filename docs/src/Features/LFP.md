@@ -258,11 +258,10 @@ supported.
 
 ### Changing things after a result was made
 
-- **Times of a target interval.** If you edit an interval in `IntervalList`
-    after you made an `LFPV2` from it, `run_lfp_v2` and
-    `LFPSelection.insert_selection` refuse to reuse that LFP. A stored band does
-    **not** notice the edit. It is cut to the new times when you load it, but
-    its valid times stay the old ones. Give new times a new name.
+- **Times of a target interval.** An LFP and a band both store the times they
+    were made for, so they stay the same if you edit the interval in
+    `IntervalList`. `run_lfp_v2` and the `insert_selection` methods then refuse
+    to reuse them. Give new times a new name.
 - **Electrodes of an LFP electrode group.** If you add electrodes to a group
     after you made an LFP from it, that LFP is not reused. Make a new group.
 - **Electrodes of a band electrode group.** `create_group` refuses to change a
