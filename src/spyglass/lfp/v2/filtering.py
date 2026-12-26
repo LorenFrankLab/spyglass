@@ -14,7 +14,8 @@ from spyglass.lfp.v2.time_segments import OutputGrid
 # this fraction of the total.
 MARGIN_TAIL_FRACTION = 0.1
 
-# Largest accepted difference between the true and requested output rates.
+# Largest accepted difference between the true and requested output rates. Not
+# measured: it only has to allow for recording rates that are not quite round.
 MAX_RATE_ERROR = 0.05
 
 _SPLINE_POWER = 2
@@ -286,18 +287,16 @@ def plan_decimation(
     output_rate = sampling_rate / decimation
     if abs(output_rate - target_rate) > MAX_RATE_ERROR * target_rate:
         raise ValueError(
-            f"Cannot reach {target_rate} Hz: the data are at {sampling_rate} "
-            f"Hz and only whole-number downsampling is possible. The nearest "
-            f"rate is {output_rate} Hz. Choose parameters whose "
-            "target_sampling_rate is near that"
+            f"Cannot reach {target_rate} Hz from {sampling_rate} Hz by "
+            f"whole-number downsampling. The nearest rate is {output_rate} Hz. "
+            "Choose parameters with a target_sampling_rate near that"
         )
     pass_hz, stop_hz = edges_hz[-2:]
     if stop_hz > output_rate - pass_hz:
         raise ValueError(
             f"At {output_rate} Hz, frequencies up to {stop_hz} Hz would alias "
-            f"into the passband (up to {pass_hz} Hz). Lower the filter's upper "
-            f"stop frequency to {output_rate - pass_hz} Hz or less, or raise "
-            "the output rate"
+            f"into the passband (up to {pass_hz} Hz). Lower the upper stop "
+            f"frequency to {output_rate - pass_hz} Hz, or raise the output rate"
         )
     return decimation, output_rate
 

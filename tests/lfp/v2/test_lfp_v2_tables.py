@@ -640,7 +640,7 @@ def test_group_that_gained_an_electrode_is_refused(
         row.check_electrodes,
         lambda: tables.selection.insert_selection(key),
     ):
-        with pytest.raises(ValueError, match=r"\[4, 12\].*LFP has \[4\]"):
+        with pytest.raises(ValueError, match=r"\[4\] then, \[4, 12\] now"):
             check()
 
 

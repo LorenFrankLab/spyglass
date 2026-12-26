@@ -497,9 +497,9 @@ def leftover_entry_message(source: str, merge_id: UUID | str) -> str:
     str
     """
     return (
-        f"the {source} row of this LFP was deleted, but its entry in LFPOutput "
-        "was left behind. Delete the entry, and anything still attached to it, "
-        f"with (LFPOutput & {{'merge_id': '{merge_id}'}}).super_delete()"
+        f"the {source} row of this LFP was deleted, but not its entry in "
+        "LFPOutput. Delete the entry, and anything still attached to it, with "
+        f"(LFPOutput & {{'merge_id': '{merge_id}'}}).super_delete()"
     )
 
 
@@ -532,9 +532,7 @@ def check_electrode_group(lfp_key: Mapping, lfp_series) -> None:
     in_lfp = sorted(int(e) for e in series_electrode_ids(lfp_series))
     if in_group != in_lfp:
         raise ValueError(
-            f"Electrode group {group_key} changed after its LFP was made: it "
-            f"now has electrodes {in_group}, but the LFP has {in_lfp}. Put the "
-            "new set in a group with a new name, using "
-            "LFPElectrodeGroup.create_lfp_electrode_group, or delete the LFP "
-            "and populate it again"
+            f"Electrode group {group_key} changed after its LFP was made: "
+            f"electrodes {in_lfp} then, {in_group} now. Put the new set in a "
+            "group with a new name, or delete the LFP and populate it again"
         )

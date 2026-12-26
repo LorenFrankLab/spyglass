@@ -844,7 +844,7 @@ def test_electrode_group_that_grew_is_refused(tables, waves, make_key):
         lambda: tables.band_selection.insert_selection(key),
         lambda: tables.band.populate(key),
     ):
-        with pytest.raises(ValueError, match=r"\[2, 5, 9\].*LFP has \[2, 5\]"):
+        with pytest.raises(ValueError, match=r"\[2, 5\] then, \[2, 5, 9\] now"):
             use()
 
 

@@ -373,10 +373,10 @@ segment_times, requested_times
             raise ValueError(
                 f"the target interval '{key['target_interval_list_name']}', or "
                 "the valid times of the raw data, changed after this LFP was "
-                f"made. It was made for {describe_times(made_for)}, but now "
-                f"{describe_times(requested_times)} would be used. Give the "
-                "new times to an interval with a new name, or delete the LFP "
-                f"with (LFPV2 & {key}).delete() and make it again"
+                f"made: {describe_times(made_for)} then, "
+                f"{describe_times(requested_times)} now. Put the new times in "
+                "an interval with a new name, or delete the LFP with "
+                f"(LFPV2 & {key}).delete()"
             )
 
 
@@ -489,11 +489,10 @@ def limit_to_raw(target: Interval, raw: Mapping) -> np.ndarray:
     if not len(requested):
         raise ValueError(
             f"the target interval ({target.times.min()} to "
-            f"{target.times.max()} s) has no valid raw data. The valid times "
-            f"'{raw['interval_list_name']}' run from {valid_times.min()} to "
-            f"{valid_times.max()} s. Choose another interval. If the file "
-            "stores a starting_time that these valid times ignore, correct "
-            "them in IntervalList first"
+            f"{target.times.max()} s) has no valid raw data. "
+            f"'{raw['interval_list_name']}' runs from {valid_times.min()} to "
+            f"{valid_times.max()} s. Choose another interval, or correct "
+            "these valid times if they ignore the starting_time of the file"
         )
     return requested.times
 

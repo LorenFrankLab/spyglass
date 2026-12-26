@@ -1025,8 +1025,7 @@ def test_failed_band_keeps_what_came_before(
     for text in (
         "failed at the stage 'ripple_150_250': disk is full",
         "kept: LFP, Artifacts, Band electrodes, theta_5_11.",
-        "repeat the same call",
-        "change them",
+        "repeat the call",
     ):
         assert text in str(error.value)
     assert isinstance(error.value.__cause__, OSError)

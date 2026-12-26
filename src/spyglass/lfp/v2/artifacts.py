@@ -20,7 +20,8 @@ from spyglass.lfp.v2.time_segments import (
     widen_bounds,
 )
 
-# Time over which the difference detector measures a fast change.
+# Time over which the difference detector measures a fast change, as in v1,
+# which uses 15 samples at 1 kHz.
 _FAST_CHANGE_MS = 15.0
 
 

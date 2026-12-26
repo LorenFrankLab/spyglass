@@ -135,8 +135,8 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
     entry = LFPOutput & {"merge_id": lfp_merge_id}
     if not entry:
         raise ValueError(
-            "LFPOutput has no entry with this lfp_merge_id. Choose a merge_id "
-            "from LFPOutput. Register an imported LFP with "
+            "LFPOutput has no entry with this lfp_merge_id. Choose one of its "
+            "merge_ids, or register an imported LFP with "
             "LFPOutput.insert1(key, part_name='ImportedLFP')"
         )
     source = entry.fetch1("source")

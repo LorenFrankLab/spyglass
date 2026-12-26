@@ -7,7 +7,13 @@
 - ``describe_lfp_electrodes``: list the electrodes of a session.
 
 The tables in ``lfp``, ``lfp_artifact`` and ``lfp_band`` can also be used one
-by one.
+by one. Their ``insert_selection`` and ``make`` call the same checks as the
+preflight. Only a few checks are the preflight's own, because they are about the
+arguments of a run:
+
+- shipped parameters that are not in the database yet
+- bands without ``artifact_params``, or band settings without bands
+- the name of a band electrode group that does not exist
 
 Examples
 --------
@@ -274,12 +280,10 @@ def run_lfp_v2(
         artifact_key, band_keys, report.references
     ):
         warnings.append(
-            "some electrodes have artifacts of their own that were not "
-            "removed from the bands, because too few other electrodes had "
-            f"them. Electrode (number of artifacts): {_counts(left)}. "
-            "Look at some with plot_example, because large sharp waves and "
-            "dentate spikes can be among them. Leave out the electrodes "
-            "with real artifacts"
+            "some electrodes have artifacts of their own left in the bands. "
+            f"Electrode (number of artifacts): {_counts(left)}. They can be "
+            "sharp waves or dentate spikes, so look at some with plot_example "
+            "before you leave out an electrode"
         )
     for warning in warnings:
         logger.warning(f"run_lfp_v2: {warning}")
@@ -454,9 +458,8 @@ def _stage(name: str, kept: list[str]) -> Iterator[None]:
     except Exception as err:
         raise RuntimeError(
             f"run_lfp_v2 failed at the stage '{name}': {err}\n"
-            f"Finished stages were kept: {', '.join(kept) or 'none'}. If the "
-            "settings are the reason, change them. Otherwise repeat the same "
-            "call after a fix, to go on from there"
+            f"Finished stages were kept: {', '.join(kept) or 'none'}. Fix the "
+            "cause and repeat the call to go on from there"
         ) from err
     kept.append(name)
 
@@ -576,8 +579,8 @@ band_electrode_group_name
     if not_inserted:
         problems.append(
             f"Parameters: {', '.join(map(repr, not_inserted))} are shipped, "
-            "but are not in this database yet. Insert all shipped parameters "
-            "with initialize_lfp_v2_defaults()"
+            "but not in this database yet. Insert them with "
+            "initialize_lfp_v2_defaults()"
         )
 
     def fetch_row(stage, table, name) -> dict | None:

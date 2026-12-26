@@ -573,11 +573,10 @@ edge_margin_s, valid_times, segment_times, target_times
         if not np.array_equal(old, new):
             raise ValueError(
                 f"the target interval '{key['target_interval_list_name']}' "
-                "changed after this band was made. It was made for "
-                f"{describe_times(old)}, but now {describe_times(new)} would "
-                "be used. Give the new times to an interval with a new name, "
-                f"or delete the band with (LFPBandV2 & {key}).delete() and "
-                "make it again"
+                f"changed after this band was made: {describe_times(old)} "
+                f"then, {describe_times(new)} now. Put the new times in an "
+                "interval with a new name, or delete the band with "
+                f"(LFPBandV2 & {key}).delete()"
             )
 
     def plot_example(
@@ -860,9 +859,8 @@ def band_electrode_problems(
     if missing := sorted(used - set(is_bad)):
         problems.append(
             f"electrodes {missing} are not in the LFP electrode group, which "
-            f"has {sorted(is_bad)}. Choose from those, or make an LFP from a "
-            "group that has them, using "
-            "LFPElectrodeGroup.create_lfp_electrode_group"
+            f"has {sorted(is_bad)}. Choose from those, or make a group that "
+            "has them with LFPElectrodeGroup.create_lfp_electrode_group"
         )
     if own := [e for e, r in references.items() if e == r]:
         problems.append(
@@ -980,8 +978,7 @@ def fetch_artifact_times(key: Mapping) -> ArtifactTimes:
         raise ValueError(
             "the LFP was not searched for artifacts with these parameters. "
             "Run LFPArtifactSelection.insert_selection and "
-            "LFPArtifactDetection.populate, with the parameters 'none' to keep "
-            "artifacts"
+            "LFPArtifactDetection.populate"
         )
     by_electrode = (LFPArtifactDetection.Electrode & detection.proj()).fetch(
         "electrode_id", "artifact_times", order_by="electrode_id"
@@ -1012,9 +1009,9 @@ def check_target_has_lfp(target: Interval, lfp_valid_times: np.ndarray) -> None:
     if not len(target.intersect(lfp_valid_times)):
         raise ValueError(
             f"the target interval ({target.times.min()} to "
-            f"{target.times.max()} s) has no valid LFP, whose valid times run "
-            f"from {lfp_valid_times.min()} to {lfp_valid_times.max()} s. "
-            "Choose another interval or LFP"
+            f"{target.times.max()} s) has no valid LFP. The LFP is valid from "
+            f"{lfp_valid_times.min()} to {lfp_valid_times.max()} s. Choose "
+            "another interval or LFP"
         )
 
 

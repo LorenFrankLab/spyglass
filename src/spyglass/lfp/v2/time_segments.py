@@ -1,8 +1,9 @@
 """Split a recording at time gaps and choose which samples to store.
 
 Everything here works on sample indices as half-open ``[start, stop)`` bounds.
-Times are only looked up at the end, so no result depends on comparing sums of
-floating-point seconds.
+``Interval`` works on times and does not know about gaps. A gap of a few raw
+samples does not show in 1 kHz timestamps, so windows and merged artifacts would
+reach across it.
 """
 
 from __future__ import annotations
@@ -195,12 +196,11 @@ def check_raw_valid_times(timestamps, raw_valid_times: np.ndarray) -> None:
     if fits(0) and not fits(start):
         stop = start + duration
         raise ValueError(
-            f"The raw series runs from {start} to {stop} s, but its valid "
-            f"times run from {first} to {last} s because the starting_time of "
-            "the file was ignored. "
-            "Set the valid_times of the 'raw data valid times' interval list "
-            f"to [[{start}, {stop}]], and shift any interval made from it by "
-            f"{start} s."
+            f"The raw data run from {start} to {stop} s, but their valid times "
+            f"({first} to {last} s) ignore the starting_time of the file. Set "
+            "the valid_times of 'raw data valid times' in IntervalList to "
+            f"[[{start}, {stop}]], and shift any interval made from it by "
+            f"{start} s"
         )
 
 

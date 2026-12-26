@@ -299,7 +299,7 @@ def test_group_that_gained_an_electrode_is_refused(tables, waves, make_lfp):
         lambda: tables.artifact_selection.insert_selection(key),
         lambda: tables.artifacts.populate(key),
     ):
-        with pytest.raises(ValueError, match=r"\[2, 5, 9\].*LFP has \[2, 5\]"):
+        with pytest.raises(ValueError, match=r"\[2, 5\] then, \[2, 5, 9\] now"):
             use()
 
 

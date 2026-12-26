@@ -180,7 +180,7 @@ def test_ignored_starting_time_is_refused(v2):
     check = v2.segments.check_raw_valid_times
     with pytest.raises(ValueError, match=r"\[\[5.0, 15.0\]\]"):
         check(regular(10_000, 1000.0, 5.0), np.array([[0, 10]]))
-    with pytest.raises(ValueError, match="runs from -5.0 to 5.0 s"):
+    with pytest.raises(ValueError, match="run from -5.0 to 5.0 s"):
         check(regular(10_000, 1000.0, -5.0), np.array([[0, 10]]))
     with pytest.raises(ValueError, match="starting_time"):
         # Shortened, but still counted from zero.
