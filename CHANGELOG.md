@@ -171,6 +171,10 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
     - `LFPOutput` gains an `LFPV2` part. Everyone who shares a database must
         upgrade, because older versions have no code for it. Pass `part_name` to
         `LFPOutput.insert`, or a key that fits rows of two sources raises
+    - Add `LFPArtifactParams`, `LFPArtifactSelection` and `LFPArtifactDetection`
+        in `spyglass.lfp.v2.lfp_artifact`. They work on `LFPV1`, `LFPV2` and
+        `ImportedLFP` rows of `LFPOutput`. Register an imported LFP first, with
+        `LFPOutput.insert1(key, part_name="ImportedLFP")`
 
 - Position
 

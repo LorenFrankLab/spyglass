@@ -60,6 +60,44 @@ def lfp_valid_times(
     )
 
 
+def artifact_free_times(
+    timestamps: np.ndarray,
+    segments: TimeSegments,
+    source_valid_times: np.ndarray,
+    artifact_times: np.ndarray,
+) -> np.ndarray:
+    """Remove artifacts from the valid times of an LFP.
+
+    Parameters
+    ----------
+    timestamps : np.ndarray, shape (n_time,)
+        Sample times of the LFP in seconds.
+    segments : TimeSegments
+        Segments of the LFP.
+    source_valid_times : np.ndarray, shape (n_valid, 2)
+        Valid times of the LFP in seconds.
+    artifact_times : np.ndarray, shape (n_artifacts, 2)
+        Times of the first and last sample of each artifact, in seconds.
+
+    Returns
+    -------
+    np.ndarray, shape (n_intervals, 2)
+        Times of the first and last sample of each stretch that is left, in
+        seconds.
+
+    Raises
+    ------
+    ValueError
+        If nothing is left.
+    """
+    is_valid = samples_in_intervals(timestamps, source_valid_times)
+    is_valid &= ~samples_in_intervals(timestamps, artifact_times)
+    _raise_if_none_left(is_valid, "removing the artifacts")
+    return bounds_to_times(
+        timestamps, mask_to_bounds(is_valid, segments.bounds)
+    )
+
+
 def band_valid_times(
     timestamps: np.ndarray,
     segments: TimeSegments,

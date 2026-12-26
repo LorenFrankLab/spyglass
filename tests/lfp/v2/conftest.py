@@ -134,12 +134,21 @@ def tables(lfp):
     """Tables under test, with the shipped parameters."""
     from spyglass.common import AnalysisNwbfile, IntervalList
     from spyglass.lfp.v2.lfp import LFPV2, LFPParams, LFPSelection
+    from spyglass.lfp.v2.lfp_artifact import (
+        LFPArtifactDetection,
+        LFPArtifactParams,
+        LFPArtifactSelection,
+    )
 
-    LFPParams.insert_default()
+    for params in (LFPParams, LFPArtifactParams):
+        params.insert_default()
     return SimpleNamespace(
         params=LFPParams,
         selection=LFPSelection,
         lfp=LFPV2,
+        artifact_params=LFPArtifactParams,
+        artifact_selection=LFPArtifactSelection,
+        artifacts=LFPArtifactDetection,
         group=lfp.LFPElectrodeGroup,
         output=lfp.LFPOutput,
         intervals=IntervalList,
@@ -224,3 +233,133 @@ def ingest_recording(common, verbose_context):
             )
             path.unlink()
             path.with_name(copy_name).unlink(missing_ok=True)
+
+
+@pytest.fixture(scope="module")
+def waves(ingest_recording):
+    """A recording with a known theta and ripple wave on each electrode.
+
+    Two pulses are added: one on every electrode, and one on electrode 9 only.
+    The file also holds an LFP in millivolts, to be imported. Electrode 11 is
+    marked as bad.
+    """
+    start, duration, rate = 50.0, 30.0, 10_000
+    hz = {"theta": 8.0, "ripple": 200.0}
+    # Amplitude in uV and phase of each sine wave, as a complex number.
+    waves = {
+        "theta": {2: 200, 5: 100j, 9: -300, 11: 150j},
+        "ripple": {2: 40j, 5: 60, 9: 30, 11: -50j},
+    }
+    pulses = {"all": 60.0, "electrode 9": 70.0}
+    stored_order = [9, 2, 11, 5]
+
+    def analytic(band, electrode, reference, t):
+        """Analytic signal of a band in microvolts, shape of ``t``."""
+        wave = waves[band][electrode]
+        if reference is not None:
+            wave = wave - waves[band][reference]
+        return -1j * wave * np.exp(2j * np.pi * hz[band] * t)
+
+    def signal(t):
+        uv = np.zeros((len(t), len(stored_order)))
+        for column, electrode in enumerate(stored_order):
+            for band in hz:
+                uv[:, column] += analytic(band, electrode, None, t).real
+        for name, pulse_start in pulses.items():
+            hit = (t >= pulse_start) & (t < pulse_start + 0.02)
+            uv[hit, 0 if name == "electrode 9" else slice(None)] += 4000
+        return uv
+
+    raw_times = start + np.arange(int(duration * rate)) / rate
+    lfp_times = start + np.arange(int(duration * 1000)) / 1000
+    name = ingest_recording(
+        "lfpv2waves",
+        signal(raw_times),
+        stored_order,
+        timestamps=raw_times,
+        bad=[11],
+        lfp=dict(
+            data=(signal(lfp_times) / 1000).astype(np.float32),
+            conversion=1e-3,
+            rate=1000.0,
+            starting_time=start,
+        ),
+    )
+    return SimpleNamespace(
+        name=name,
+        electrodes=sorted(stored_order),
+        analytic=analytic,
+        pulses=pulses,
+        start=start,
+        stop=start + duration,
+    )
+
+
+@pytest.fixture(scope="module")
+def make_lfp(tables, lfp, firfilters_table, ingest_recording, verbose_context):
+    """Make an LFP of any source and register it.
+
+    Returns its ``lfp_merge_id`` and the name of its electrode group.
+    """
+    made = set()
+
+    def make(source, nwb_file_name, group_name, electrodes):
+        if source == "ImportedLFP":
+            key = (lfp.ImportedLFP & {"nwb_file_name": nwb_file_name}).fetch1(
+                "KEY"
+            )
+            if not tables.output.ImportedLFP & key:
+                tables.output.insert1(key, part_name="ImportedLFP")
+        else:
+            key = {
+                "nwb_file_name": nwb_file_name,
+                "lfp_electrode_group_name": group_name,
+                "target_interval_list_name": "raw data valid times",
+            }
+            if not tables.group & key:
+                tables.group.create_lfp_electrode_group(
+                    nwb_file_name, group_name, electrodes
+                )
+        if source == "LFPV2":
+            key["lfp_params_name"] = "lowpass_400_1khz"
+            tables.selection.insert_selection(key)
+            tables.lfp.populate(key)
+        if source == "LFPV1":
+            key["filter_name"] = "LFP v2 test 0-400 Hz"
+            key["filter_sampling_rate"] = 10_000
+            if not firfilters_table & key:
+                firfilters_table.add_filter(
+                    key["filter_name"], 10_000, "lowpass", [400, 425], "test"
+                )
+            lfp.v1.LFPSelection.insert1(key, skip_duplicates=True)
+            lfp.v1.LFPV1.populate(key)
+        merge_id = (getattr(tables.output, source) & key).fetch1("merge_id")
+        made.add(merge_id)
+        return merge_id, key["lfp_electrode_group_name"]
+
+    yield make
+
+    # Deleting a session with LFPs from several sources only deletes the merge
+    # entries of one, and the others would block the next registration.
+    with verbose_context:
+        for merge_id in made:
+            entry = tables.output & {"merge_id": merge_id}
+            entry.super_delete(warn=False, safemode=False)
+
+
+@pytest.fixture(scope="module")
+def detect_in(tables):
+    """Search an LFP for artifacts. Returns the key of the detection."""
+
+    def detect(nwb_file_name, lfp_merge_id, params="mad_default"):
+        key = tables.artifact_selection.insert_selection(
+            {
+                "nwb_file_name": nwb_file_name,
+                "lfp_merge_id": lfp_merge_id,
+                "lfp_artifact_params_name": params,
+            }
+        )
+        tables.artifacts.populate(key)
+        return key
+
+    return detect

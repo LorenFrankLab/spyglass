@@ -73,6 +73,20 @@ def test_band_valid_times(v2, make_segments):
     )
 
 
+def test_artifact_free_times(v2, make_segments):
+    """A gap still splits the times, and nothing beside an artifact is lost."""
+    times, segments = make_segments([100, 100])
+    free = v2.valid.artifact_free_times(
+        times,
+        segments,
+        np.array([[0.01, 9]]),
+        np.array([times[[20, 29]], times[[190, 199]]]),
+    )
+    np.testing.assert_allclose(
+        free, [times[[10, 19]], times[[30, 99]], times[[100, 189]]]
+    )
+
+
 def test_segment_shorter_than_its_margins(v2, make_segments):
     """Two margins that overlap remove the segment and nothing beside it."""
     times, segments = make_segments([100, 10, 100])
