@@ -81,7 +81,7 @@ def test_params_name_is_used_once(tables):
     ):
         with pytest.raises(ValueError, match="already used.*new name"):
             insert()
-    with pytest.raises(NotImplementedError, match="LFPArtifactParams.*new"):
+    with pytest.raises(ValueError, match="LFPArtifactParams.*new"):
         tables.artifact_params.update1(changed)
     stored = tables.artifact_params & "lfp_artifact_params_name='artifact once'"
     assert stored.fetch1() == row

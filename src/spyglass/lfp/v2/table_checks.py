@@ -118,7 +118,7 @@ class FixedRowsMixin:
 
     def update1(self, row) -> None:
         """Refuse to change a stored row, which existing results depend on."""
-        raise NotImplementedError(
+        raise ValueError(
             f"{type(self).__name__} rows cannot be changed. Insert the new "
             f"values under a new name instead of {row}"
         )

@@ -1245,12 +1245,8 @@ def _duration(times: np.ndarray) -> float:
     times : np.ndarray, shape (n, 2)
         Intervals in any order, which may overlap.
     """
-    times = np.asarray(times, dtype=float).reshape(-1, 2)
-    starts, stops = times[np.argsort(times[:, 0])].T
-    reached = np.maximum.accumulate(np.r_[-np.inf, stops])
-    return float(
-        np.sum(np.maximum(stops - np.maximum(starts, reached[:-1]), 0))
-    )
+    merged = Interval(np.asarray(times), warn=False).union([])
+    return float(np.sum(np.diff(merged.times)))
 
 
 def _overlaps(times: np.ndarray, others: np.ndarray) -> np.ndarray:

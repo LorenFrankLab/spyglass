@@ -635,7 +635,7 @@ def test_params(tables):
     tables.band_params.insert1(row)
     with pytest.raises(ValueError, match="already used"):
         tables.band_params.insert1((*row[:5], 500, 0.5), skip_duplicates=True)
-    with pytest.raises(NotImplementedError, match="LFPBandParams.*new name"):
+    with pytest.raises(ValueError, match="LFPBandParams.*new name"):
         tables.band_params.update1({"lfp_band_params_name": "band once"})
 
 

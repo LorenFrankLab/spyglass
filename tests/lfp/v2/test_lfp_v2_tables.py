@@ -147,7 +147,7 @@ def test_params_name_is_used_once(tables):
             insert()
     with pytest.raises(ValueError, match="already used"):
         tables.params.insert([_params("twice"), _params("Twice", pass_hz=1)])
-    with pytest.raises(NotImplementedError, match="new name"):
+    with pytest.raises(ValueError, match="new name"):
         tables.params.update1(changed)
     assert stored.fetch1() == row
     assert not tables.params & {"lfp_params_name": "twice"}
