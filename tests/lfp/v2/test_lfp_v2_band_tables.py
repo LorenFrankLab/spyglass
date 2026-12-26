@@ -460,6 +460,11 @@ def test_group_can_be_repeated(tables, group_args):
         ([2, 5], [9, 9], r"dictionary of electrode to reference.*\[9, 9\]"),
         ([2, 5], [], "dictionary of electrode to reference"),
         ([2], 9, "dictionary of electrode to reference"),
+        ([2], {2: [9]}, r"dictionary of electrode.*such as.*\{2: \[9\]\}"),
+        ([2, 5], {(2, 5): 9}, "dictionary of electrode to reference"),
+        (5, None, "electrodes must be a list of .*such as.*not 5"),
+        ("25", None, "electrodes must be a list of .*not '25'"),
+        ([2.5], None, "electrodes must be a list of"),
     ],
 )
 def test_bad_groups(tables, group_args, electrodes, references, message):
@@ -468,6 +473,13 @@ def test_bad_groups(tables, group_args, electrodes, references, message):
             *group_args, "bad", electrodes, references
         )
     assert not tables.band_group & {"lfp_band_electrode_group_name": "bad"}
+
+
+def test_name_that_is_too_long(tables, group_args):
+    create = tables.band_group.create_group
+    create(*group_args, "x" * 64, [2])
+    with pytest.raises(ValueError, match="65 characters.*at most 64"):
+        create(*group_args, "x" * 65, [2])
 
 
 def test_group_needs_a_session_and_an_lfp_group(tables, group_args):

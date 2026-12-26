@@ -337,6 +337,9 @@ GOOD = dict(
         (dict(band="out of reach"), "Cannot reach 700"),
         (dict(electrodes=[2, 11]), r"\[11\] are not in the LFP electrode"),
         (dict(electrodes=[]), "no electrodes were given"),
+        (dict(electrodes=5), "Band electrodes: electrodes must be a list"),
+        (dict(electrodes="ca1"), "Band electrodes: electrodes must be a list"),
+        (dict(references={2: [9]}), "dictionary of electrode to reference"),
         (dict(references={2: 99}), r"\[99\] are not in the LFP electrode"),
         (dict(references={2: 2}), "their own reference"),
         (dict(references={9: 2}), "references has electrodes"),
@@ -661,6 +664,8 @@ def test_choice_of_the_band_electrode_group(pipeline, tables, session):
     assert choose([2], name="mine") == ("mine", True, {2: None})
     (problem,) = choose([2], name="by hand")
     assert "already used" in problem and "new name" in problem
+    (problem,) = choose([2], name="x" * 65)
+    assert "65 characters" in problem and "at most 64" in problem
     (problem,) = choose(name="typo")
     assert "no band electrode group 'typo'" in problem
     assert "'by hand'" in problem

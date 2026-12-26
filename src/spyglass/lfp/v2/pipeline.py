@@ -71,6 +71,7 @@ from spyglass.lfp.v2.lfp_band import (
     LFPBandSelection,
     LFPBandV2,
     band_edges,
+    check_group_name,
     check_same_references,
     check_target_has_lfp,
     fetch_artifact_times,
@@ -617,6 +618,8 @@ def _choose_band_group(
         # A group that someone else named is as good as a new one.
         if name not in stored:
             name = next((n for n in stored if stored[n] == wanted), name)
+    else:
+        problems.attempt(stage, check_group_name, name)
     return name, wanted, name not in stored
 
 

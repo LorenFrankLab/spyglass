@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from operator import index
 from uuid import uuid4
 
 import datajoint as dj
@@ -115,8 +116,8 @@ class LFPBandElectrodeGroup(SpyglassMixin, dj.Manual):
         ValueError
             If the session or the LFP electrode group does not exist, if an
             electrode or reference is not in that group, if a reference is
-            marked as bad or subtracted from itself, or if the name is already
-            used for other electrodes or references.
+            marked as bad or subtracted from itself, or if the name is too long
+            or already used for other electrodes or references.
         """
         key = {
             "nwb_file_name": nwb_file_name,
@@ -126,6 +127,7 @@ class LFPBandElectrodeGroup(SpyglassMixin, dj.Manual):
         key = use_stored_names(cls(), key)
         with naming_row(cls.__name__, key):
             check_session(nwb_file_name)
+            check_group_name(lfp_band_electrode_group_name)
             wanted = pair_references(electrodes, references)
             bad = check_band_electrodes(key, wanted)
             if cls() & key:
@@ -195,33 +197,47 @@ def pair_references(
     Raises
     ------
     ValueError
-        If there are no electrodes, or if ``references`` is not a mapping or
-        names an electrode that is not in ``electrodes``.
+        If there are no electrodes, if either argument is not as described, or
+        if ``references`` names an electrode that is not in ``electrodes``.
     """
-    electrodes = sorted({int(e) for e in electrodes})
+    try:
+        electrodes = sorted({index(e) for e in electrodes})
+    except TypeError as err:
+        raise ValueError(
+            "electrodes must be a list of electrode numbers, such as "
+            f"[12, 13], not {electrodes!r}"
+        ) from err
     if not electrodes:
         raise ValueError(
             "no electrodes were given. List at least one electrode of the LFP "
             "electrode group"
         )
-    if references is None:
-        references = {}
-    if not isinstance(references, Mapping):
+    try:
+        references = {
+            index(e): None if r is None else index(r)
+            for e, r in ({} if references is None else references).items()
+        }
+    except (AttributeError, TypeError) as err:
         raise ValueError(
             "references must be a dictionary of electrode to reference, such "
             f"as {{12: 40, 13: 40}}, not {references!r}"
-        )
-    references = {int(e): r for e, r in references.items()}
+        ) from err
     if unused := sorted(set(references) - set(electrodes)):
         raise ValueError(
             f"references has electrodes {unused}, which are not in electrodes "
             f"{electrodes}. Add them to electrodes or leave them out of "
             "references"
         )
-    return {
-        e: None if references.get(e) is None else int(references[e])
-        for e in electrodes
-    }
+    return {e: references.get(e) for e in electrodes}
+
+
+def check_group_name(name: str) -> None:
+    """Raise if a name does not fit in ``LFPBandElectrodeGroup``."""
+    if len(name) > 64:
+        raise ValueError(
+            f"the band electrode group name '{name}' has {len(name)} "
+            "characters. Choose a name of at most 64"
+        )
 
 
 def check_band_electrodes(
