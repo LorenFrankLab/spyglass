@@ -223,6 +223,7 @@ def test_example_in_the_docstring(pipeline, session, capsys, monkeypatch):
     """It runs as written, with no other imports."""
     import matplotlib.pyplot as plt
 
+    plt.close("all")
     monkeypatch.setattr(plt, "show", lambda *args, **kwargs: None)
     names = {"nwb_file_name": session.name}
     for example in doctest.DocTestParser().get_examples(pipeline.__doc__):

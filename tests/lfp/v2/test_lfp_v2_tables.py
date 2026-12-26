@@ -358,10 +358,8 @@ def test_known_signal(tables, session, make_key, populate):
     assert stored["pipeline"] == "lfp_v2"
 
 
-def test_stored_series(session, make_key, populate):
+def test_stored_series(tables, session, make_key, populate):
     """The file says what it holds, so it can be read without the database."""
-    from spyglass import __version__
-
     row = populate(make_key(session, "series", [7]))
     try:
         series = row.fetch_nwb()[0]["lfp"]
@@ -373,7 +371,7 @@ def test_stored_series(session, make_key, populate):
         )
         for text in ("400.0 Hz", "500.0 Hz", "taps", "repeated", "every 30"):
             assert text in series.filtering
-        assert ".".join(__version__.split(".")[:3]) in series.description
+        assert tables.lfp()._spyglass_version in series.description
         assert DEFAULT in series.description
     finally:
         row.close_nwb()
