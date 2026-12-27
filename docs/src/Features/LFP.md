@@ -198,6 +198,7 @@ marked time. Ripples were detected without a limit on running speed.
 | Parameters                                   | Median animal | Range      |
 | -------------------------------------------- | ------------- | ---------- |
 | `mad_default`                                | 3%            | 0 to 21%   |
+| The same, with 15% of the electrodes         | 6%            | 0 to 48%   |
 | The same, with 10% of the electrodes (as v1) | 9%            | 0.3 to 66% |
 | `difference_default`                         | 34%           | 3 to 86%   |
 
@@ -208,9 +209,10 @@ electrodes in the dentate gyrus, 10% of the electrodes removed every dentate
 spike, and 25% removed none. `difference_default` also removed every one.
 
 In the animal with 21%, most of the marked events that we looked at seemed to be
-movement artifacts. A higher proportion also misses artifacts that are on fewer
-electrodes. So look at some examples with `LFPBandV2.plot_example` before you
-trust any of them.
+movement artifacts. A higher proportion also misses more artifacts. In one
+recording, every electrode had sharp pulses for 9 s. `mad_default` left part of
+them in, and with them about 17 false ripples; with 15% it was about 6. So look
+at some examples with `LFPBandV2.plot_example` before you trust any of them.
 
 ### Bands
 
