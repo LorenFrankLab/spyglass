@@ -227,8 +227,15 @@ valid stretches shorter than 1 s.
 
 The filters were compared with version 1 on one epoch from each of 14 animals,
 and the artifact detection was run on the same epochs. The tables and
-`run_lfp_v2` have run only on simulated recordings and a short test file. The
-errors under "Edge margins" come from simulated recordings.
+`run_lfp_v2` were run on simulated recordings, a short test file and one real
+recording. The errors under "Edge margins" come from simulated recordings.
+
+### Files on another computer
+
+Each new LFP or band copies a part of the raw file, so the raw file must be on
+your computer to make one. Results that are stored can be read without it. If
+the file of an LFP is missing, it is read from Kachery, DANDI or your shared
+store, if one of them has it.
 
 ### Ripples
 

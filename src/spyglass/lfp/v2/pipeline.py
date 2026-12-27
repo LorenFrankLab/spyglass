@@ -12,7 +12,7 @@ preflight. Only the preflight finds these:
 
 - shipped parameters that are not in the database yet
 - bands without ``artifact_params``, or band settings without bands
-- the name of a band electrode group that does not exist
+- a raw file that is not on this computer, which new LFPs and bands need
 - a target that the recording covers only in part, or bad electrodes in the
   LFP, which are warnings
 
@@ -646,11 +646,15 @@ band_electrode_group_name
         if requested is not None and (
             missing := _describe_missing(target, requested)
         ):
+    raw_path = Nwbfile.get_abs_path(nwb_file_name)
             warnings.append(missing)
     lfp_rate = segment_times = valid_times = None
     stored_lfp = LFPV2 & lfp_key
     if stored_lfp:
-        attempt("LFP", stored_lfp.check_electrodes)
+        try:
+            attempt("LFP", stored_lfp.check_electrodes)
+        except FileNotFoundError as err:
+            problems.append(f"LFP: {err}")
         lfp_rate, segment_times = stored_lfp.fetch1(
             "lfp_sampling_rate", "segment_times"
         )
@@ -660,9 +664,22 @@ band_electrode_group_name
             if len(problems) == n_problems:
                 valid_times = fetch_valid_times(stored_lfp.fetch1())
     elif lfp_row and raw:
-        lfp_rate, segment_times, valid_times = _plan_lfp(
-            problems, nwb_file_name, members or (), lfp_row, raw, requested
-        )
+        try:
+            planned = attempt(
+                "LFP",
+                _plan_lfp,
+                problems,
+                raw_path,
+                members or (),
+                lfp_row,
+                raw,
+                requested,
+            )
+        except FileNotFoundError:
+            # The check of the raw file below says where to put it.
+            planned = None
+        if planned:
+            lfp_rate, segment_times, valid_times = planned
     stages.append(
         StageCheck(
             "LFP",
@@ -733,7 +750,6 @@ band_electrode_group_name
                 )
         stages.append(StageCheck(band, band, bool(stored_band), rate, margin_s))
 
-    raw_path = Nwbfile.get_abs_path(nwb_file_name)
     makes_file = any(s.stage != "Artifacts" and not s.is_stored for s in stages)
     if makes_file and not Path(raw_path).exists():
         problems.append(
@@ -879,7 +895,7 @@ def _choices_of_artifact_params() -> str:
 
 def _plan_lfp(
     problems: _Problems,
-    nwb_file_name: str,
+    raw_path: str,
     electrodes: Iterable[int],
     params: dict,
     raw: dict,
@@ -908,8 +924,7 @@ def _plan_lfp(
         )
         return bounds_to_times(timestamps, grid.sample_bounds), valid_times
 
-    path = Nwbfile.get_abs_path(nwb_file_name)
-    with open_series(path, raw["raw_object_id"]) as series:
+    with open_series(raw_path, raw["raw_object_id"]) as series:
         problems.attempt("LFP", make_source, series, list(electrodes))
         timestamps = get_timestamps(series)
         designed = problems.attempt("LFP", design)

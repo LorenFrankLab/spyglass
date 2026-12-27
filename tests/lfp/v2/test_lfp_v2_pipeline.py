@@ -168,9 +168,10 @@ def test_run_and_repeat(pipeline, tables, session, count_rows):
         first.band("delta")
 
 
-def test_reports_true_rates_and_margins(pipeline, session):
+def test_reports_true_rates_and_margins(pipeline, session, add_target):
     """The same before and after the run."""
-    call = (session.name, "ca1", "quiet", DEFAULT, "none")
+    target = add_target(session.name, "rates", [[52, 58]])
+    call = (session.name, "ca1", target, DEFAULT, "none")
     bands = [*BANDS, "theta at 250"]
     before = pipeline.preflight_lfp_v2(*call, bands)
     pipeline.run_lfp_v2(*call, bands)
@@ -244,10 +245,73 @@ def test_raw_file_that_is_not_on_this_computer(
     ):
         (problem,) = pipeline.preflight_lfp_v2(*changed).problems
         assert "raw file is not on this computer" in problem
+    # Finding artifacts makes no file.
+    assert pipeline.preflight_lfp_v2(*call[:4], "mad_default")
 
 
-def test_preflight_reads_no_signal(pipeline, session, signal_reads):
-    call = (session.name, "good", RAW_TIMES, DEFAULT, "mad_default", BANDS)
+@pytest.fixture
+def move_away():
+    """Take a file off the disk until the test ends, or it is put back."""
+    from pathlib import Path
+
+    moved = {}
+
+    def put_back():
+        for path in list(moved):
+            moved.pop(path).rename(path)
+
+    def move(path):
+        moved[path] = Path(path).rename(f"{path}.moved")
+        return put_back
+
+    yield move
+    put_back()
+
+
+def test_raw_file_that_is_nowhere(
+    pipeline, common, session, add_target, move_away
+):
+    target = add_target(session.name, "no raw", [[62, 65]])
+    path = common.Nwbfile.get_abs_path(session.name)
+    move_away(path)
+    report = pipeline.preflight_lfp_v2(
+        session.name, "ca1", target, bands="delta", artifact_params="none"
+    )
+    missing_band, missing_file = report.problems
+    assert "no parameters named 'delta'" in missing_band
+    assert "raw file is not on this computer" in missing_file
+    assert path in missing_file
+
+
+def test_stored_lfp_whose_file_is_nowhere(
+    pipeline, common, session, add_target, move_away
+):
+    target = add_target(session.name, "no lfp file", [[62, 65]])
+    run = pipeline.run_lfp_v2(session.name, "good", target)
+    name = run.lfp().fetch1("analysis_file_name")
+    move_away(common.AnalysisNwbfile.get_abs_path(name, from_schema=True))
+    (problem,) = pipeline.preflight_lfp_v2(
+        session.name, "good", target
+    ).problems
+    assert problem.startswith("LFP: ") and name in problem
+
+
+def test_linked_raw_file_that_comes_back(
+    pipeline, common, session, add_target, move_away
+):
+    """The file in ``Nwbfile`` links to the original, which holds the data."""
+    target = add_target(session.name, "no original", [[62, 65]])
+    path = common.Nwbfile.get_abs_path(session.name)
+    put_back = move_away(path.replace("_.nwb", ".nwb"))
+    (problem,) = pipeline.preflight_lfp_v2(session.name, "ca1", target).problems
+    assert path in problem and "linked file" in problem
+    put_back()
+    assert pipeline.preflight_lfp_v2(session.name, "ca1", target)
+
+
+def test_preflight_reads_no_signal(pipeline, session, signal_reads, add_target):
+    target = add_target(session.name, "unread", [[51, 79]])
+    call = (session.name, "good", target, DEFAULT, "mad_default", BANDS)
     report = pipeline.preflight_lfp_v2(*call)
     assert report and not report.stages[0].is_stored
     assert signal_reads == []

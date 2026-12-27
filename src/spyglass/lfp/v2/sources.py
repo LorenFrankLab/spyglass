@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import pynwb
@@ -207,13 +208,38 @@ def open_series(
     ------
     pynwb.ecephys.ElectricalSeries
         Its data can be read inside the block.
+
+    Raises
+    ------
+    ValueError
+        If the file does not hold the series.
+    FileNotFoundError
+        If the file is not on disk and no shared source has it.
     """
+    # Not from the shared cache, which keeps a file that was replaced since.
+    if Path(path).exists():
+        with pynwb.NWBHDF5IO(path, "r", load_namespaces=True) as io:
+            yield _get_series(io.read(), path, object_id)
+        return
     nwbfile = get_nwb_file(path)
     _acquire_nwb_file(path)
     try:
-        yield nwbfile.objects[object_id]
+        yield _get_series(nwbfile, path, object_id)
     finally:
         _release_nwb_file(path)
+
+
+def _get_series(
+    nwbfile: pynwb.NWBFile, path: str, object_id: str
+) -> pynwb.ecephys.ElectricalSeries:
+    """Return a series of an open file, or raise if it is not there."""
+    if object_id not in nwbfile.objects:
+        raise ValueError(
+            f"{path} does not hold the series with object id {object_id}. If "
+            "it was in a linked file, such as the original of a raw file, put "
+            "that file back"
+        )
+    return nwbfile.objects[object_id]
 
 
 def make_source(

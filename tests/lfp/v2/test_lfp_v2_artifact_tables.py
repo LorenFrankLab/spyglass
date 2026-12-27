@@ -156,6 +156,25 @@ def test_lookup_does_not_read_the_whole_file(
     (tables.lfp & group).check_electrodes()
 
 
+def test_remote_file_stays_open_while_it_is_read(
+    stored_lfp, waves, make_lfp, only_remote, monkeypatch
+):
+    """The cache closes files that nobody holds when memory runs low."""
+    from spyglass.utils import nwb_helper_fn
+
+    cache = nwb_helper_fn.__open_nwb_files
+    merge_id, _ = make_lfp("LFPV2", waves.name, "read", waves.electrodes)
+    found = stored_lfp.fetch_stored_lfp(waves.name, merge_id)
+    only_remote(found.path)
+    with found.open() as (lfp, _, _):
+        monkeypatch.setattr(type(cache), "_free_ram_ok", lambda self: False)
+        cache.make_room()
+        assert len(lfp.read(0, 10)) == 10
+    assert found.path in cache
+    cache.make_room()
+    assert found.path not in cache
+
+
 def test_unknown_lfp(stored_lfp, waves):
     with pytest.raises(ValueError, match="part_name='ImportedLFP'"):
         stored_lfp.fetch_stored_lfp(waves.name, uuid4())
