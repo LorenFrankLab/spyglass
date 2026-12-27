@@ -35,7 +35,9 @@ from spyglass.lfp.v2.time_segments import (
 
 @dataclass(frozen=True)
 class StoredLFP:
-    """What the database says about one LFP. ``open`` reads it without queries.
+    """What the database says about one LFP.
+
+    ``open`` reads it without queries if its files are on this computer.
 
     Parameters
     ----------

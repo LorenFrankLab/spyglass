@@ -10,7 +10,6 @@ The tables in ``lfp``, ``lfp_artifact`` and ``lfp_band`` can also be used one
 by one. Their ``insert_selection`` and ``make`` call the same checks as the
 preflight. Only the preflight finds these:
 
-- shipped parameters that are not in the database yet
 - bands without ``artifact_params``, or band settings without bands
 - a raw file that is not on this computer, which new LFPs and bands need
 - a target that the recording covers only in part, or bad electrodes in the
@@ -313,8 +312,8 @@ class LFPRun:
     lfp_merge_id : UUID
         ``merge_id`` of the LFP in ``LFPOutput``.
     artifact_key : dict or None
-        Primary key of ``LFPArtifactDetection``. None if no artifacts were
-        searched for.
+        Primary key of ``LFPArtifactDetection``. None if ``artifact_params``
+        was not given. The parameters ``none`` have a key too.
     band_keys : dict of str to dict
         Primary key of ``LFPBandV2`` for each band, by the name of its
         parameters.
@@ -646,8 +645,8 @@ band_electrode_group_name
         if requested is not None and (
             missing := _describe_missing(target, requested)
         ):
-    raw_path = Nwbfile.get_abs_path(nwb_file_name)
             warnings.append(missing)
+    raw_path = Nwbfile.get_abs_path(nwb_file_name)
     lfp_rate = segment_times = valid_times = None
     stored_lfp = LFPV2 & lfp_key
     if stored_lfp:

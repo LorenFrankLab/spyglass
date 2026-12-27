@@ -72,8 +72,8 @@ def _transform(
 ) -> np.ndarray:
     """Convert the analytic signal of one electrode and segment at a time.
 
-    The complex values of all electrodes would need three times the memory of
-    their phase.
+    The complex values of all electrodes would need twice the memory of their
+    phase, on top of it.
     """
     out = np.empty(data.shape, dtype=dtype)
     for column in range(data.shape[1]):

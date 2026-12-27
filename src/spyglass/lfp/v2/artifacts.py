@@ -181,6 +181,8 @@ class ArtifactTimes:
     by_electrode : dict of int to np.ndarray, shape (n_artifacts, 2)
         For each electrode, the times when it is above its threshold, whether
         or not others are.
+
+    Both include the removal window on each side.
     """
 
     group: np.ndarray

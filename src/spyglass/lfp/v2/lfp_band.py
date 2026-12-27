@@ -282,9 +282,9 @@ class LFPBandSelection(SpyglassMixin, dj.Manual):
 class LFPBandV2(SpyglassMixin, dj.Computed):
     """LFP filtered to a frequency band, in microvolts.
 
-    The file holds the target interval and a margin on each side of it, so that
-    phase is right up to the edges of the target. It also holds samples that
-    are not valid: near gaps and artifacts, and during artifacts, where a
+    The file holds the target interval and, where the LFP goes on beyond it, a
+    margin on each side, so that phase is right up to the edges of the target.
+    It also holds samples that are not valid: near gaps and artifacts, and during artifacts, where a
     straight line was filtered instead of the data. Read it with
     ``fetch1_dataframe``, which leaves out the margins on each side and marks
     the samples that are not valid as NaN.

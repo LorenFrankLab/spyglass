@@ -605,8 +605,8 @@ theta_key = LFPBandSelection.insert_selection(
 LFPBandV2.populate(theta_key)
 theta_key == run.band_keys["theta_5_11"]
 
-# The tables can do one thing that `run_lfp_v2` cannot: make a band for a
-# shorter interval than its LFP. This stores less, and theta loses no margin at
+# The tables can also make a band for a shorter interval than its LFP, which
+# `run_lfp_v2` cannot. This stores less, and theta loses no margin at
 # the ends of the interval, because the filter sees the LFP on both sides.
 #
 
