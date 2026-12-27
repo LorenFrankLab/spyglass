@@ -76,7 +76,13 @@ class MicrovoltSource:
             columns = self.columns[here]
             first = columns.min()
             values = self.data[start:stop, first : columns.max() + 1]
-            block[:, here] = values[:, columns - first]
+            # Selecting or assigning a list of columns can take longer than
+            # reading the file, so do neither without need.
+            if not np.array_equal(columns - first, np.arange(values.shape[1])):
+                values = np.take(values, columns - first, axis=1)
+            if here[-1] - here[0] == len(here) - 1:
+                here = slice(here[0], here[-1] + 1)
+            block[:, here] = values
         block *= self.gain
         block += self.offset
         if not np.all(np.isfinite(block)):
@@ -173,8 +179,10 @@ class BandSource:
         """Signal minus reference, shape (stop - start, n_electrodes)."""
         lfp = self.lfp.read(start, stop)
         has_reference = self.reference_index >= 0
-        block = lfp[:, self.signal_index]
-        block[:, has_reference] -= lfp[:, self.reference_index[has_reference]]
+        block = np.take(lfp, self.signal_index, axis=1)
+        block[:, has_reference] -= np.take(
+            lfp, self.reference_index[has_reference], axis=1
+        )
         return block
 
 

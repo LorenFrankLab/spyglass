@@ -160,14 +160,13 @@ def filter_and_decimate(
             last = first + (n_out - 1) * step
             read_start = max(first - half, segment[0])
             read_stop = min(last + half + 1, segment[1])
-            block = np.pad(
-                source.read(read_start, read_stop),
-                (
-                    (read_start - (first - half), last + half + 1 - read_stop),
-                    (0, 0),
-                ),
-                mode="edge",
-            )
+            block = source.read(read_start, read_stop)
+            n_before = read_start - (first - half)
+            n_after = last + half + 1 - read_stop
+            if n_before or n_after:
+                block = np.pad(
+                    block, ((n_before, n_after), (0, 0)), mode="edge"
+                )
             out[written : written + n_out] = fir.filter_data_fir(
                 block,
                 coefficients,
