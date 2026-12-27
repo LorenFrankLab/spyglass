@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from uuid import UUID
 
 import datajoint as dj
@@ -22,7 +22,11 @@ from spyglass.common.common_nwbfile import (  # noqa: F401
 )
 from spyglass.common.common_session import Session  # noqa: F401
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup  # noqa: F401
-from spyglass.lfp.v2.filtering import filter_and_decimate, plan_filter
+from spyglass.lfp.v2.filtering import (
+    FilterPlan,
+    filter_and_decimate,
+    plan_filter,
+)
 from spyglass.lfp.v2.plotting import plot_filter_response
 from spyglass.lfp.v2.sources import (
     make_source,
@@ -44,6 +48,8 @@ from spyglass.lfp.v2.table_checks import (
     naming_row,
 )
 from spyglass.lfp.v2.time_segments import (
+    OutputGrid,
+    TimeSegments,
     bounds_to_times,
     check_raw_valid_times,
     find_segments,
@@ -209,22 +215,12 @@ class LFPV2(SpyglassMixin, dj.Computed):
             check_raw_valid_times(timestamps, raw_valid_times)
             segments = find_segments(timestamps)
 
-            lowpass = plan_filter(
-                lowpass_edges(params),
-                segments.sampling_rate,
-                params["target_sampling_rate"],
-            )
+            lowpass = design_lowpass(params, segments.sampling_rate)
 
-            grid = plan_output(
-                timestamps, segments, requested_times, lowpass.decimation
+            grid, valid_times = choose_lfp_times(
+                params, lowpass, timestamps, segments, requested_times
             )
             lfp_times = grid.read_timestamps(timestamps)
-            valid_times = lfp_valid_times(
-                grid,
-                timestamps,
-                lowpass.margin_samples,
-                params["min_segment_s"],
-            )
 
             with self.analysis_table.build(key["nwb_file_name"]) as builder:
                 series = add_empty_series(
@@ -243,24 +239,17 @@ class LFPV2(SpyglassMixin, dj.Computed):
                     source, lowpass.coefficients, grid, out=series.data.dataset
                 )
 
-        return [
-            builder.analysis_file_name,
-            series.object_id,
-            lowpass.output_rate,
-            valid_times,
-            bounds_to_times(lfp_times, grid.output_bounds),
-            requested_times,
-        ]
+        row = {
+            "analysis_file_name": builder.analysis_file_name,
+            "lfp_object_id": series.object_id,
+            "lfp_sampling_rate": lowpass.output_rate,
+            "segment_times": bounds_to_times(lfp_times, grid.output_bounds),
+            "requested_times": requested_times,
+        }
+        return [valid_times, row]
 
     def make_insert(
-        self,
-        key: dict,
-        analysis_file_name: str,
-        lfp_object_id: str,
-        lfp_sampling_rate: float,
-        valid_times: np.ndarray,
-        segment_times: np.ndarray,
-        requested_times: np.ndarray,
+        self, key: dict, valid_times: np.ndarray, row: dict
     ) -> None:
         """Insert the valid times, the row and its entry in ``LFPOutput``."""
         from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
@@ -268,17 +257,7 @@ class LFPV2(SpyglassMixin, dj.Computed):
         interval_key = insert_valid_times(
             key["nwb_file_name"], "lfp_v2", valid_times
         )
-        self.insert1(
-            {
-                **key,
-                **interval_key,
-                "analysis_file_name": analysis_file_name,
-                "lfp_object_id": lfp_object_id,
-                "lfp_sampling_rate": lfp_sampling_rate,
-                "segment_times": segment_times,
-                "requested_times": requested_times,
-            }
-        )
+        self.insert1({**key, **interval_key, **row})
         # LFPV1 rows on the same group and interval also match this key.
         LFPOutput.insert1(key, part_name="LFPV2")
 
@@ -297,19 +276,13 @@ class LFPV2(SpyglassMixin, dj.Computed):
         try:
             row = self.fetch_nwb()[0]
             series = row["lfp"]
-            lfp = pd.DataFrame(
-                series.data[:],
-                index=pd.Index(series.timestamps[:], name="time"),
-                columns=pd.Index(
-                    series_electrode_ids(series), name="electrode_id"
-                ),
-            )
+            lfp, times = series.data[:], series.timestamps[:]
+            electrode_ids = series_electrode_ids(series)
         finally:
             self.close_nwb()
-        lfp.attrs["unit"] = "uV"
-        # A list: pandas cannot compare arrays in attrs when it joins frames.
-        lfp.attrs["valid_times"] = fetch_valid_times(row).tolist()
-        return lfp
+        return electrode_frame(
+            lfp, times, electrode_ids, "uV", fetch_valid_times(row)
+        )
 
     def check_electrodes(self) -> None:
         """Raise if an electrode group changed after its LFP was made."""
@@ -343,6 +316,50 @@ class LFPV2(SpyglassMixin, dj.Computed):
 def lowpass_edges(params: Mapping) -> list[float]:
     """Frequencies of a row of ``LFPParams``, as ``design_filter`` needs."""
     return [params[column] for column in _EDGE_COLUMNS]
+
+
+def design_lowpass(params: Mapping, sampling_rate: float) -> FilterPlan:
+    """Design the filter of a row of ``LFPParams`` for raw data at a rate."""
+    return plan_filter(
+        lowpass_edges(params), sampling_rate, params["target_sampling_rate"]
+    )
+
+
+def choose_lfp_times(
+    params: Mapping,
+    lowpass: FilterPlan,
+    timestamps,
+    segments: TimeSegments,
+    requested_times: np.ndarray,
+) -> tuple[OutputGrid, np.ndarray]:
+    """Choose the samples of an LFP, and find which of them are valid.
+
+    Parameters
+    ----------
+    params : mapping
+        Row of ``LFPParams``.
+    lowpass : FilterPlan
+        From ``design_lowpass``.
+    timestamps : array-like, shape (n_time,)
+        Sample times of the raw data in seconds. May be on disk.
+    segments : TimeSegments
+        Segments of ``timestamps``.
+    requested_times : np.ndarray, shape (n_intervals, 2)
+        In seconds.
+
+    Returns
+    -------
+    grid : OutputGrid
+        Raw samples to keep.
+    valid_times : np.ndarray, shape (n_valid, 2)
+        In seconds.
+    """
+    grid = plan_output(
+        timestamps, segments, requested_times, lowpass.decimation
+    )
+    return grid, lfp_valid_times(
+        grid, timestamps, lowpass.margin_samples, params["min_segment_s"]
+    )
 
 
 def _fetch_inputs(key: dict) -> list:
@@ -505,3 +522,40 @@ def add_empty_series(
     ).add(pynwb.ecephys.LFP(electrical_series=series))
     io.write(nwbfile)
     return series
+
+
+def electrode_frame(
+    values: np.ndarray,
+    times: np.ndarray,
+    electrode_ids: Sequence[int],
+    unit: str,
+    valid_times: np.ndarray,
+) -> pd.DataFrame:
+    """Label a signal with its times, electrodes, unit and valid times.
+
+    Parameters
+    ----------
+    values : np.ndarray, shape (n_time, n_electrodes)
+        In ``unit``.
+    times : np.ndarray, shape (n_time,)
+        In seconds.
+    electrode_ids : sequence of int
+        Electrode of each column.
+    unit : str
+        Stored as ``attrs["unit"]``.
+    valid_times : np.ndarray, shape (n_valid, 2)
+        In seconds. Stored as ``attrs["valid_times"]``.
+
+    Returns
+    -------
+    pd.DataFrame, shape (n_time, n_electrodes)
+    """
+    frame = pd.DataFrame(
+        values,
+        index=pd.Index(times, name="time"),
+        columns=pd.Index(electrode_ids, name="electrode_id"),
+    )
+    frame.attrs["unit"] = unit
+    # A list: pandas cannot compare arrays in attrs when it joins frames.
+    frame.attrs["valid_times"] = np.asarray(valid_times).tolist()
+    return frame

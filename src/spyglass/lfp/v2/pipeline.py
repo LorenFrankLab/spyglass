@@ -8,12 +8,13 @@
 
 The tables in ``lfp``, ``lfp_artifact`` and ``lfp_band`` can also be used one
 by one. Their ``insert_selection`` and ``make`` call the same checks as the
-preflight. Only a few checks are the preflight's own, because they are about the
-arguments of a run:
+preflight. Only the preflight finds these:
 
 - shipped parameters that are not in the database yet
 - bands without ``artifact_params``, or band settings without bands
 - the name of a band electrode group that does not exist
+- a target that the recording covers only in part, or bad electrodes in the
+  LFP, which are warnings
 
 Examples
 --------
@@ -75,15 +76,16 @@ from spyglass.common.common_region import BrainRegion
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
 from spyglass.lfp.lfp_merge import LFPOutput
 from spyglass.lfp.v2.artifacts import band_artifact_bounds
-from spyglass.lfp.v2.filtering import FilterPlan, plan_filter
+from spyglass.lfp.v2.filtering import FilterPlan
 from spyglass.lfp.v2.lfp import (
     LFPV2,
     LFPParams,
     LFPSelection,
     check_no_leftover_entry,
+    choose_lfp_times,
+    design_lowpass,
     fetch_raw,
     limit_to_raw,
-    lowpass_edges,
 )
 from spyglass.lfp.v2.lfp_artifact import (
     LFPArtifactDetection,
@@ -95,11 +97,10 @@ from spyglass.lfp.v2.lfp_band import (
     LFPBandParams,
     LFPBandSelection,
     LFPBandV2,
-    band_edges,
     band_electrode_problems,
     check_group_name,
     check_same_references,
-    check_target_has_lfp,
+    design_bandpass,
     fetch_artifact_times,
     pair_references,
 )
@@ -119,12 +120,10 @@ from spyglass.lfp.v2.time_segments import (
     check_raw_valid_times,
     evenly_spaced_segments,
     get_timestamps,
-    plan_output,
     segments_from_valid_times,
 )
 from spyglass.lfp.v2.valid_times import (
     band_valid_times,
-    lfp_valid_times,
     samples_in_intervals,
 )
 from spyglass.utils import logger
@@ -331,12 +330,12 @@ class LFPRun:
 
     lfp_key: dict
     lfp_merge_id: UUID
-    artifact_key: dict | None = None
-    band_keys: dict[str, dict] = field(default_factory=dict)
-    computed: frozenset[str] = frozenset()
-    references: dict[int, int | None] = field(default_factory=dict)
-    made_band_electrode_group: bool = False
-    warnings: list[str] = field(default_factory=list)
+    artifact_key: dict | None
+    band_keys: dict[str, dict]
+    computed: frozenset[str]
+    references: dict[int, int | None]
+    made_band_electrode_group: bool
+    warnings: list[str]
 
     def lfp(self) -> LFPV2:
         """Return ``LFPV2`` restricted to the LFP of this run."""
@@ -650,14 +649,14 @@ band_electrode_group_name
     stored_lfp = LFPV2 & lfp_key
     if stored_lfp:
         attempt("LFP", stored_lfp.check_electrodes)
-        n_problems = len(problems)
-        if requested is not None:
-            attempt("LFP", stored_lfp.check_times, requested)
         lfp_rate, segment_times = stored_lfp.fetch1(
             "lfp_sampling_rate", "segment_times"
         )
-        if len(problems) == n_problems:
-            valid_times = fetch_valid_times(stored_lfp.fetch1())
+        if requested is not None:
+            n_problems = len(problems)
+            attempt("LFP", stored_lfp.check_times, requested)
+            if len(problems) == n_problems:
+                valid_times = fetch_valid_times(stored_lfp.fetch1())
     elif lfp_row and raw:
         lfp_rate, segment_times, valid_times = _plan_lfp(
             problems, nwb_file_name, members or (), lfp_row, raw, requested
@@ -701,7 +700,6 @@ band_electrode_group_name
         removed_times = fetch_artifact_times(artifact_key).removed_with(
             wanted.values()
         )
-    has_times = requested is not None and valid_times is not None
     for band, row in band_rows.items():
         if not (row and lfp_rate):
             continue
@@ -713,25 +711,19 @@ band_electrode_group_name
             rate, margin_s = stored_band.fetch1(
                 "lfp_band_sampling_rate", "edge_margin_s"
             )
-            if has_times:
+            if valid_times is not None:
                 attempt(
                     band, stored_band.check_times, target.times, valid_times
                 )
-        elif bandpass := attempt(
-            band,
-            plan_filter,
-            band_edges(row),
-            lfp_rate,
-            row["target_sampling_rate"],
-        ):
+        elif bandpass := attempt(band, design_bandpass, row, lfp_rate):
             rate, margin_s = bandpass.output_rate, bandpass.margin_s
-            if has_times:
+            if valid_times is not None:
                 attempt(
                     band,
                     _check_band_times,
                     row,
                     bandpass.margin_samples,
-                    target,
+                    target.times,
                     removed_times,
                     lfp_rate,
                     segment_times,
@@ -898,18 +890,11 @@ def _plan_lfp(
     def design() -> tuple[TimeSegments, FilterPlan]:
         check_raw_valid_times(timestamps, raw["valid_times"])
         segments = segments_from_valid_times(timestamps, raw["valid_times"])
-        return segments, plan_filter(
-            lowpass_edges(params),
-            segments.sampling_rate,
-            params["target_sampling_rate"],
-        )
+        return segments, design_lowpass(params, segments.sampling_rate)
 
     def choose_times() -> tuple[np.ndarray, np.ndarray]:
-        grid = plan_output(
-            timestamps, segments, requested_times, lowpass.decimation
-        )
-        valid_times = lfp_valid_times(
-            grid, timestamps, lowpass.margin_samples, params["min_segment_s"]
+        grid, valid_times = choose_lfp_times(
+            params, lowpass, timestamps, segments, requested_times
         )
         return bounds_to_times(timestamps, grid.sample_bounds), valid_times
 
@@ -930,7 +915,7 @@ def _plan_lfp(
 def _check_band_times(
     params: dict,
     margin_samples: int,
-    target: Interval,
+    target_times: np.ndarray,
     removed_times: np.ndarray,
     lfp_rate: float,
     segment_times: np.ndarray,
@@ -940,12 +925,11 @@ def _check_band_times(
 
     ``removed_times`` is empty if artifacts were not searched for yet.
     """
-    check_target_has_lfp(target, valid_times)
     timestamps, segments = evenly_spaced_segments(segment_times, lfp_rate)
     band_valid_times(
         timestamps,
         segments,
-        target.times,
+        target_times,
         valid_times,
         band_artifact_bounds(removed_times, timestamps, segments),
         margin_samples,

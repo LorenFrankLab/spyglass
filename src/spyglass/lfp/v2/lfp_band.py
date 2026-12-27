@@ -21,8 +21,16 @@ from spyglass.lfp.v2.analytic import (
     signal_power,
 )
 from spyglass.lfp.v2.artifacts import ArtifactTimes, band_artifact_bounds
-from spyglass.lfp.v2.filtering import filter_and_decimate, plan_filter
-from spyglass.lfp.v2.lfp import add_empty_series, describe_times
+from spyglass.lfp.v2.filtering import (
+    FilterPlan,
+    filter_and_decimate,
+    plan_filter,
+)
+from spyglass.lfp.v2.lfp import (
+    add_empty_series,
+    describe_times,
+    electrode_frame,
+)
 from spyglass.lfp.v2.lfp_artifact import LFPArtifactDetection
 from spyglass.lfp.v2.plotting import plot_band_window, plot_filter_response
 from spyglass.lfp.v2.sources import make_band_source, series_electrode_ids
@@ -334,11 +342,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             naming_row("LFPBandSelection", key),
             stored_lfp.open() as (lfp, timestamps, segments),
         ):
-            bandpass = plan_filter(
-                band_edges(params),
-                segments.sampling_rate,
-                params["target_sampling_rate"],
-            )
+            bandpass = design_bandpass(params, segments.sampling_rate)
             margin, decimation = bandpass.margin_samples, bandpass.decimation
 
             artifact_bounds = band_artifact_bounds(
@@ -402,43 +406,24 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
                     source, bandpass.coefficients, grid, out=series.data.dataset
                 )
 
-        return [
-            builder.analysis_file_name,
-            series.object_id,
-            bandpass.output_rate,
-            bandpass.margin_s,
-            valid_times,
-            bounds_to_times(band_times, grid.output_bounds),
-            target_times,
-        ]
+        row = {
+            "analysis_file_name": builder.analysis_file_name,
+            "lfp_band_object_id": series.object_id,
+            "lfp_band_sampling_rate": bandpass.output_rate,
+            "edge_margin_s": bandpass.margin_s,
+            "segment_times": bounds_to_times(band_times, grid.output_bounds),
+            "target_times": target_times,
+        }
+        return [valid_times, row]
 
     def make_insert(
-        self,
-        key: dict,
-        analysis_file_name: str,
-        lfp_band_object_id: str,
-        lfp_band_sampling_rate: float,
-        edge_margin_s: float,
-        valid_times: np.ndarray,
-        segment_times: np.ndarray,
-        target_times: np.ndarray,
+        self, key: dict, valid_times: np.ndarray, row: dict
     ) -> None:
         """Insert the valid times and the row."""
         interval_key = insert_valid_times(
             key["nwb_file_name"], "lfp_v2_band", valid_times
         )
-        self.insert1(
-            {
-                **key,
-                **interval_key,
-                "analysis_file_name": analysis_file_name,
-                "lfp_band_object_id": lfp_band_object_id,
-                "lfp_band_sampling_rate": lfp_band_sampling_rate,
-                "edge_margin_s": edge_margin_s,
-                "segment_times": segment_times,
-                "target_times": target_times,
-            }
-        )
+        self.insert1({**key, **interval_key, **row})
 
     def fetch1_dataframe(self, include_invalid: bool = False) -> pd.DataFrame:
         """Fetch the band of one row in microvolts, in the target interval.
@@ -676,24 +661,21 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
 
         valid_times = fetch_valid_times(row)
         values = compute(band, times_to_bounds(times, row["segment_times"]))
-        if not include_invalid:
-            values[~samples_in_intervals(times, valid_times)] = np.nan
         in_target = samples_in_intervals(times, row["target_times"])
-        frame = pd.DataFrame(
-            values[in_target],
-            index=pd.Index(times[in_target], name="time"),
-            columns=pd.Index(electrode_ids, name="electrode_id"),
-        )
         if not include_invalid:
-            n_nan = int(frame.isna().any(axis=1).sum())
+            is_valid = samples_in_intervals(times, valid_times)
+            values[~is_valid] = np.nan
             self._info_msg(
-                f"{n_nan} of {len(frame)} samples are NaN because they are "
-                "outside the valid times"
+                f"{np.sum(~is_valid[in_target])} of {np.sum(in_target)} "
+                "samples are NaN because they are outside the valid times"
             )
-        frame.attrs["unit"] = unit
-        # A list: pandas cannot compare arrays in attrs when it joins frames.
-        frame.attrs["valid_times"] = np.asarray(valid_times).tolist()
-        return frame
+        return electrode_frame(
+            values[in_target],
+            times[in_target],
+            electrode_ids,
+            unit,
+            valid_times,
+        )
 
 
 def pair_references(
@@ -830,6 +812,13 @@ def check_same_references(
 def band_edges(params: Mapping) -> list[float]:
     """Frequencies of a row of ``LFPBandParams``, as ``design_filter`` needs."""
     return [params[column] for column in _EDGE_COLUMNS]
+
+
+def design_bandpass(params: Mapping, sampling_rate: float) -> FilterPlan:
+    """Design the filter of a row of ``LFPBandParams`` for an LFP at a rate."""
+    return plan_filter(
+        band_edges(params), sampling_rate, params["target_sampling_rate"]
+    )
 
 
 def _fetch_inputs(key: dict) -> list:
