@@ -157,6 +157,14 @@ def test_windows_are_in_milliseconds(detect, rate):
     assert (stop - start) / rate == pytest.approx(0.015, abs=1.1 / rate)
 
 
+@pytest.mark.parametrize("rate", [1000.0, 2000.0])
+def test_local_window_is_in_milliseconds(detect, rate):
+    """A ramp needs 25 ms to pass 1000 uV, more than half of the window."""
+    ms = np.arange(6000) * 1000 / rate
+    x = np.clip(ms - 1500, 0, 30)[:, None] * 40.0  # 40 uV per ms
+    assert len(detect(x, "difference", DIFFERENCE, rate=rate).group) == 1
+
+
 def test_mad_matches_v1(detect, common, lfp):
     from spyglass.lfp.v1.lfp_artifact_MAD_detection import mad_artifact_detector
 
@@ -195,18 +203,21 @@ def test_difference_matches_v1(detect, lfp):
 def test_difference_needs_both_conditions(detect):
     """A slow drift is large but not fast; a small step is fast, not large."""
     x = np.zeros((4000, 1))
-    x[:, 0] = np.clip(np.arange(4000) - 1000, 0, 100) * 20.0  # 20 uV per ms
-    assert detect(x, "difference", DIFFERENCE).group == []
+    x[:, 0] = np.clip(np.arange(4000) - 1000, 0, 100) * 30.0  # 30 uV per ms
+    drift = detect(x, "difference", DIFFERENCE)
     x[:, 0] = np.where(np.arange(4000) < 2000, 0, 900)
-    assert detect(x, "difference", DIFFERENCE).group == []
+    step = detect(x, "difference", DIFFERENCE)
+    for found in (drift, step):
+        assert found.group == found.by_electrode[0] == []
     x[:, 0] = np.where(np.arange(4000) < 2000, 0, 1100)
     assert len(detect(x, "difference", DIFFERENCE).group) == 1
 
 
 def test_constant_electrode(detect):
-    """An electrode without spread is no artifact and does not divide by 0."""
+    """Without spread to compare with, the threshold is in microvolts."""
     x = _noise(1000, 2)
     x[:, 1] = 7.0
+    x[100, 1] += 3
     assert detect(x, "mad", MAD).by_electrode[1] == []
 
 

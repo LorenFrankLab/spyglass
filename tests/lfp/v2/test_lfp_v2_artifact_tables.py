@@ -414,8 +414,9 @@ def test_nothing_left(tables, waves, make_lfp, monkeypatch):
 
     # The master and its interval are already inserted when this fails.
     monkeypatch.setattr(tables.artifacts.Electrode, "insert", refuse)
+    tables.artifact_params.insert1(_mad("mad refused"))
     key = tables.artifact_selection.insert_selection(
-        {**key, "lfp_artifact_params_name": "artifact once"}
+        {**key, "lfp_artifact_params_name": "mad refused"}
     )
     with pytest.raises(RuntimeError, match="no electrodes"):
         tables.artifacts.populate(key)
