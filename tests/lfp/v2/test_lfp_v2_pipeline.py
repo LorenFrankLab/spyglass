@@ -1205,6 +1205,22 @@ def test_duration_and_overlap(pipeline):
 
 
 @pytest.mark.parametrize(
+    "counts, text",
+    [
+        ({9: 1}, "9 (1)"),
+        ({1: 2, 4: 7, 5: 2}, "4 (7), 1 (2), 5 (2)"),
+        (
+            {e: e for e in range(1, 108)},
+            "107 (107), 106 (106), 105 (105), 104 (104), 103 (103) and 102 "
+            "others",
+        ),
+    ],
+)
+def test_electrodes_with_most_artifacts_come_first(pipeline, counts, text):
+    assert pipeline._counts(counts) == text
+
+
+@pytest.mark.parametrize(
     "electrodes, text",
     [
         ([3], "3"),

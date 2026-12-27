@@ -133,6 +133,9 @@ from spyglass.utils import logger
 # the smallest that the summary can show.
 _NOTICEABLE_SHARE = 0.001
 
+# Electrodes named in a message about artifacts.
+_MAX_COUNTS = 5
+
 
 def initialize_lfp_v2_defaults() -> None:
     """Insert the shipped parameters. Safe to repeat.
@@ -1260,8 +1263,12 @@ def _band_electrodes_line(
 
 
 def _counts(by_electrode: Mapping[int, int]) -> str:
-    """List electrodes, each with its number of artifacts: ``9 (1), 12 (3)``."""
-    return ", ".join(f"{e} ({n})" for e, n in by_electrode.items())
+    """List the electrodes with most artifacts: ``12 (3), 9 (1)``."""
+    most = sorted(by_electrode.items(), key=lambda item: -item[1])[:_MAX_COUNTS]
+    others = len(by_electrode) - len(most)
+    return ", ".join(f"{e} ({n})" for e, n in most) + (
+        f" and {others} others" if others else ""
+    )
 
 
 def _ranges(electrodes: Iterable[int]) -> str:
