@@ -4,6 +4,7 @@ The made-up recordings hold one sinusoid per electrode, stored as int16 counts
 of 0.195 uV with a 40 uV offset, so the right LFP is known without filtering.
 """
 
+import ast
 import re
 import subprocess
 import sys
@@ -605,8 +606,7 @@ def test_leftover_merge_entry_is_named(
             tables.lfp.populate(key)
     assert command in str(error.value)
 
-    with dj.config(safemode=False):
-        exec(command, {"LFPOutput": lfp.LFPOutput})
+    (lfp.LFPOutput & {"merge_id": str(merge_id)}).super_delete(safemode=False)
     assert not lfp.LFPOutput & {"merge_id": merge_id}
     assert len(populate(key)) == 1
     assert (lfp.LFPOutput.LFPV2 & key).fetch1("merge_id") == merge_id
@@ -658,9 +658,8 @@ def test_changed_times_are_refused(tables, session, make_key, populate):
         with pytest.raises(ValueError, match="'edited'.*changed") as error:
             tables.selection.insert_selection(key)
         assert "a new name" in str(error.value)
-    command = re.search(r"\(LFPV2 & .*\)\.delete\(\)", str(error.value))[0]
-    with dj.config(safemode=False):
-        exec(command, {"LFPV2": tables.lfp})
+    printed = re.search(r"\(LFPV2 & (.*)\)\.delete\(\)", str(error.value))[1]
+    (tables.lfp & ast.literal_eval(printed)).delete(safemode=False)
     assert not tables.lfp & key
     stored = populate(key).fetch1("requested_times")
     np.testing.assert_allclose(stored, changes[-1], atol=1e-6)

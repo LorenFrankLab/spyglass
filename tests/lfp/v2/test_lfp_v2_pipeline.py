@@ -208,16 +208,25 @@ def test_lfp_only(pipeline, tables, session):
     assert "ripple detection" not in text
 
 
-def test_example_in_the_docstring(pipeline, session, capsys, monkeypatch):
+def test_example_in_the_docstring(pipeline, session, monkeypatch):
     """It runs as written, with no other imports."""
     import matplotlib.pyplot as plt
 
     plt.close("all")
     monkeypatch.setattr(plt, "show", lambda *args, **kwargs: None)
-    names = {"nwb_file_name": session.name}
-    for example in doctest.DocTestParser().get_examples(pipeline.__doc__):
-        exec(example.source, names)
-    printed = capsys.readouterr().out
+    example = doctest.DocTestParser().get_doctest(
+        pipeline.__doc__, {"nwb_file_name": session.name}, "example", None, 0
+    )
+    outputs = []
+
+    class KeepOutput(doctest.OutputChecker):
+        def check_output(self, want, got, optionflags):
+            outputs.append(got)
+            return True
+
+    runner = doctest.DocTestRunner(KeepOutput(), verbose=False)
+    assert runner.run(example, clear_globs=False).failed == 0
+    printed, names = "".join(outputs), example.globs
     assert "Ready to run" in printed
     assert "Band electrodes: 2, 5 minus 9; 9, 11 without reference" in printed
     for frame in ("lfp", "theta"):
@@ -365,10 +374,14 @@ def test_names_to_choose_from(pipeline, tables, second_session):
     no_group, no_target = pipeline.preflight_lfp_v2(*call).problems
     assert "'ca1' does not exist" in no_group
     assert "has no LFP electrode groups yet. Make it with" in no_group
-    command = re.search(r"LFPElectrodeGroup\.create.*\)", no_group)[0]
+    assert (
+        "LFPElectrodeGroup.create_lfp_electrode_group("
+        f"nwb_file_name='{second_session}', group_name='ca1', "
+        "electrode_list=[...])"
+    ) in no_group
     assert no_target.endswith(f"Choose one of ['{RAW_TIMES}']")
-    exec(
-        command.replace("[...]", "[2, 5]"), {"LFPElectrodeGroup": tables.group}
+    tables.group.create_lfp_electrode_group(
+        nwb_file_name=second_session, group_name="ca1", electrode_list=[2, 5]
     )
     (problem,) = pipeline.preflight_lfp_v2(*call[:1], "ca2", RAW_TIMES).problems
     assert "which has ['ca1']. Choose one of those, or make it" in problem

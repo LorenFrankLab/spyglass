@@ -4,6 +4,7 @@ The recording has known theta and ripple waves, so the right band is known
 without filtering.
 """
 
+import ast
 import re
 
 import numpy as np
@@ -175,9 +176,9 @@ def test_target_that_was_edited(
     np.testing.assert_array_equal(row.fetch1("target_times"), [[52, 56]])
     with pytest.raises(ValueError, match="changed after this band") as error:
         tables.band_selection.insert_selection(key)
-    command = re.search(r"\(LFPBandV2 & .*\)\.delete\(\)", str(error.value))[0]
-    named = eval(command.removesuffix(".delete()"), {"LFPBandV2": tables.band})
-    assert named.fetch("KEY") == [key]
+    message = str(error.value)
+    printed = re.search(r"\(LFPBandV2 & (.*)\)\.delete\(\)", message)[1]
+    assert (tables.band & ast.literal_eval(printed)).fetch("KEY") == [key]
 
     # The LFP ends at 80 s, so what lies beyond it does not matter.
     edit([[52.0, 56.0], [90.0, 95.0]])
