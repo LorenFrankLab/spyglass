@@ -4,6 +4,8 @@ The recording has known theta and ripple waves, so the right band is known
 without filtering.
 """
 
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -171,7 +173,7 @@ def test_target_that_was_edited(
     pd.testing.assert_frame_equal(after, before)
     assert after.attrs == before.attrs
     np.testing.assert_array_equal(row.fetch1("target_times"), [[52, 56]])
-    with pytest.raises(ValueError, match="changed after this band was made"):
+    with pytest.raises(ValueError, match="changed after this band") as error:
         tables.band_selection.insert_selection(key)
 
     # The LFP ends at 80 s, so what lies beyond it does not matter.

@@ -523,6 +523,8 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             for times in (made_for, target_times)
         )
         if not np.array_equal(old, new):
+            # As text, so that the command below runs as it is.
+            key["lfp_merge_id"] = str(key["lfp_merge_id"])
             raise ValueError(
                 f"the target interval '{key['target_interval_list_name']}' "
                 f"changed after this band was made: {describe_times(old)} "
