@@ -36,7 +36,7 @@ from spyglass.lfp.v2.plotting import plot_band_window, plot_filter_response
 from spyglass.lfp.v2.sources import make_band_source, series_electrode_ids
 from spyglass.lfp.v2.stored_lfp import StoredLFP, fetch_stored_lfp
 from spyglass.lfp.v2.table_checks import (
-    FixedRowsMixin,
+    CheckedRowsMixin,
     check_filter_row,
     check_key_fields,
     check_session,
@@ -57,7 +57,7 @@ from spyglass.lfp.v2.time_segments import (
     widen_bounds,
 )
 from spyglass.lfp.v2.valid_times import band_valid_times, samples_in_intervals
-from spyglass.utils import SpyglassMixin, SpyglassMixinPart
+from spyglass.utils import SpyglassMixin, SpyglassMixinPart, SpyglassParams
 
 schema = dj.schema("lfp_v2")
 
@@ -184,7 +184,7 @@ class LFPBandElectrodeGroup(SpyglassMixin, dj.Manual):
 
 
 @schema
-class LFPBandParams(FixedRowsMixin, SpyglassMixin, dj.Lookup):
+class LFPBandParams(CheckedRowsMixin, SpyglassParams, dj.Lookup):
     """Bandpass filter and output rate of a band.
 
     The filter is described by its frequencies. Its coefficients are designed

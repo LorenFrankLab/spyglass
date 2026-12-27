@@ -31,10 +31,11 @@ def naming_row(table_name: str, key: Mapping) -> Iterator[None]:
         raise ValueError(f"{table_name} row {dict(key)}: {err}") from err
 
 
-class FixedRowsMixin:
-    """Rules for a parameter table whose stored rows never change.
+class CheckedRowsMixin:
+    """Check and compare the rows of a parameter table when inserting them.
 
-    The table has one primary key attribute, the name. It must set
+    List it before ``SpyglassParams``, which refuses to change stored rows. The
+    table has one primary key attribute, the name. It must set
     ``_default_rows``, a list of tuples in column order, and ``_check_row``,
     which takes a complete row and returns the values to store or raises
     ``ValueError``.
@@ -108,13 +109,6 @@ class FixedRowsMixin:
                         "new values under a new name"
                     )
         return list(new_rows.values())
-
-    def update1(self, row) -> None:
-        """Refuse to change a stored row, which existing results depend on."""
-        raise ValueError(
-            f"{type(self).__name__} rows cannot be changed. Insert the new "
-            f"values under a new name instead of {row}"
-        )
 
 
 def check_filter_row(
