@@ -160,16 +160,20 @@ class BandSource:
             Signal in microvolts.
         """
         block = self._read_referenced(start, stop)
+
+        def read_one(i: int) -> np.ndarray:
+            if start <= i < stop:
+                return block[i - start]
+            return self._read_referenced(i, i + 1)[0]
+
         overlapping = (self.artifact_bounds[:, 0] < stop) & (
             self.artifact_bounds[:, 1] > start
         )
         for i in np.flatnonzero(overlapping):
             a, b = self.artifact_bounds[i]
             # Good samples beside the artifact may lie outside this block.
-            before = (
-                self._read_referenced(a - 1, a) if self.has_before[i] else 0
-            )
-            after = self._read_referenced(b, b + 1) if self.has_after[i] else 0
+            before = read_one(a - 1) if self.has_before[i] else 0
+            after = read_one(b) if self.has_after[i] else 0
             if not self.has_before[i]:
                 before = after
             if not self.has_after[i]:

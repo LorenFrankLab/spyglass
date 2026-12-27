@@ -640,6 +640,8 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         ``unit``, in the shape of the band.
         """
         try:
+        # It would stay in memory, next to the result and its copy.
+        del band
             row = self.fetch_nwb()[0]
             source = row["lfp_band"]
             electrode_ids = [int(e) for e in series_electrode_ids(source)]
@@ -648,6 +650,10 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
                 if missing:
                     raise ValueError(
                         f"Electrodes {missing} are not in this band, which has "
+        kept = np.flatnonzero(in_target)
+        if len(kept) and kept[-1] - kept[0] == len(kept) - 1:
+            # One stretch needs no copy of the values.
+            in_target = slice(kept[0], kept[-1] + 1)
                         f"{electrode_ids}"
                     )
                 positions = [electrode_ids.index(e) for e in electrode_list]
