@@ -1044,7 +1044,7 @@ def test_failed_band_keeps_what_came_before(
         with pytest.raises(RuntimeError) as error:
             pipeline.run_lfp_v2(**call)
     for text in (
-        "failed at the stage 'ripple_150_250': disk is full",
+        "failed at the stage 'ripple_150_250': OSError: disk is full",
         "kept: LFP, Artifacts, Band electrodes, theta_5_11.",
         "repeat the call",
     ):

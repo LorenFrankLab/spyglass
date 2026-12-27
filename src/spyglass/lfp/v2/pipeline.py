@@ -460,7 +460,8 @@ def _stage(name: str, kept: list[str]) -> Iterator[None]:
         yield
     except Exception as err:
         raise RuntimeError(
-            f"run_lfp_v2 failed at the stage '{name}': {err}\n"
+            f"run_lfp_v2 failed at the stage '{name}': "
+            f"{type(err).__name__}: {err}\n"
             f"Finished stages were kept: {', '.join(kept) or 'none'}. Fix the "
             "cause and repeat the call to go on from there"
         ) from err
