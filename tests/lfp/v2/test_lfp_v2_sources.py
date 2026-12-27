@@ -126,7 +126,6 @@ def test_referencing(v2, as_source, make_segments):
         np.empty((0, 2), dtype=int),
         segments,
     )
-    np.testing.assert_array_equal(band.electrode_ids, [13, 10, 11, 12])
     expected = np.stack(
         [x[:, 3] - x[:, 1], x[:, 0], x[:, 1] - x[:, 2], x[:, 2] - x[:, 1]], 1
     )

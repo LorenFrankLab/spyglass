@@ -133,11 +133,6 @@ class BandSource:
     has_after: np.ndarray
 
     @property
-    def electrode_ids(self) -> np.ndarray:
-        """Electrode of each column, shape (n_electrodes,)."""
-        return self.lfp.electrode_ids[self.signal_index]
-
-    @property
     def n_electrodes(self) -> int:
         """Number of electrodes."""
         return len(self.signal_index)

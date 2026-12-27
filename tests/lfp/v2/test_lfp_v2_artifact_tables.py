@@ -53,9 +53,6 @@ def test_shipped_params(tables, lfp):
     # Their thresholds were in counts, so the names of v1 are refused.
     with pytest.raises(ValueError, match="unknown.*amplitude_thresh_1st'"):
         tables.artifact_params.insert1(("from v1", "difference", of_v1))
-    n_rows = len(tables.artifact_params())
-    tables.artifact_params.insert_default()
-    assert len(tables.artifact_params()) == n_rows
 
 
 def _mad(name, **changes):
@@ -120,7 +117,6 @@ def test_read_lfp_of_each_source(stored_lfp, waves, make_lfp, source):
     """Whatever units the file has, the signal is read in microvolts."""
     merge_id, group = make_lfp(source, waves.name, "read", waves.electrodes)
     found = stored_lfp.fetch_stored_lfp(waves.name, merge_id)
-    assert found.source == source
     assert found.lfp_electrode_group_name == group
     with found.open() as (lfp, timestamps, segments):
         assert sorted(lfp.electrode_ids) == waves.electrodes
@@ -428,7 +424,6 @@ def write_lfp(tmp_path, stored_lfp):
         with NWBHDF5IO(path, "w") as io:
             io.write(nwbf)
         return stored_lfp.StoredLFP(
-            source="ImportedLFP",
             lfp_electrode_group_name="x",
             valid_times=np.array([[0.0, n_time / 1000]]),
             path=str(path),

@@ -38,8 +38,6 @@ class StoredLFP:
 
     Parameters
     ----------
-    source : str
-        ``LFPV1``, ``LFPV2`` or ``ImportedLFP``.
     lfp_electrode_group_name : str
         Electrode group that the LFP was made from.
     valid_times : np.ndarray, shape (n_valid, 2)
@@ -61,7 +59,6 @@ class StoredLFP:
         wrong.
     """
 
-    source: str
     lfp_electrode_group_name: str
     valid_times: np.ndarray
     path: str
@@ -181,7 +178,6 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
         check_electrode_group(row, series)
 
     return StoredLFP(
-        source=source,
         lfp_electrode_group_name=row["lfp_electrode_group_name"],
         valid_times=fetch_valid_times(row),
         object_id=row["lfp_object_id"],

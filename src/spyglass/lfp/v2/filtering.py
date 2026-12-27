@@ -144,8 +144,6 @@ def filter_and_decimate(
     array-like, shape (grid.n_samples, n_electrodes)
         ``out``, in the units of ``source``.
     """
-    if chunk_samples < 1:
-        raise ValueError(f"chunk_samples must be positive, not {chunk_samples}")
     if out is None:
         out = np.empty((grid.n_samples, source.n_electrodes), dtype=np.float32)
 
