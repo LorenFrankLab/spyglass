@@ -75,7 +75,10 @@ class MicrovoltSource:
         # file is fast and reads no chunk that is not needed.
         chunks = getattr(self.data, "chunks", None)
         width = chunks[1] if chunks else self.data.shape[1]
-        block = np.empty((stop - start, self.n_electrodes))
+        # Electrodes that are read one by one are placed faster if each is
+        # contiguous. For wider chunks that is slower.
+        order = "F" if width == 1 else "C"
+        block = np.empty((stop - start, self.n_electrodes), order=order)
         for chunk in np.unique(self.columns // width):
             here = np.flatnonzero(self.columns // width == chunk)
             columns = self.columns[here]
