@@ -89,6 +89,9 @@ class CheckedRowsMixin:
         new_rows = {}
         for row in rows:
             row = _row_to_dict(row, columns)
+            # As DataJoint does: a fetched frame has its key in the index.
+            if rows.index.names != [None]:
+                rows = rows.reset_index()
             missing = [c for c in columns if c not in row]
             unknown = [c for c in row if c not in columns]
             if missing or (unknown and not ignore_extra_fields):

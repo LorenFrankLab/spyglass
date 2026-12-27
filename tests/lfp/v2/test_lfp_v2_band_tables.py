@@ -633,8 +633,7 @@ def test_params(tables):
 
     # Stored without a rate, which pandas holds as NaN.
     copied = tables.band_params.fetch(format="frame").loc[["theta_5_11"]]
-    copied = copied.rename({"theta_5_11": "copied"}).reset_index()
-    tables.band_params.insert(copied)
+    tables.band_params.insert(copied.rename({"theta_5_11": "copied"}))
     copied = tables.band_params & {"lfp_band_params_name": "copied"}
     assert copied.fetch1()["target_sampling_rate"] is None
 
