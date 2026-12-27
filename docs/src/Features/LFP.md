@@ -245,6 +245,38 @@ both the LFP and the band with version 1. Version 1 therefore stays installable
 until ripple detection can use version 2 bands. This is an exception to the
 [version support policy](./Merge.md#version-support-policy).
 
+Version 1 can make false ripples beside a gap in the raw data. In 14 animals, it
+did so at 13% of the 10 ms gaps and 2% of the shorter ones that we cut into real
+recordings. To list the ripples of a stored result that lie near a gap:
+
+```python
+import numpy as np
+from spyglass.common import IntervalList
+from spyglass.ripple.v1.ripple import RippleTimesV1
+
+ripples = (RippleTimesV1 & ripple_key).fetch1_dataframe()
+raw_times = (
+    IntervalList
+    & {
+        "nwb_file_name": ripple_key["nwb_file_name"],
+        "interval_list_name": "raw data valid times",
+    }
+).fetch1("valid_times")
+gaps = np.column_stack([raw_times[:-1, 1], raw_times[1:, 0]])
+
+near_s = 0.06
+is_near = [
+    np.any((start <= gaps[:, 1] + near_s) & (stop >= gaps[:, 0] - near_s))
+    for start, stop in zip(ripples.start_time, ripples.end_time)
+]
+ripples[is_near]
+```
+
+Most of these are probably real: in the results we have stored, 10% of the gaps
+have a ripple this near, and about 8% would by chance. Look at them, or leave
+them out if your analysis depends on single ripples. Nothing changes in stored
+version 1 results.
+
 ### Sharing a database
 
 `LFPOutput` has a new part table, `LFPV2`. Once it exists in a database,
@@ -259,10 +291,9 @@ cannot
 ### Finding an LFP in `LFPOutput`
 
 Restrict `LFPOutput` by `merge_id`. If a version 1 and a version 2 LFP have the
-same electrode group and interval, their shared names fit both, and methods such
-as `merge_get_parent` raise an error that says "Found 2 potential parents". You
-get the `merge_id` from `run.lfp_merge_id`, from `find_lfp_results`, or from the
-part table:
+same electrode group and interval, their shared names fit both, and a lookup by
+those names raises an error or finds two LFPs. You get the `merge_id` from
+`run.lfp_merge_id`, from `find_lfp_results`, or from the part table:
 
 ```python
 merge_id = (LFPOutput.LFPV2 & lfp_key).fetch1("merge_id")

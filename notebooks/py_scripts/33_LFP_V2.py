@@ -517,11 +517,9 @@ band_key = results[is_mine].iloc[0].to_dict()
 LFPBandV2 & band_key
 # -
 
-# Other pipelines find an LFP through `LFPOutput`. Restrict it by `merge_id`.
-# Restricting it by session or interval does not work: `LFPOutput` ignores names
-# that are not its own columns and returns every LFP in the database. And if a
-# version 1 and a version 2 LFP have the same electrode group and interval,
-# their shared names fit both.
+# Other pipelines find an LFP through `LFPOutput`. Restrict it by `merge_id`, and
+# not by session or interval: those can fit several LFPs, such as a version 1 and
+# a version 2 LFP of the same electrode group.
 #
 
 lfp_merge_id = band_key["lfp_merge_id"]

@@ -90,8 +90,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 
 **Impact**: older versions have no code for this part, so everyone who shares a
 database must upgrade. If an `LFPV1` and an `LFPV2` share an electrode group and
-interval, the key of one matches both. `merge_get_parent` then raises, and
-`insert` raises if the key matches two rows of one source.
+interval, the key of one matches both. Finding the parent of an entry by that
+key then raises, and `insert` raises if the key matches two rows of one source.
 
 **Migration guide**:
 
@@ -100,10 +100,10 @@ interval, the key of one matches both. `merge_get_parent` then raises, and
 LFPOutput.insert([lfp_key])
 LFPOutput.merge_get_parent(lfp_key)
 
-# NEW: name the source on insert, and look up by merge_id
+# NEW: name the source on insert, and use its own tables
 LFPOutput.insert([lfp_key], part_name="LFPV1")
-merge_key = (LFPOutput.LFPV1 & lfp_key).fetch1("KEY")
-LFPOutput.merge_get_parent(merge_key)
+lfp = LFPV1 & lfp_key
+merge_id = (LFPOutput.LFPV1 & lfp_key).fetch1("merge_id")
 ```
 
 #### Spyglass Classes Go Before the DataJoint Tier (#1734)
