@@ -49,9 +49,6 @@ class StoredLFP:
         NWB file that holds the LFP.
     object_id : str
         Object id of the LFP series in that file.
-    analysis_file_name : str or None
-        Name of that file in ``AnalysisNwbfile``. None for an imported LFP,
-        which is in the raw file.
     segment_times : np.ndarray, shape (n_segments, 2), or None
         Stretches without gaps that were stored with the LFP, in seconds.
         None if they must be found from the timestamps and ``valid_times``.
@@ -66,7 +63,6 @@ class StoredLFP:
     valid_times: np.ndarray
     path: str
     object_id: str
-    analysis_file_name: str | None = None
     segment_times: np.ndarray | None = None
     sampling_rate: float | None = None
     scaling_path: str | None = None
@@ -159,10 +155,7 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
     if source == "ImportedLFP":
         file = {"path": Nwbfile.get_abs_path(nwb_file_name)}
     else:
-        file = {
-            "path": get_analysis_path(row["analysis_file_name"]),
-            "analysis_file_name": row["analysis_file_name"],
-        }
+        file = {"path": get_analysis_path(row["analysis_file_name"])}
     if source == "LFPV1":
         # Its files hold raw counts but label them as volts.
         file["scaling_path"] = Nwbfile.get_abs_path(nwb_file_name)

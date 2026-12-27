@@ -689,7 +689,12 @@ def test_failed_populate_leaves_no_row(
     def n_rows():
         return [
             len(t())
-            for t in (tables.lfp, tables.intervals, lfp.LFPOutput.LFPV2)
+            for t in (
+                tables.lfp,
+                tables.intervals,
+                tables.files,
+                lfp.LFPOutput.LFPV2,
+            )
         ]
 
     before = n_rows()

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from uuid import UUID
 
 import datajoint as dj
@@ -193,9 +194,9 @@ class LFPV2(SpyglassMixin, dj.Computed):
             )
             lfp_times = grid.read_timestamps(timestamps)
 
-            with self.analysis_table.build(key["nwb_file_name"]) as builder:
+            with create_file(self.analysis_table, key) as (file_name, io):
                 series = add_empty_series(
-                    builder,
+                    io,
                     "lfp",
                     electrode_ids,
                     lfp_times,
@@ -211,7 +212,7 @@ class LFPV2(SpyglassMixin, dj.Computed):
                 )
 
         row = {
-            "analysis_file_name": builder.analysis_file_name,
+            "analysis_file_name": file_name,
             "lfp_object_id": series.object_id,
             "lfp_sampling_rate": lowpass.output_rate,
             "segment_times": bounds_to_times(lfp_times, grid.output_bounds),
@@ -222,9 +223,10 @@ class LFPV2(SpyglassMixin, dj.Computed):
     def make_insert(
         self, key: dict, valid_times: np.ndarray, row: dict
     ) -> None:
-        """Insert the valid times, the row and its entry in ``LFPOutput``."""
+        """Insert the file, valid times, row and entry in ``LFPOutput``."""
         from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
 
+        self.analysis_table.add(key["nwb_file_name"], row["analysis_file_name"])
         interval_key = insert_valid_times(
             key["nwb_file_name"], "lfp_v2", valid_times
         )
@@ -432,8 +434,35 @@ def describe_times(times: np.ndarray) -> str:
     )
 
 
+@contextmanager
+def create_file(
+    analysis_table, key: Mapping
+) -> Iterator[tuple[str, pynwb.NWBHDF5IO]]:
+    """Create an analysis file and open it to write.
+
+    ``make_insert`` has to register it, with ``analysis_table.add``.
+
+    Parameters
+    ----------
+    analysis_table : dj.Table
+        ``AnalysisNwbfile``, or that of a custom schema.
+    key : mapping
+        Has the ``nwb_file_name`` that the file belongs to.
+
+    Yields
+    ------
+    analysis_file_name : str
+    io : pynwb.NWBHDF5IO
+        Closed after the block.
+    """
+    file_name = analysis_table.create(key["nwb_file_name"])
+    path = analysis_table.get_abs_path(file_name)
+    with pynwb.NWBHDF5IO(path, "a", load_namespaces=True) as io:
+        yield file_name, io
+
+
 def add_empty_series(
-    builder,
+    io: pynwb.NWBHDF5IO,
     name: str,
     electrode_ids: list[int],
     timestamps: np.ndarray,
@@ -444,8 +473,8 @@ def add_empty_series(
 
     Parameters
     ----------
-    builder : AnalysisFileBuilder
-        Builder of the file.
+    io : pynwb.NWBHDF5IO
+        From ``create_file``.
     name : str
         Name of the series.
     electrode_ids : list of int
@@ -461,7 +490,7 @@ def add_empty_series(
         Series in an ``LFP`` container. Write microvolts of shape
         (n_time, n_electrodes) into its ``data.dataset``.
     """
-    io, nwbfile = builder.open_nwb
+    nwbfile = io.read()
     series = pynwb.ecephys.ElectricalSeries(
         name=name,
         data=H5DataIO(

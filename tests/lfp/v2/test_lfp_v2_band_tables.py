@@ -864,14 +864,14 @@ def test_failed_populate_leaves_no_row(
         raise RuntimeError("no row")
 
     monkeypatch.setattr(tables.band, "insert1", refuse)
-    before = len(tables.intervals())
+    before = len(tables.intervals()), len(tables.files())
     with pytest.raises(RuntimeError, match="no row"):
         tables.band.populate(key)
     assert not tables.band & key
-    assert len(tables.intervals()) == before
+    assert (len(tables.intervals()), len(tables.files())) == before
 
 
-def test_compute_only_queries_the_file_tables(
+def test_compute_only_reads_the_file_tables(
     tables, waves, make_band_key, add_target, record_queries
 ):
     """A long computation must not depend on the rest of the database."""
@@ -888,34 +888,9 @@ def test_compute_only_queries_the_file_tables(
         queries = record_queries(
             lambda: table.make_compute(table_key, *fetched)
         )
-        assert [q for q in queries if "`common_nwbfile`" not in q] == []
-
-
-@pytest.mark.parametrize("source", SOURCES)
-def test_sharing_follows_the_lfp_file(
-    tables, waves, make_band_key, populate_band, add_target, monkeypatch, source
-):
-    """A band is never shared more widely than the LFP it comes from."""
-    build = tables.files.build
-    parents = []
-
-    def record(self, nwb_file_name, share_parents=None):
-        parents.append(share_parents)
-        return build(self, nwb_file_name, share_parents=share_parents)
-
-    monkeypatch.setattr(tables.files, "build", record)
-    target = add_target(waves.name, "share", [[52, 57]])
-    key = make_band_key(
-        waves.name, [5], source=source, band_group="share", target=target
-    )
-    populate_band(key)
-    if source == "ImportedLFP":
-        assert parents == [None]
-    else:
-        parent = tables.output.merge_get_parent(
-            {"merge_id": key["lfp_merge_id"]}
-        )
-        assert parents == [[parent.fetch1("analysis_file_name")]]
+        # To name the new file and find the raw one that it copies from.
+        assert all("`common_nwbfile`" in query for query in queries)
+        assert not any("INSERT" in query.upper() for query in queries)
 
 
 def test_deleting_the_lfp_deletes_what_was_made_from_it(

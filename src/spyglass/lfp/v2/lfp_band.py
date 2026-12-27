@@ -24,6 +24,7 @@ from spyglass.lfp.v2.artifacts import ArtifactTimes
 from spyglass.lfp.v2.filtering import filter_and_decimate
 from spyglass.lfp.v2.lfp import (
     add_empty_series,
+    create_file,
     describe_times,
     electrode_frame,
 )
@@ -354,16 +355,9 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
                 decimation,
             )
             band_times = grid.read_timestamps(timestamps)
-            share_parents = (
-                [stored_lfp.analysis_file_name]
-                if stored_lfp.analysis_file_name
-                else None
-            )
-            with self.analysis_table.build(
-                key["nwb_file_name"], share_parents=share_parents
-            ) as builder:
+            with create_file(self.analysis_table, key) as (file_name, io):
                 series = add_empty_series(
-                    builder,
+                    io,
                     "lfp_band",
                     list(references),
                     band_times,
@@ -384,7 +378,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
                 )
 
         row = {
-            "analysis_file_name": builder.analysis_file_name,
+            "analysis_file_name": file_name,
             "lfp_band_object_id": series.object_id,
             "lfp_band_sampling_rate": bandpass.output_rate,
             "edge_margin_s": bandpass.margin_s,
@@ -396,7 +390,8 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
     def make_insert(
         self, key: dict, valid_times: np.ndarray, row: dict
     ) -> None:
-        """Insert the valid times and the row."""
+        """Insert the file, the valid times and the row."""
+        self.analysis_table.add(key["nwb_file_name"], row["analysis_file_name"])
         interval_key = insert_valid_times(
             key["nwb_file_name"], "lfp_v2_band", valid_times
         )
