@@ -262,6 +262,35 @@ def test_phase_at_the_edges_of_the_target(
             )
 
 
+def test_lfp_file_that_is_not_on_this_computer(
+    tables,
+    common,
+    waves,
+    make_band_key,
+    populate_band,
+    add_target,
+    only_remote,
+):
+    """The LFP is checked, searched and filtered from its remote copy."""
+    target = add_target(waves.name, "remote", [[52, 56]])
+    local = populate_band(make_band_key(waves.name, target=target))
+    lfp = tables.output.LFPV2 & {"merge_id": local.fetch1("lfp_merge_id")}
+    row = (tables.lfp & lfp.fetch1()).fetch1()
+    path = common.AnalysisNwbfile.get_abs_path(
+        row["analysis_file_name"], from_schema=True
+    )
+    only_remote(path)
+    remote = populate_band(
+        make_band_key(
+            waves.name, artifacts="mad half", band_group="remote", target=target
+        )
+    )
+    pd.testing.assert_frame_equal(
+        remote.fetch1_dataframe(), local.fetch1_dataframe()
+    )
+    assert remote.plot_example()
+
+
 def test_every_valid_sample_of_a_slower_band_has_a_phase(
     tables, waves, make_band_key, populate_band
 ):

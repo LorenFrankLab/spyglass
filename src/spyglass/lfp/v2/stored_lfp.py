@@ -10,7 +10,7 @@ from uuid import UUID
 import numpy as np
 
 from spyglass.common.common_ephys import Raw
-from spyglass.common.common_nwbfile import AnalysisNwbfile, Nwbfile
+from spyglass.common.common_nwbfile import Nwbfile
 from spyglass.lfp.lfp_merge import LFPOutput
 from spyglass.lfp.v2.sources import (
     MicrovoltSource,
@@ -20,6 +20,7 @@ from spyglass.lfp.v2.sources import (
 from spyglass.lfp.v2.table_checks import (
     check_electrode_group,
     fetch_valid_times,
+    get_analysis_path,
     is_same_name,
     leftover_entry_message,
 )
@@ -156,12 +157,8 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
     if source == "ImportedLFP":
         file = {"path": Nwbfile.get_abs_path(nwb_file_name)}
     else:
-        # Without from_schema, each lookup reads the whole file for a checksum.
-        path = AnalysisNwbfile.get_abs_path(
-            row["analysis_file_name"], from_schema=True
-        )
         file = {
-            "path": path,
+            "path": get_analysis_path(row["analysis_file_name"]),
             "analysis_file_name": row["analysis_file_name"],
         }
     if source == "LFPV1":

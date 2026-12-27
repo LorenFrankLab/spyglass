@@ -138,7 +138,7 @@ def test_read_lfp_of_each_source(stored_lfp, waves, make_lfp, source):
 
 
 def test_lookup_does_not_read_the_whole_file(
-    stored_lfp, waves, make_lfp, monkeypatch
+    tables, stored_lfp, waves, make_lfp, monkeypatch
 ):
     import datajoint.external
 
@@ -149,6 +149,11 @@ def test_lookup_does_not_read_the_whole_file(
         lambda *args, **kwargs: pytest.fail("checksum of the file"),
     )
     assert stored_lfp.fetch_stored_lfp(waves.name, merge_id)
+    group = {
+        "nwb_file_name": waves.name,
+        "lfp_electrode_group_name": "read",
+    }
+    (tables.lfp & group).check_electrodes()
 
 
 def test_unknown_lfp(stored_lfp, waves):

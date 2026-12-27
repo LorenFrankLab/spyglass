@@ -43,6 +43,7 @@ from spyglass.lfp.v2.table_checks import (
     fetch_params,
     fetch_times,
     fetch_valid_times,
+    get_analysis_path,
     insert_valid_times,
     leftover_entry_message,
     naming_row,
@@ -286,11 +287,11 @@ class LFPV2(SpyglassMixin, dj.Computed):
 
     def check_electrodes(self) -> None:
         """Raise if an electrode group changed after its LFP was made."""
-        try:
-            for row in self.fetch_nwb(log_export=False):
-                check_electrode_group(row, row["lfp"])
-        finally:
-            self.close_nwb()
+        row = self.fetch1(log_export=False)
+        with open_series(
+            get_analysis_path(row["analysis_file_name"]), row["lfp_object_id"]
+        ) as series:
+            check_electrode_group(row, series)
 
     def check_times(self, requested_times: np.ndarray) -> None:
         """Raise if the times to keep changed after this LFP was made.

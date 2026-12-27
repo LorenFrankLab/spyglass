@@ -12,6 +12,7 @@ import pandas as pd
 
 from spyglass.common.common_ephys import Electrode
 from spyglass.common.common_interval import Interval, IntervalList
+from spyglass.common.common_nwbfile import AnalysisNwbfile
 from spyglass.common.common_session import Session
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
 from spyglass.lfp.v2.filtering import check_filter_edges
@@ -345,6 +346,12 @@ def insert_valid_times(
         {**interval_key, "valid_times": valid_times, "pipeline": "lfp_v2"}
     )
     return interval_key
+
+
+def get_analysis_path(analysis_file_name: str) -> str:
+    """Look up the path of an analysis file, which may not be on disk."""
+    # Without from_schema, each lookup reads the whole file for a checksum.
+    return AnalysisNwbfile.get_abs_path(analysis_file_name, from_schema=True)
 
 
 def fetch_valid_times(row: Mapping) -> np.ndarray:

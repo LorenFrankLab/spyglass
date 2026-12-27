@@ -229,6 +229,23 @@ def test_example_in_the_docstring(pipeline, session, capsys, monkeypatch):
 # --------------------------------- Preflight ---------------------------------
 
 
+def test_raw_file_that_is_not_on_this_computer(
+    pipeline, common, session, add_target, only_remote
+):
+    """New files copy from it, but stored results do not need it."""
+    target = add_target(session.name, "remote raw", [[62, 65]])
+    call = (session.name, "good", target, DEFAULT, "none")
+    pipeline.run_lfp_v2(*call)
+    only_remote(common.Nwbfile.get_abs_path(session.name))
+    assert pipeline.preflight_lfp_v2(*call)
+    for changed in (
+        (*call, "ripple_150_250"),
+        (*call[:3], "v1_400_425_1khz", "none"),
+    ):
+        (problem,) = pipeline.preflight_lfp_v2(*changed).problems
+        assert "raw file is not on this computer" in problem
+
+
 def test_preflight_reads_no_signal(pipeline, session, signal_reads):
     call = (session.name, "good", RAW_TIMES, DEFAULT, "mad_default", BANDS)
     report = pipeline.preflight_lfp_v2(*call)
@@ -679,7 +696,11 @@ def test_times_that_changed_after_the_lfp_was_made(
     try:
         for band in ("ripple_150_250", "theta_5_11"):
             report = pipeline.preflight_lfp_v2(*stored_call, band)
-            (problem,) = report.problems
+            problem, *others = report.problems
+            # Only the band that is not stored yet needs the raw file.
+            assert ["raw file" in other for other in others] == (
+                [True] if band == "theta_5_11" else []
+            )
             assert problem.startswith("LFP: the target interval 'edited'")
             assert "changed after this LFP was made" in problem
             assert "new name" in problem and ").delete()" in problem

@@ -10,6 +10,11 @@ import numpy as np
 import pynwb
 
 from spyglass.lfp.v2.time_segments import TimeSegments
+from spyglass.utils.nwb_helper_fn import (
+    _acquire_nwb_file,
+    _release_nwb_file,
+    get_nwb_file,
+)
 
 _MICROVOLTS_PER_VOLT = 1e6
 
@@ -190,7 +195,8 @@ def open_series(
     Parameters
     ----------
     path : str
-        NWB file.
+        NWB file. If it is not on disk, the shared sources of Spyglass are
+        tried, as in ``fetch_nwb``.
     object_id : str
         Object id of the series.
 
@@ -199,8 +205,12 @@ def open_series(
     pynwb.ecephys.ElectricalSeries
         Its data can be read inside the block.
     """
-    with pynwb.NWBHDF5IO(path, "r", load_namespaces=True) as io:
-        yield io.read().objects[object_id]
+    nwbfile = get_nwb_file(path)
+    _acquire_nwb_file(path)
+    try:
+        yield nwbfile.objects[object_id]
+    finally:
+        _release_nwb_file(path)
 
 
 def make_source(

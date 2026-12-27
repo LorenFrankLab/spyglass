@@ -469,6 +469,40 @@ def populate_band(tables):
 
 
 @pytest.fixture
+def only_remote(monkeypatch):
+    """Take a file off the disk, so that only a remote source has it."""
+    from spyglass.utils import nwb_helper_fn
+    from spyglass.utils.file_backends import FileBackend, LocalBackend
+
+    moved = {}
+
+    class Remote(FileBackend):
+        name = "test remote"
+        supports_streaming = True
+
+        def has(self, path):
+            return path in moved
+
+        def stream(self, path):
+            io = NWBHDF5IO(moved[path], "r", load_namespaces=True)
+            return io, io.read()
+
+    monkeypatch.setattr(
+        nwb_helper_fn, "get_backends", lambda: [LocalBackend(), Remote()]
+    )
+
+    def move(path):
+        nwb_helper_fn.close_nwb_files()
+        moved[str(path)] = Path(path).rename(f"{path}.remote")
+
+    yield move
+
+    nwb_helper_fn.close_nwb_files()
+    for path, remote in moved.items():
+        remote.rename(path)
+
+
+@pytest.fixture
 def record_queries(tables, monkeypatch):
     """Run a function and return the queries it sends to the database."""
     connection = tables.lfp.connection

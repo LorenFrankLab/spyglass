@@ -63,6 +63,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import count
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -730,6 +731,14 @@ band_electrode_group_name
                     valid_times,
                 )
         stages.append(StageCheck(band, band, bool(stored_band), rate, margin_s))
+
+    raw_path = Nwbfile.get_abs_path(nwb_file_name)
+    makes_file = any(s.stage != "Artifacts" and not s.is_stored for s in stages)
+    if makes_file and not Path(raw_path).exists():
+        problems.append(
+            "Session: the raw file is not on this computer, and part of it is "
+            f"copied into each new result file. Download it to {raw_path}"
+        )
 
     if members and (bad := _describe_bad(members, wanted)):
         warnings.append(bad)
