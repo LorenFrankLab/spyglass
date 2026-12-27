@@ -1,3 +1,5 @@
+import tracemalloc
+
 import h5py
 import numpy as np
 import pytest
@@ -241,6 +243,20 @@ def test_grid_timestamps_across_read_chunks(v2, monkeypatch, make_segments):
         grid.read_timestamps(times), times[grid.input_indices()]
     )
     assert grid.n_samples == 15 + 1 + 11
+
+
+def test_grid_keeps_only_its_own_timestamps_in_memory(v2, monkeypatch):
+    """Hours of raw timestamps take gigabytes."""
+    monkeypatch.setattr(v2.segments, "_TIME_CHUNK", 30_000)
+    times = v2.segments.RegularTimestamps(3_000_000, 30_000.0, 0.0)
+    segments = v2.segments.find_segments(times)
+    grid = v2.segments.plan_output(times, segments, [[0, 100]], 30)
+    tracemalloc.start()
+    kept = grid.read_timestamps(times)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert len(kept) == 100_000
+    assert peak < 4 * kept.nbytes
 
 
 @pytest.mark.parametrize(
