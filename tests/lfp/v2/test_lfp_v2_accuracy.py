@@ -49,22 +49,24 @@ def run_all_steps(v2, as_source):
             0.0,
         )
         raw_segments = v2.segments.find_segments(times)
-        raw_rate = raw_segments.sampling_rate
-        factor, rate = v2.filtering.plan_decimation(raw_rate, 1000, LOWPASS)
-        assert factor == FACTOR
-        lowpass = v2.filtering.design_filter(LOWPASS, raw_rate)
-        raw_grid = v2.segments.plan_output(
-            times, raw_segments, requests, factor
+        lowpass = v2.filtering.plan_filter(
+            LOWPASS, raw_segments.sampling_rate, 1000
         )
-        lfp = v2.filtering.filter_and_decimate(source, lowpass, raw_grid)
+        assert lowpass.decimation == FACTOR
+        raw_grid = v2.segments.plan_output(
+            times, raw_segments, requests, lowpass.decimation
+        )
+        lfp = v2.filtering.filter_and_decimate(
+            source, lowpass.coefficients, raw_grid
+        )
         lfp_times = raw_grid.read_timestamps(times)
         lfp_valid = v2.valid.lfp_valid_times(
-            raw_grid, times, v2.filtering.edge_margin_samples(lowpass), 1.0
+            raw_grid, times, lowpass.margin_samples, 1.0
         )
         segments = v2.segments.segments_from_times(
             lfp_times,
             v2.segments.bounds_to_times(lfp_times, raw_grid.output_bounds),
-            rate,
+            lowpass.output_rate,
         )
 
         # Artifacts
@@ -80,8 +82,8 @@ def run_all_steps(v2, as_source):
         )
 
         # Band
-        coefficients = v2.filtering.design_filter(edges, rate)
-        margin = v2.filtering.edge_margin_samples(coefficients)
+        bandpass = v2.filtering.plan_filter(edges, lowpass.output_rate, None)
+        margin = bandpass.margin_samples
         # Stored with a margin on each side of the target, for its phase.
         stored = v2.segments.widen_bounds(
             v2.segments.mask_to_bounds(
@@ -101,7 +103,7 @@ def run_all_steps(v2, as_source):
             v2.sources.make_band_source(
                 lfp_source, references, artifact_bounds, segments
             ),
-            coefficients,
+            bandpass.coefficients,
             grid,
         )
         valid_times = v2.valid.band_valid_times(

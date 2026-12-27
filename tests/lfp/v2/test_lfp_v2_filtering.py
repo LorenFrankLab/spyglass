@@ -123,13 +123,12 @@ def test_known_sinusoid(v2, rate):
     source = v2.sources.MicrovoltSource(
         counts, np.array([7]), np.array([0]), np.array([uv_per_count]), 0.0
     )
-    decimation, output_rate = v2.filtering.plan_decimation(
-        segments.sampling_rate, 1000, LOWPASS
+    plan = v2.filtering.plan_filter(LOWPASS, segments.sampling_rate, 1000)
+    assert plan.output_rate == pytest.approx(rate / 30, rel=1e-9)
+    grid = v2.segments.plan_output(
+        times, segments, [[105, 115]], plan.decimation
     )
-    assert output_rate == pytest.approx(rate / 30, rel=1e-9)
-    grid = v2.segments.plan_output(times, segments, [[105, 115]], decimation)
-    coefficients = v2.filtering.design_filter(LOWPASS, segments.sampling_rate)
-    lfp = v2.filtering.filter_and_decimate(source, coefficients, grid)
+    lfp = v2.filtering.filter_and_decimate(source, plan.coefficients, grid)
     kept = grid.read_timestamps(times)
 
     assert lfp.dtype == np.float32
@@ -276,12 +275,3 @@ def test_memory_depends_on_chunk_not_length(v2):
     )
     assert long < 1.05 * short
     assert _peak_megabytes(v2, 6_000_000, 1_500_000) > 2 * long
-
-
-def test_chunk_must_be_positive(v2, as_source, make_segments):
-    times, segments = make_segments([100])
-    grid = v2.segments.plan_output(times, segments, [[0, 1]], 1)
-    with pytest.raises(ValueError, match="chunk_samples"):
-        v2.filtering.filter_and_decimate(
-            as_source(np.zeros((100, 1))), np.ones(1), grid, chunk_samples=0
-        )

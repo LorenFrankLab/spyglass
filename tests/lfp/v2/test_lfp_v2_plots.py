@@ -15,28 +15,23 @@ def plt(monkeypatch):
 
 
 @pytest.fixture(scope="module")
-def make_band(tables, waves, make_lfp, detect_in, add_target):
+def make_band(waves, make_band_key, populate_band, add_target):
     """Make a band of ``waves``, with only the first pulse removed."""
-    merge_id, group = make_lfp("LFPV2", waves.name, "plot", waves.electrodes)
     target = add_target(waves.name, "both pulses", [[55, 75]])
 
     def make(electrodes, references, params):
-        key = tables.band_selection.insert_selection(
-            {
-                **detect_in(waves.name, merge_id, "mad half"),
-                **tables.band_group.create_group(
-                    waves.name,
-                    group,
-                    f"{electrodes} {references}",
-                    electrodes,
-                    references,
-                ),
-                "target_interval_list_name": target,
-                "lfp_band_params_name": params,
-            }
+        return populate_band(
+            make_band_key(
+                waves.name,
+                electrodes,
+                references,
+                lfp_group="plot",
+                band_group=f"{electrodes} {references}",
+                artifacts="mad half",
+                params=params,
+                target=target,
+            )
         )
-        tables.band.populate(key)
-        return tables.band & key
 
     return make
 
@@ -152,7 +147,7 @@ def test_plot_example_shades_who_had_the_artifact(plt, waves, make_band):
 
 
 @pytest.fixture(scope="module")
-def long_artifacts(tables, ingest_recording, make_lfp, detect_in, add_target):
+def long_artifacts(ingest_recording, make_band_key, populate_band, add_target):
     """Make a band of a recording with artifacts at 10-14 s and 20-21 s."""
     times = np.arange(300_000) / 10_000
     signal = 100 * np.sin(2 * np.pi * 8 * times)
@@ -160,21 +155,17 @@ def long_artifacts(tables, ingest_recording, make_lfp, detect_in, add_target):
         hit = (times >= start) & (times < stop)
         signal[hit] += 3000 * np.sin(2 * np.pi * 3 * times[hit])
     name = ingest_recording("lfpv2long", signal[:, None], [3], timestamps=times)
-    merge_id, group = make_lfp("LFPV2", name, "all", [3])
 
     def make(params, target):
-        key = tables.band_selection.insert_selection(
-            {
-                **detect_in(name, merge_id),
-                **tables.band_group.create_group(name, group, "all", [3]),
-                "target_interval_list_name": add_target(
-                    name, f"from {target[0]} s", [target]
-                ),
-                "lfp_band_params_name": params,
-            }
+        return populate_band(
+            make_band_key(
+                name,
+                [3],
+                lfp_electrodes=[3],
+                params=params,
+                target=add_target(name, f"from {target[0]} s", [target]),
+            )
         )
-        tables.band.populate(key)
-        return tables.band & key
 
     return make
 

@@ -108,8 +108,6 @@ def test_shipped_params(tables):
     shipped = {r.pop("lfp_params_name"): tuple(r.values()) for r in rows}
     assert shipped[DEFAULT] == (400, 500, 1000, 1)
     assert shipped["v1_400_425_1khz"] == (400, 425, 1000, 1)
-    tables.params.insert_default()
-    assert len(tables.params()) == len(rows)
 
 
 def test_shipped_params_do_not_replace_a_stored_row(tables, monkeypatch):

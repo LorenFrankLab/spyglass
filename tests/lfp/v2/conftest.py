@@ -423,6 +423,51 @@ def detect_in(tables):
     return detect
 
 
+@pytest.fixture(scope="module")
+def make_band_key(tables, make_lfp, detect_in):
+    """Make everything a band needs. Returns the key of its selection."""
+
+    def make(
+        name,
+        electrodes=(2, 5),
+        references=None,
+        *,
+        source="LFPV2",
+        lfp_group="band lfp",
+        lfp_electrodes=(2, 5, 9, 11),
+        lfp_target="raw data valid times",
+        band_group="group",
+        artifacts="mad_default",
+        params="theta_5_11",
+        target="raw data valid times",
+    ):
+        merge_id, lfp_group = make_lfp(
+            source, name, lfp_group, list(lfp_electrodes), lfp_target
+        )
+        return {
+            **detect_in(name, merge_id, artifacts),
+            **tables.band_group.create_group(
+                name, lfp_group, band_group, electrodes, references
+            ),
+            "lfp_band_params_name": params,
+            "target_interval_list_name": target,
+        }
+
+    return make
+
+
+@pytest.fixture(scope="module")
+def populate_band(tables):
+    """Select and populate. Returns the restricted table."""
+
+    def run(key):
+        key = tables.band_selection.insert_selection(key)
+        tables.band.populate(key)
+        return tables.band & key
+
+    return run
+
+
 @pytest.fixture
 def record_queries(tables, monkeypatch):
     """Run a function and return the queries it sends to the database."""
