@@ -7,6 +7,7 @@ clean band. Phase is compared where the clean amplitude is at least 1 SD, since
 it has no meaning where the amplitude vanishes.
 """
 
+from functools import cache
 from types import SimpleNamespace
 
 import numpy as np
@@ -123,6 +124,12 @@ def run_all_steps(v2, as_source):
         )
 
     return run
+
+
+@pytest.fixture(scope="module")
+def make_clean(make_lfp_like):
+    """Recording of one electrode, made once for each seed."""
+    return cache(lambda seed: make_lfp_like(seed, N_TIME, 1))
 
 
 @pytest.fixture(scope="module")
@@ -244,7 +251,7 @@ CASES = {
 @pytest.mark.parametrize("band", BANDS)
 @pytest.mark.parametrize("case", CASES)
 def test_valid_samples_match_clean_recording(
-    run_all_steps, clean_result, make_lfp_like, case, band
+    run_all_steps, clean_result, make_clean, case, band
 ):
     max_amplitude, max_phase = TOLERANCE[band]
     worst_left_out = 0
@@ -252,7 +259,7 @@ def test_valid_samples_match_clean_recording(
         errors = _errors(
             run_all_steps,
             clean_result,
-            make_lfp_like(seed, N_TIME, 1),
+            make_clean(seed),
             BANDS[band],
             **CASES[case],
         )
@@ -269,13 +276,13 @@ def test_valid_samples_match_clean_recording(
         assert worst_left_out > max_amplitude
 
 
-def test_slowly_decaying_artifact(run_all_steps, clean_result, make_lfp_like):
+def test_slowly_decaying_artifact(run_all_steps, clean_result, make_clean):
     """The tail that stays below the threshold disturbs theta the most."""
     for seed in range(4):
         errors = _errors(
             run_all_steps,
             clean_result,
-            make_lfp_like(seed, N_TIME, 1),
+            make_clean(seed),
             BANDS["theta"],
             added=_pulse(MIDDLE, 1500, 50),
         )

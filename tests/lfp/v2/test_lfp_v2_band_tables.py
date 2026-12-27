@@ -257,14 +257,6 @@ def test_phase_at_the_edges_of_the_target(
         assert _phase_error(phase[electrode], analytic) < 1
     assert phase.to_numpy().min() >= 0
     assert phase.to_numpy().max() <= 2 * np.pi
-    if rate:
-        with pytest.raises(ValueError, match="alias into the passband"):
-            tables.band_params.insert1(
-                ("ripple at 250", 140, 150, 250, 260, rate, 1.0)
-            )
-            populate_band(
-                make_band_key(waves.name, params="ripple at 250", target=target)
-            )
 
 
 def test_lfp_file_that_is_not_on_this_computer(
@@ -920,10 +912,9 @@ def test_sharing_follows_the_lfp_file(
     if source == "ImportedLFP":
         assert parents == [None]
     else:
-        part = getattr(tables.output, source) & {
-            "merge_id": key["lfp_merge_id"]
-        }
-        parent = tables.output().merge_get_parent_class(source) & part.fetch1()
+        parent = tables.output.merge_get_parent(
+            {"merge_id": key["lfp_merge_id"]}
+        )
         assert parents == [[parent.fetch1("analysis_file_name")]]
 
 

@@ -241,7 +241,9 @@ def test_bad_selection(tables, session, changes, message):
         ("other times", r"\(100\.0 to 200\.0 s\) has no valid raw data"),
     ],
 )
-def test_plain_insert_is_checked_by_make(tables, session, contents, message):
+def test_plain_insert_is_checked_by_make(
+    tables, session, add_target, contents, message
+):
     """insert1 skips the checks of insert_selection, so populate repeats them."""
     group = {
         "nwb_file_name": session,
@@ -258,13 +260,7 @@ def test_plain_insert_is_checked_by_make(tables, session, contents, message):
         tables.group.create_lfp_electrode_group(*group.values(), [4])
         times = {"no times": np.empty((0, 2)), "other times": [[100.0, 200.0]]}
         key["target_interval_list_name"] = contents
-        tables.intervals.insert1(
-            {
-                "nwb_file_name": session,
-                "interval_list_name": contents,
-                "valid_times": np.array(times[contents]),
-            }
-        )
+        add_target(session, contents, times[contents])
     tables.selection.insert1(key)
     with pytest.raises(ValueError, match=message) as error:
         tables.lfp.populate(key)
@@ -438,7 +434,7 @@ def test_gap_and_true_rate(
 
 @pytest.mark.parametrize("min_segment_s", [0.0, 1.0])
 def test_kept_and_valid_times(
-    tables, make_session, make_key, populate, min_segment_s
+    tables, make_session, make_key, populate, add_target, min_segment_s
 ):
     """Raw data that someone marked as not valid is never used as LFP."""
     name = f"lfpv2cut{min_segment_s:.0f}"
@@ -452,13 +448,7 @@ def test_kept_and_valid_times(
             "valid_times": np.array(valid_raw),
         }
     )
-    tables.intervals.insert1(
-        {
-            "nwb_file_name": name,
-            "interval_list_name": "everything",
-            "valid_times": np.array([[40.0, 70.0]]),
-        }
-    )
+    add_target(name, "everything", [[40, 70]])
     params = f"at least {min_segment_s} s"
     tables.params.insert1((params, 400, 500, 1000, min_segment_s))
     key = make_key(name, "cut", [4], params)

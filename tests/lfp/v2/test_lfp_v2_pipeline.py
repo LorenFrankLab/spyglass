@@ -249,25 +249,6 @@ def test_raw_file_that_is_not_on_this_computer(
     assert pipeline.preflight_lfp_v2(*call[:4], "mad_default")
 
 
-@pytest.fixture
-def move_away():
-    """Take a file off the disk until the test ends, or it is put back."""
-    from pathlib import Path
-
-    moved = {}
-
-    def put_back():
-        for path in list(moved):
-            moved.pop(path).rename(path)
-
-    def move(path):
-        moved[path] = Path(path).rename(f"{path}.moved")
-        return put_back
-
-    yield move
-    put_back()
-
-
 def test_raw_file_that_is_nowhere(
     pipeline, common, session, add_target, move_away
 ):
@@ -467,7 +448,7 @@ GOOD = dict(
     ],
 )
 def test_preflight_agrees_with_the_tables(
-    pipeline, tables, session, changes, message
+    pipeline, tables, session, detect_in, populate_band, changes, message
 ):
     """It accepts what the tables accept, and refuses what they refuse."""
     call = {"session": session.name, **GOOD, **changes}
@@ -503,14 +484,7 @@ def test_preflight_agrees_with_the_tables(
         )
         tables.lfp.populate(lfp_key)
         merge_id = (tables.output.LFPV2 & lfp_key).fetch1("merge_id")
-        artifact_key = tables.artifact_selection.insert_selection(
-            {
-                **session_key,
-                "lfp_merge_id": merge_id,
-                "lfp_artifact_params_name": call["artifacts"],
-            }
-        )
-        tables.artifacts.populate(artifact_key)
+        artifact_key = detect_in(call["session"], merge_id, call["artifacts"])
         name = f"{call['electrodes']} {call['references']}"
         band_group = tables.band_group.create_group(
             call["session"],
@@ -519,7 +493,7 @@ def test_preflight_agrees_with_the_tables(
             call["electrodes"],
             call["references"],
         )
-        band_key = tables.band_selection.insert_selection(
+        populate_band(
             {
                 **artifact_key,
                 **band_group,
@@ -527,7 +501,6 @@ def test_preflight_agrees_with_the_tables(
                 "lfp_band_params_name": call["band"],
             }
         )
-        tables.band.populate(band_key)
 
     accepted = check()
     assert accepted == (message is None)
@@ -721,21 +694,13 @@ def test_row_inserted_by_hand_in_another_case(
 
 
 @pytest.fixture
-def stored_call(pipeline, session, add_target):
+def stored_call(pipeline, common, session, add_target, move_away):
     """Arguments of a run that was made before its raw file was archived."""
-    from pathlib import Path
-
-    from spyglass.common import Nwbfile
-    from spyglass.utils.nwb_helper_fn import close_nwb_files
-
     target = add_target(session.name, "edited", [[62, 66]])
     call = (session.name, "good", target, DEFAULT, "none")
     pipeline.run_lfp_v2(*call, "ripple_150_250")
-    close_nwb_files()
-    path = Path(Nwbfile.get_abs_path(session.name))
-    archived = path.rename(path.with_suffix(".archived"))
-    yield call
-    archived.rename(path)
+    move_away(common.Nwbfile.get_abs_path(session.name))
+    return call
 
 
 @pytest.mark.parametrize(
@@ -777,7 +742,7 @@ def test_times_that_changed_after_the_lfp_was_made(
 
 
 def test_times_that_changed_after_a_band_was_made(
-    pipeline, tables, session, add_target
+    pipeline, tables, session, add_target, populate_band
 ):
     """The LFP still fits the interval, but the band was made from an edit."""
     target = add_target(session.name, "edited for a band", [[62, 66]])
@@ -785,13 +750,11 @@ def test_times_that_changed_after_a_band_was_made(
     run = pipeline.run_lfp_v2(*call, "ripple_150_250")
     interval = {"nwb_file_name": session.name, "interval_list_name": target}
     tables.intervals.update1({**interval, "valid_times": np.array([[62, 65]])})
-    tables.band.populate(
-        tables.band_selection.insert_selection(
-            {
-                **run.band_keys["ripple_150_250"],
-                "lfp_band_params_name": "theta_5_11",
-            }
-        )
+    populate_band(
+        {
+            **run.band_keys["ripple_150_250"],
+            "lfp_band_params_name": "theta_5_11",
+        }
     )
     tables.intervals.update1({**interval, "valid_times": np.array([[62, 66]])})
     assert pipeline.preflight_lfp_v2(*call, "ripple_150_250")
@@ -1158,7 +1121,13 @@ def test_failure_keeps_a_selection_that_was_there(
 
 
 def test_find_results_across_settings(
-    pipeline, tables, session, second_session, make_lfp, detect_in
+    pipeline,
+    tables,
+    session,
+    second_session,
+    make_lfp,
+    detect_in,
+    populate_band,
 ):
     """Two bands and two artifact settings on one LFP, and an LFP of v1."""
     tables.group.create_lfp_electrode_group(second_session, "ca1", [2, 5])
@@ -1180,7 +1149,7 @@ def test_find_results_across_settings(
         "lfp_band_params_name": "theta_5_11",
         "target_interval_list_name": RAW_TIMES,
     }
-    tables.band.populate(tables.band_selection.insert_selection(band_key))
+    populate_band(band_key)
 
     found = pipeline.find_lfp_results(second_session)
     assert list(found.columns) == list(empty.columns)
