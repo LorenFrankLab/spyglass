@@ -127,9 +127,12 @@ class OutputGrid:
         """
         # A stepped read of an h5py dataset is far slower than a plain one.
         step = _TIME_CHUNK - _TIME_CHUNK % self.decimation or self.decimation
+        # Without a copy, each piece would keep all that was read in memory.
         return np.concatenate(
             [
-                timestamps[start : min(start + step, b)][:: self.decimation]
+                timestamps[start : min(start + step, b)][
+                    :: self.decimation
+                ].copy()
                 for a, b in self.sample_bounds
                 for start in range(a, b, step)
             ]
