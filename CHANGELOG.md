@@ -106,6 +106,22 @@ merge_key = (LFPOutput.LFPV1 & lfp_key).fetch1("KEY")
 LFPOutput.merge_get_parent(merge_key)
 ```
 
+#### Spyglass Classes Go Before the DataJoint Tier (#1734)
+
+A table that lists a Spyglass class after its DataJoint tier now raises
+`TypeError` when it is defined. In that order DataJoint's own `insert`,
+`delete`, `restrict` and similar methods shadow the Spyglass overrides, so
+cautious delete and other checks were silently skipped.
+
+```python
+# OLD: imported, but Spyglass's delete and insert overrides never ran
+class MyTable(dj.Manual, SpyglassMixin): ...
+
+
+# NEW: Spyglass class first
+class MyTable(SpyglassMixin, dj.Manual): ...
+```
+
 ### Documentation
 
 - Add LFP artifact detection to the LFP notebook #1641
@@ -167,6 +183,8 @@ LFPOutput.merge_get_parent(merge_key)
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
+- Add `SpyglassParams` for parameter tables, which rejects in-place edits of
+    parameter rows #1734
 - `convert_dataset_type` keeps a chunked dataset's `maxshape` and leaves the
     original dataset in place when the dtype conversion fails #1711
 - Ingest the test NWB file only for tests that request it, and start the test

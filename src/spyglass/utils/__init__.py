@@ -4,6 +4,7 @@ from spyglass.utils.dj_mixin import (
     SpyglassMixin,
     SpyglassMixinPart,
     SpyglassIngestion,
+    SpyglassParams,
 )
 from spyglass.utils.logging import logger
 
@@ -12,6 +13,7 @@ __all__ = [
     "SpyglassIngestion",
     "SpyglassMixin",
     "SpyglassMixinPart",
+    "SpyglassParams",
     "_Merge",
     "logger",
 ]
