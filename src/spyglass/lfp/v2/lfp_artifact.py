@@ -179,7 +179,7 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
     def make_compute(
         self, key: dict, algorithm: str, params: dict, stored_lfp: StoredLFP
     ) -> list:
-        """Search the LFP, holding one electrode in memory at a time.
+        """Search the LFP, holding a few electrodes in memory at a time.
 
         Takes what ``_fetch_inputs`` returns.
         """

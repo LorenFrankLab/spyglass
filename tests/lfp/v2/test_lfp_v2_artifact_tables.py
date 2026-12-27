@@ -441,7 +441,7 @@ def write_lfp(tmp_path, stored_lfp):
 @pytest.mark.parametrize("params", ["mad_default", "difference_default"])
 def test_memory_does_not_grow_with_electrodes(tables, write_lfp, params):
     peaks = []
-    for n_electrodes in (2, 24):
+    for n_electrodes in (4, 24):
         stored = write_lfp(n_electrodes)
         row = tables.artifact_params & {"lfp_artifact_params_name": params}
         algorithm, values = row.fetch1("algorithm", "params")

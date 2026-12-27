@@ -8,7 +8,7 @@ from numbers import Real
 
 import numpy as np
 from scipy.ndimage import maximum_filter1d, minimum_filter1d
-from scipy.stats import median_abs_deviation
+from scipy.stats import norm
 
 from spyglass.lfp.v2.sources import MicrovoltSource
 from spyglass.lfp.v2.time_segments import (
@@ -23,6 +23,10 @@ from spyglass.lfp.v2.time_segments import (
 # Time over which the difference detector measures a fast change, as in v1,
 # which uses 15 samples at 1 kHz.
 _FAST_CHANGE_MS = 15.0
+
+# Electrodes held in memory at once. Reading any number of them takes a pass
+# over the whole file.
+_N_READ = 4
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,21 @@ class MadParams:
             "at least 0 and below 1",
             lambda x: 0 <= x < 1,
         )
+
+    def find_exceeding(
+        self, signal: np.ndarray, segments: TimeSegments
+    ) -> np.ndarray:
+        """Mark the samples far from the median, shape (1, n_time)."""
+        distance = np.abs(signal - np.median(signal))
+        mad = np.median(distance) / norm.ppf(0.75)
+        # A constant electrode has no spread to compare with.
+        if np.isclose(mad, 0.0):
+            mad = 1.0
+        return (distance / mad > self.mad_thresh)[None]
+
+    def is_on_enough(self, counts: np.ndarray, n_electrodes: int) -> np.ndarray:
+        """Apply the proportion rule to ``counts``, shape (1, n_time)."""
+        return counts[0] > self.proportion_above_thresh * n_electrodes
 
 
 @dataclass(frozen=True)
@@ -106,6 +125,40 @@ class DifferenceParams:
         ):
             _check(self, name, "above 0 and at most 1", lambda x: 0 < x <= 1)
         _check(self, "removal_window_ms", "0 or more", lambda x: x >= 0)
+
+    def find_exceeding(
+        self, signal: np.ndarray, segments: TimeSegments
+    ) -> np.ndarray:
+        """Mark the samples above each threshold, shape (2, n_time)."""
+        n_steps = _to_samples(_FAST_CHANGE_MS, segments)
+        n_before = (n_steps - 1) // 2
+        n_after = n_steps - n_before
+        half_local = max(1, _to_samples(self.local_window_ms / 2, segments))
+
+        exceeds = np.empty((2, len(signal)), dtype=bool)
+        for a, b in segments.bounds:
+            x = signal[a:b]
+            index = np.arange(len(x))
+            change = (
+                x[np.minimum(index + n_after, len(x) - 1)]
+                - x[np.maximum(index - n_before, 0)]
+            )
+            # Repeating the edge sample adds nothing to a minimum or maximum.
+            window = dict(size=2 * half_local, mode="nearest")
+            local_range = maximum_filter1d(x, **window) - minimum_filter1d(
+                x, **window
+            )
+            exceeds[0, a:b] = np.abs(change) > self.amplitude_thresh_1st_uv
+            exceeds[1, a:b] = local_range > self.amplitude_thresh_2nd_uv
+        return exceeds
+
+    def is_on_enough(self, counts: np.ndarray, n_electrodes: int) -> np.ndarray:
+        """Apply both proportion rules to ``counts``, shape (2, n_time)."""
+        proportions = np.array(
+            [self.proportion_above_thresh_1st, self.proportion_above_thresh_2nd]
+        )
+        needed = np.ceil(n_electrodes * proportions)
+        return np.all(counts >= needed[:, None], axis=0)
 
 
 ArtifactParams = NoArtifactParams | MadParams | DifferenceParams
@@ -204,7 +257,7 @@ def detect_artifacts(
     segments: TimeSegments,
     params: ArtifactParams,
 ) -> ArtifactTimes:
-    """Find artifacts in the LFP, holding one electrode in memory at a time.
+    """Find artifacts in the LFP, holding a few electrodes in memory at a time.
 
     Medians and MADs are taken over all segments together. Every window stops
     at the edges of its segment.
@@ -238,29 +291,17 @@ def detect_artifacts(
 
     by_electrode = {}
     counts = 0  # one row per condition: electrodes that meet it at each sample
-    for electrode in source.electrode_ids:
-        signal = source.select([electrode]).read(0, source.n_time)[:, 0]
-        if isinstance(params, MadParams):
-            conditions = _exceeds_mad(signal, params)[None]
-        else:
-            conditions = _exceeds_difference(signal, segments, params)
-        counts = counts + conditions.astype(np.int32)
-        by_electrode[int(electrode)] = to_times(np.all(conditions, axis=0))
+    for first in range(0, source.n_electrodes, _N_READ):
+        electrodes = source.electrode_ids[first : first + _N_READ]
+        signals = source.select(electrodes).read(0, source.n_time)
+        for electrode, signal in zip(electrodes, signals.T):
+            conditions = params.find_exceeding(signal, segments)
+            counts = counts + conditions.astype(np.int32)
+            by_electrode[int(electrode)] = to_times(np.all(conditions, axis=0))
+        # Or they stay in memory while the next ones are read.
+        del signals, signal
 
-    if isinstance(params, MadParams):
-        needed = params.proportion_above_thresh * source.n_electrodes
-        is_artifact = counts[0] > needed
-    else:
-        needed = np.ceil(
-            source.n_electrodes
-            * np.array(
-                [
-                    params.proportion_above_thresh_1st,
-                    params.proportion_above_thresh_2nd,
-                ]
-            )
-        )
-        is_artifact = np.all(counts >= needed[:, None], axis=0)
+    is_artifact = params.is_on_enough(counts, source.n_electrodes)
     return ArtifactTimes(to_times(is_artifact), by_electrode)
 
 
@@ -287,42 +328,6 @@ def band_artifact_bounds(
     return _merge_bounds(
         times_to_bounds(timestamps, removed_times), segments.bounds
     )
-
-
-def _exceeds_mad(signal: np.ndarray, params: MadParams) -> np.ndarray:
-    """Samples far from the median, shape (n_time,)."""
-    mad = median_abs_deviation(signal, scale="normal")
-    # A constant electrode has no spread to compare with.
-    if np.isclose(mad, 0.0):
-        mad = 1.0
-    return np.abs(signal - np.median(signal)) / mad > params.mad_thresh
-
-
-def _exceeds_difference(
-    signal: np.ndarray, segments: TimeSegments, params: DifferenceParams
-) -> np.ndarray:
-    """Samples above each of the two thresholds, shape (2, n_time)."""
-    n_steps = _to_samples(_FAST_CHANGE_MS, segments)
-    n_before = (n_steps - 1) // 2
-    n_after = n_steps - n_before
-    half_local = max(1, _to_samples(params.local_window_ms / 2, segments))
-
-    exceeds = np.empty((2, len(signal)), dtype=bool)
-    for a, b in segments.bounds:
-        x = signal[a:b]
-        index = np.arange(len(x))
-        change = (
-            x[np.minimum(index + n_after, len(x) - 1)]
-            - x[np.maximum(index - n_before, 0)]
-        )
-        # Repeating the edge sample adds nothing to a minimum or maximum.
-        window = dict(size=2 * half_local, mode="nearest")
-        local_range = maximum_filter1d(x, **window) - minimum_filter1d(
-            x, **window
-        )
-        exceeds[0, a:b] = np.abs(change) > params.amplitude_thresh_1st_uv
-        exceeds[1, a:b] = local_range > params.amplitude_thresh_2nd_uv
-    return exceeds
 
 
 def _merge_bounds(bounds: np.ndarray, segment_bounds: np.ndarray) -> np.ndarray:
