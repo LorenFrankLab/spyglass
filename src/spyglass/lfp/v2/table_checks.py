@@ -69,13 +69,13 @@ class CheckedRowsMixin:
         ignore_extra_fields : bool, optional
             Drop fields that are not columns instead of raising.
         **kwargs
-            Passed to ``datajoint.Table.insert``.
+            Passed to ``SpyglassParams.insert``.
 
         Raises
         ------
         ValueError
-            If a row is incomplete or not valid, or if its name is already used
-            for different values.
+            If a row is incomplete or not valid, if its name is already used
+            for different values, or with ``replace=True``.
         """
         super().insert(self._new_rows(rows, ignore_extra_fields), **kwargs)
 
@@ -84,7 +84,7 @@ class CheckedRowsMixin:
         columns = self.heading.names
         (name_column,) = self.primary_key
         if isinstance(rows, pd.DataFrame):
-            rows = rows.to_dict("records")
+            rows = rows.to_records(index=False)
 
         new_rows = {}
         for row in rows:
@@ -157,7 +157,15 @@ def _row_to_dict(row, columns: list[str]) -> dict:
     if isinstance(row, Mapping):
         return dict(row)
     if isinstance(row, np.void):
-        return {name: row[name] for name in row.dtype.names}
+        # These hold a missing number as NaN.
+        return {
+            name: (
+                None
+                if isinstance(row[name], float) and np.isnan(row[name])
+                else row[name]
+            )
+            for name in row.dtype.names
+        }
     if len(row) != len(columns):
         raise ValueError(f"Expected {len(columns)} values {columns}, not {row}")
     return dict(zip(columns, row))

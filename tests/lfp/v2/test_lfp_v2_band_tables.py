@@ -175,6 +175,9 @@ def test_target_that_was_edited(
     np.testing.assert_array_equal(row.fetch1("target_times"), [[52, 56]])
     with pytest.raises(ValueError, match="changed after this band") as error:
         tables.band_selection.insert_selection(key)
+    command = re.search(r"\(LFPBandV2 & .*\)\.delete\(\)", str(error.value))[0]
+    named = eval(command.removesuffix(".delete()"), {"LFPBandV2": tables.band})
+    assert named.fetch("KEY") == [key]
 
     # The LFP ends at 80 s, so what lies beyond it does not matter.
     edit([[52.0, 56.0], [90.0, 95.0]])
@@ -627,6 +630,13 @@ def test_params(tables):
     shipped = {r.pop("lfp_band_params_name"): tuple(r.values()) for r in rows}
     assert shipped["theta_5_11"] == (4, 5, 11, 12, None, 1)
     assert shipped["ripple_150_250"] == (140, 150, 250, 260, None, 1)
+
+    # Stored without a rate, which pandas holds as NaN.
+    copied = tables.band_params.fetch(format="frame").loc[["theta_5_11"]]
+    copied = copied.rename({"theta_5_11": "copied"}).reset_index()
+    tables.band_params.insert(copied)
+    copied = tables.band_params & {"lfp_band_params_name": "copied"}
+    assert copied.fetch1()["target_sampling_rate"] is None
 
     row = ("band once", 1, 2, 4, 5, None, 0.5)
     tables.band_params.insert1(row)
