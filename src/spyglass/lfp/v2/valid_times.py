@@ -197,6 +197,31 @@ def samples_in_intervals(
     )
 
 
+def intervals_to_bounds(
+    timestamps: np.ndarray, intervals: np.ndarray, segments: TimeSegments
+) -> np.ndarray:
+    """Find the stretches of samples inside any interval, both ends included.
+
+    Parameters
+    ----------
+    timestamps : np.ndarray, shape (n_time,)
+        Sample times in seconds.
+    intervals : np.ndarray, shape (n_intervals, 2)
+        Start and stop times in seconds, in any order.
+    segments : TimeSegments
+        Segments of ``timestamps``.
+
+    Returns
+    -------
+    np.ndarray of int, shape (n_stretches, 2)
+        Sample bounds in order. Intervals that overlap or touch are merged,
+        except across a segment edge.
+    """
+    return mask_to_bounds(
+        samples_in_intervals(timestamps, intervals), segments.bounds
+    )
+
+
 def _long_enough(times: np.ndarray, min_segment_s: float) -> np.ndarray:
     """Keep the stretches, shape (n, 2), of at least ``min_segment_s``."""
     is_long = times[:, 1] - times[:, 0] >= min_segment_s

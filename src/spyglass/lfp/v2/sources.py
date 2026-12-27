@@ -316,7 +316,7 @@ def make_band_source(
         Reference electrode of each band electrode, in output order. None
         leaves the electrode unreferenced.
     artifact_bounds : np.ndarray, shape (n_artifacts, 2)
-        Bounds of the artifacts from ``band_artifact_bounds``: in order, and
+        Bounds of the artifacts from ``intervals_to_bounds``: in order, and
         neither overlapping nor touching within a segment.
     segments : TimeSegments
         Segments of ``lfp``.

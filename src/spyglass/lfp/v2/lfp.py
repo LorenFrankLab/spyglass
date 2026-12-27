@@ -22,21 +22,15 @@ from spyglass.common.common_nwbfile import (  # noqa: F401
 )
 from spyglass.common.common_session import Session  # noqa: F401
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup  # noqa: F401
-from spyglass.lfp.v2.filtering import (
-    FilterPlan,
-    filter_and_decimate,
-    plan_filter,
-)
-from spyglass.lfp.v2.plotting import plot_filter_response
+from spyglass.lfp.v2.filtering import FilterPlan, filter_and_decimate
 from spyglass.lfp.v2.sources import (
     make_source,
     open_series,
     series_electrode_ids,
 )
 from spyglass.lfp.v2.table_checks import (
-    CheckedRowsMixin,
+    FilterParamsMixin,
     check_electrode_group,
-    check_filter_row,
     check_key_fields,
     check_session,
     fetch_group_electrodes,
@@ -63,11 +57,9 @@ from spyglass.utils.nwb_helper_fn import get_electrode_indices
 
 schema = dj.schema("lfp_v2")
 
-_EDGE_COLUMNS = ("pass_hz", "stop_hz")
-
 
 @schema
-class LFPParams(CheckedRowsMixin, SpyglassParams, dj.Lookup):
+class LFPParams(FilterParamsMixin, SpyglassParams, dj.Lookup):
     """Lowpass filter and output rate of an LFP.
 
     The filter is described by its frequencies. Its coefficients are designed
@@ -84,36 +76,14 @@ class LFPParams(CheckedRowsMixin, SpyglassParams, dj.Lookup):
     min_segment_s: double         # shorter stretches are left out of the valid times, in s
     """
 
+    _edge_columns = ("pass_hz", "stop_hz")
+    _usual_rate = 30_000.0
     # The wider transition of the first row gives a shorter filter, which loses
     # less data at gaps. The second has the frequencies of v1's LFP 0-400 Hz.
     _default_rows = [
         ("lowpass_400_1khz", 400.0, 500.0, 1000.0, 1.0),
         ("v1_400_425_1khz", 400.0, 425.0, 1000.0, 1.0),
     ]
-
-    @staticmethod
-    def _check_row(row: dict) -> dict:
-        """Return the row with its values as floats, or raise."""
-        return check_filter_row(row, "lfp_params_name", _EDGE_COLUMNS)
-
-    def plot_response(self, sampling_rate: float = 30_000.0):
-        """Draw what the filter of one row keeps and how far it reaches.
-
-        Parameters
-        ----------
-        sampling_rate : float, optional
-            Rate of the raw data, in Hz.
-
-        Returns
-        -------
-        matplotlib.figure.Figure
-            Gain by frequency, and coefficients by time with the edge margin.
-        """
-        self.ensure_single_entry()
-        row = self.fetch1()
-        return plot_filter_response(
-            lowpass_edges(row), sampling_rate, row["lfp_params_name"]
-        )
 
 
 @schema
@@ -216,7 +186,7 @@ class LFPV2(SpyglassMixin, dj.Computed):
             check_raw_valid_times(timestamps, raw_valid_times)
             segments = find_segments(timestamps)
 
-            lowpass = design_lowpass(params, segments.sampling_rate)
+            lowpass = LFPParams.design(params, segments.sampling_rate)
 
             grid, valid_times = choose_lfp_times(
                 params, lowpass, timestamps, segments, requested_times
@@ -314,18 +284,6 @@ class LFPV2(SpyglassMixin, dj.Computed):
             )
 
 
-def lowpass_edges(params: Mapping) -> list[float]:
-    """Frequencies of a row of ``LFPParams``, as ``design_filter`` needs."""
-    return [params[column] for column in _EDGE_COLUMNS]
-
-
-def design_lowpass(params: Mapping, sampling_rate: float) -> FilterPlan:
-    """Design the filter of a row of ``LFPParams`` for raw data at a rate."""
-    return plan_filter(
-        lowpass_edges(params), sampling_rate, params["target_sampling_rate"]
-    )
-
-
 def choose_lfp_times(
     params: Mapping,
     lowpass: FilterPlan,
@@ -340,7 +298,7 @@ def choose_lfp_times(
     params : mapping
         Row of ``LFPParams``.
     lowpass : FilterPlan
-        From ``design_lowpass``.
+        From ``LFPParams.design``.
     timestamps : array-like, shape (n_time,)
         Sample times of the raw data in seconds. May be on disk.
     segments : TimeSegments

@@ -20,24 +20,19 @@ from spyglass.lfp.v2.analytic import (
     signal_phase,
     signal_power,
 )
-from spyglass.lfp.v2.artifacts import ArtifactTimes, band_artifact_bounds
-from spyglass.lfp.v2.filtering import (
-    FilterPlan,
-    filter_and_decimate,
-    plan_filter,
-)
+from spyglass.lfp.v2.artifacts import ArtifactTimes
+from spyglass.lfp.v2.filtering import filter_and_decimate
 from spyglass.lfp.v2.lfp import (
     add_empty_series,
     describe_times,
     electrode_frame,
 )
 from spyglass.lfp.v2.lfp_artifact import LFPArtifactDetection
-from spyglass.lfp.v2.plotting import plot_band_window, plot_filter_response
+from spyglass.lfp.v2.plotting import plot_band_window
 from spyglass.lfp.v2.sources import make_band_source, series_electrode_ids
 from spyglass.lfp.v2.stored_lfp import StoredLFP, fetch_stored_lfp
 from spyglass.lfp.v2.table_checks import (
-    CheckedRowsMixin,
-    check_filter_row,
+    FilterParamsMixin,
     check_key_fields,
     check_session,
     fetch_group_electrodes,
@@ -51,17 +46,18 @@ from spyglass.lfp.v2.table_checks import (
 )
 from spyglass.lfp.v2.time_segments import (
     bounds_to_times,
-    mask_to_bounds,
     plan_output,
     times_to_bounds,
     widen_bounds,
 )
-from spyglass.lfp.v2.valid_times import band_valid_times, samples_in_intervals
+from spyglass.lfp.v2.valid_times import (
+    band_valid_times,
+    intervals_to_bounds,
+    samples_in_intervals,
+)
 from spyglass.utils import SpyglassMixin, SpyglassMixinPart, SpyglassParams
 
 schema = dj.schema("lfp_v2")
-
-_EDGE_COLUMNS = ("low_stop_hz", "low_pass_hz", "high_pass_hz", "high_stop_hz")
 
 
 @schema
@@ -184,7 +180,7 @@ class LFPBandElectrodeGroup(SpyglassMixin, dj.Manual):
 
 
 @schema
-class LFPBandParams(CheckedRowsMixin, SpyglassParams, dj.Lookup):
+class LFPBandParams(FilterParamsMixin, SpyglassParams, dj.Lookup):
     """Bandpass filter and output rate of a band.
 
     The filter is described by its frequencies. Its coefficients are designed
@@ -203,36 +199,17 @@ class LFPBandParams(CheckedRowsMixin, SpyglassParams, dj.Lookup):
     min_segment_s: double              # shorter stretches are left out of the valid times, in s
     """
 
+    _edge_columns = (
+        "low_stop_hz",
+        "low_pass_hz",
+        "high_pass_hz",
+        "high_stop_hz",
+    )
+    _usual_rate = 1000.0
     _default_rows = [
         ("theta_5_11", 4.0, 5.0, 11.0, 12.0, None, 1.0),
         ("ripple_150_250", 140.0, 150.0, 250.0, 260.0, None, 1.0),
     ]
-
-    @staticmethod
-    def _check_row(row: dict) -> dict:
-        """Return the row with its values as floats, or raise."""
-        return check_filter_row(
-            row, "lfp_band_params_name", _EDGE_COLUMNS, rate_is_optional=True
-        )
-
-    def plot_response(self, sampling_rate: float = 1000.0):
-        """Draw what the filter of one row keeps and how far it reaches.
-
-        Parameters
-        ----------
-        sampling_rate : float, optional
-            Rate of the LFP, in Hz.
-
-        Returns
-        -------
-        matplotlib.figure.Figure
-            Gain by frequency, and coefficients by time with the edge margin.
-        """
-        self.ensure_single_entry()
-        row = self.fetch1()
-        return plot_filter_response(
-            band_edges(row), sampling_rate, row["lfp_band_params_name"]
-        )
 
 
 @schema
@@ -284,10 +261,10 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
 
     The file holds the target interval and, where the LFP goes on beyond it, a
     margin on each side, so that phase is right up to the edges of the target.
-    It also holds samples that are not valid: near gaps and artifacts, and during artifacts, where a
-    straight line was filtered instead of the data. Read it with
-    ``fetch1_dataframe``, which leaves out the margins on each side and marks
-    the samples that are not valid as NaN.
+    It also holds samples that are not valid: near gaps and artifacts, and
+    during artifacts, where a straight line was filtered instead of the data.
+    Read it with ``fetch1_dataframe``, which leaves out the margins on each side
+    and marks the samples that are not valid as NaN.
 
     An artifact that is only on a few signal electrodes is not removed. See
     ``LFPArtifactDetection.Electrode`` for the artifacts of each electrode.
@@ -342,11 +319,11 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             naming_row("LFPBandSelection", key),
             stored_lfp.open() as (lfp, timestamps, segments),
         ):
-            bandpass = design_bandpass(params, segments.sampling_rate)
+            bandpass = LFPBandParams.design(params, segments.sampling_rate)
             margin, decimation = bandpass.margin_samples, bandpass.decimation
 
-            artifact_bounds = band_artifact_bounds(
-                removed_times, timestamps, segments
+            artifact_bounds = intervals_to_bounds(
+                timestamps, removed_times, segments
             )
             source = make_band_source(
                 lfp, references, artifact_bounds, segments
@@ -364,8 +341,8 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
 
             # Whole output samples, or the first target sample lacks a phase.
             stored_margin = -(-margin // decimation) * decimation
-            target_bounds = mask_to_bounds(
-                samples_in_intervals(timestamps, target_times), segments.bounds
+            target_bounds = intervals_to_bounds(
+                timestamps, target_times, segments
             )
             stored_bounds = widen_bounds(
                 target_bounds, stored_margin, segments.bounds
@@ -640,8 +617,6 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         ``unit``, in the shape of the band.
         """
         try:
-        # It would stay in memory, next to the result and its copy.
-        del band
             row = self.fetch_nwb()[0]
             source = row["lfp_band"]
             electrode_ids = [int(e) for e in series_electrode_ids(source)]
@@ -650,10 +625,6 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
                 if missing:
                     raise ValueError(
                         f"Electrodes {missing} are not in this band, which has "
-        kept = np.flatnonzero(in_target)
-        if len(kept) and kept[-1] - kept[0] == len(kept) - 1:
-            # One stretch needs no copy of the values.
-            in_target = slice(kept[0], kept[-1] + 1)
                         f"{electrode_ids}"
                     )
                 positions = [electrode_ids.index(e) for e in electrode_list]
@@ -669,6 +640,8 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
 
         valid_times = fetch_valid_times(row)
         values = compute(band, times_to_bounds(times, row["segment_times"]))
+        # It would stay in memory, next to the result and its copy.
+        del band
         in_target = samples_in_intervals(times, row["target_times"])
         if not include_invalid:
             is_valid = samples_in_intervals(times, valid_times)
@@ -677,6 +650,10 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
                 f"{np.sum(~is_valid[in_target])} of {np.sum(in_target)} "
                 "samples are NaN because they are outside the valid times"
             )
+        kept = np.flatnonzero(in_target)
+        if len(kept) and kept[-1] - kept[0] == len(kept) - 1:
+            # One stretch needs no copy of the values.
+            in_target = slice(kept[0], kept[-1] + 1)
         return electrode_frame(
             values[in_target],
             times[in_target],
@@ -815,18 +792,6 @@ def check_same_references(
             "this name is already used for the electrodes and references "
             f"{stored}, not {wanted}. Insert the new set under a new name"
         )
-
-
-def band_edges(params: Mapping) -> list[float]:
-    """Frequencies of a row of ``LFPBandParams``, as ``design_filter`` needs."""
-    return [params[column] for column in _EDGE_COLUMNS]
-
-
-def design_bandpass(params: Mapping, sampling_rate: float) -> FilterPlan:
-    """Design the filter of a row of ``LFPBandParams`` for an LFP at a rate."""
-    return plan_filter(
-        band_edges(params), sampling_rate, params["target_sampling_rate"]
-    )
 
 
 def _fetch_inputs(key: dict) -> list:

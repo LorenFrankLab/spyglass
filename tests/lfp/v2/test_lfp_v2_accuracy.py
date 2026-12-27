@@ -77,8 +77,8 @@ def run_all_steps(v2, as_source):
             segments,
             v2.artifacts.parse_artifact_params(algorithm, params),
         )
-        artifact_bounds = v2.artifacts.band_artifact_bounds(
-            artifacts.removed_with(references.values()), lfp_times, segments
+        artifact_bounds = v2.valid.intervals_to_bounds(
+            lfp_times, artifacts.removed_with(references.values()), segments
         )
 
         # Band
@@ -86,10 +86,7 @@ def run_all_steps(v2, as_source):
         margin = bandpass.margin_samples
         # Stored with a margin on each side of the target, for its phase.
         stored = v2.segments.widen_bounds(
-            v2.segments.mask_to_bounds(
-                v2.valid.samples_in_intervals(lfp_times, target),
-                segments.bounds,
-            ),
+            v2.valid.intervals_to_bounds(lfp_times, target, segments),
             margin,
             segments.bounds,
         )

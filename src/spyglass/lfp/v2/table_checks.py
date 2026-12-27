@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from uuid import UUID, uuid4
 
@@ -15,7 +15,12 @@ from spyglass.common.common_interval import Interval, IntervalList
 from spyglass.common.common_nwbfile import AnalysisNwbfile
 from spyglass.common.common_session import Session
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
-from spyglass.lfp.v2.filtering import check_filter_edges
+from spyglass.lfp.v2.filtering import (
+    FilterPlan,
+    check_filter_edges,
+    plan_filter,
+)
+from spyglass.lfp.v2.plotting import plot_filter_response
 from spyglass.lfp.v2.sources import series_electrode_ids
 
 # Interval lists named in a message.
@@ -84,14 +89,14 @@ class CheckedRowsMixin:
         columns = self.heading.names
         (name_column,) = self.primary_key
         if isinstance(rows, pd.DataFrame):
+            # As DataJoint does: a fetched frame has its key in the index.
+            if rows.index.names != [None]:
+                rows = rows.reset_index()
             rows = rows.to_records(index=False)
 
         new_rows = {}
         for row in rows:
             row = _row_to_dict(row, columns)
-            # As DataJoint does: a fetched frame has its key in the index.
-            if rows.index.names != [None]:
-                rows = rows.reset_index()
             missing = [c for c in columns if c not in row]
             unknown = [c for c in row if c not in columns]
             if missing or (unknown and not ignore_extra_fields):
@@ -114,45 +119,76 @@ class CheckedRowsMixin:
         return list(new_rows.values())
 
 
-def check_filter_row(
-    row: dict,
-    name_column: str,
-    edge_columns: Sequence[str],
-    *,
-    rate_is_optional: bool = False,
-) -> dict:
-    """Check a parameter row of a filter and give its values as floats.
+class FilterParamsMixin(CheckedRowsMixin):
+    """Parameter table of a filter and its output rate.
 
-    Parameters
-    ----------
-    row : dict
-        Name, filter frequencies, ``target_sampling_rate`` and
-        ``min_segment_s``.
-    name_column : str
-        Column of the name.
-    edge_columns : sequence of str
-        Columns of the frequencies, in the order of ``design_filter``.
-    rate_is_optional : bool, optional
-        Whether ``target_sampling_rate`` may be None.
+    It must set ``_edge_columns``, the columns of the frequencies in the order
+    of ``design_filter``, and ``_usual_rate``, the rate in Hz of the data that
+    it is mostly used for. If ``target_sampling_rate`` can be NULL, None keeps
+    the rate of the data.
     """
-    values = {c: value for c, value in row.items() if c != name_column}
-    rate = values["target_sampling_rate"]
-    has_no_rate = rate_is_optional and rate is None
-    if has_no_rate:
-        del values["target_sampling_rate"]
-    try:
-        values = {column: float(value) for column, value in values.items()}
-    except (TypeError, ValueError) as err:
-        raise ValueError(f"each value must be a number, not {values}") from err
-    check_filter_edges([values[column] for column in edge_columns])
-    if not has_no_rate and not 0 < values["target_sampling_rate"] < np.inf:
-        raise ValueError(
-            "target_sampling_rate must be positive, in Hz"
-            + (", or None" if rate_is_optional else "")
+
+    _edge_columns: tuple[str, ...]
+    _usual_rate: float
+
+    @classmethod
+    def design(cls, params: Mapping, sampling_rate: float) -> FilterPlan:
+        """Design the filter of a row for data at a rate, in Hz."""
+        return plan_filter(
+            cls._get_edges(params),
+            sampling_rate,
+            params["target_sampling_rate"],
         )
-    if not 0 <= values["min_segment_s"] < np.inf:
-        raise ValueError("min_segment_s must be 0 or more seconds")
-    return {**row, **values}
+
+    def plot_response(self, sampling_rate: float | None = None):
+        """Draw what the filter of one row keeps and how far it reaches.
+
+        Parameters
+        ----------
+        sampling_rate : float, optional
+            Rate of the data to filter, in Hz. By default 30 kHz for the raw
+            data of ``LFPParams``, and 1 kHz for the LFP of ``LFPBandParams``.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            Gain by frequency, and coefficients by time with the edge margin.
+        """
+        self.ensure_single_entry()
+        row = self.fetch1()
+        return plot_filter_response(
+            self._get_edges(row),
+            self._usual_rate if sampling_rate is None else sampling_rate,
+            row[self.primary_key[0]],
+        )
+
+    @classmethod
+    def _get_edges(cls, params: Mapping) -> list[float]:
+        """Frequencies of a row, as ``design_filter`` needs them."""
+        return [params[column] for column in cls._edge_columns]
+
+    def _check_row(self, row: dict) -> dict:
+        """Return the row with its values as floats, or raise."""
+        rate_is_optional = self.heading["target_sampling_rate"].nullable
+        values = {c: v for c, v in row.items() if c not in self.primary_key}
+        has_no_rate = rate_is_optional and row["target_sampling_rate"] is None
+        if has_no_rate:
+            del values["target_sampling_rate"]
+        try:
+            values = {column: float(value) for column, value in values.items()}
+        except (TypeError, ValueError) as err:
+            raise ValueError(
+                f"each value must be a number, not {values}"
+            ) from err
+        check_filter_edges(self._get_edges(values))
+        if not has_no_rate and not 0 < values["target_sampling_rate"] < np.inf:
+            raise ValueError(
+                "target_sampling_rate must be positive, in Hz"
+                + (", or None" if rate_is_optional else "")
+            )
+        if not 0 <= values["min_segment_s"] < np.inf:
+            raise ValueError("min_segment_s must be 0 or more seconds")
+        return {**row, **values}
 
 
 def _row_to_dict(row, columns: list[str]) -> dict:

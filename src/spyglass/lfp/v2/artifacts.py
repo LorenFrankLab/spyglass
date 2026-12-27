@@ -16,7 +16,6 @@ from spyglass.lfp.v2.time_segments import (
     bounds_to_mask,
     bounds_to_times,
     mask_to_bounds,
-    times_to_bounds,
     widen_bounds,
 )
 
@@ -305,31 +304,6 @@ def detect_artifacts(
 
     is_artifact = params.is_on_enough(counts, source.n_electrodes)
     return ArtifactTimes(to_times(is_artifact), by_electrode)
-
-
-def band_artifact_bounds(
-    removed_times: np.ndarray, timestamps: np.ndarray, segments: TimeSegments
-) -> np.ndarray:
-    """Find the samples of the artifacts to remove from a band.
-
-    Parameters
-    ----------
-    removed_times : np.ndarray, shape (n_times, 2)
-        From ``ArtifactTimes.removed_with``, in seconds.
-    timestamps : np.ndarray, shape (n_time,)
-        Sample times of the LFP in seconds.
-    segments : TimeSegments
-        Segments of ``timestamps``.
-
-    Returns
-    -------
-    np.ndarray of int, shape (n_artifacts, 2)
-        Sample bounds in order. Artifacts that overlap or touch are merged,
-        except across a segment edge.
-    """
-    return _merge_bounds(
-        times_to_bounds(timestamps, removed_times), segments.bounds
-    )
 
 
 def _merge_bounds(bounds: np.ndarray, segment_bounds: np.ndarray) -> np.ndarray:
