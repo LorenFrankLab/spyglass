@@ -29,7 +29,7 @@ from spyglass.lfp.v2.sources import (
     series_electrode_ids,
 )
 from spyglass.lfp.v2.table_checks import (
-    FilterParamsMixin,
+    FilterParams,
     check_electrode_group,
     check_key_fields,
     check_session,
@@ -52,14 +52,14 @@ from spyglass.lfp.v2.time_segments import (
     plan_output,
 )
 from spyglass.lfp.v2.valid_times import lfp_valid_times
-from spyglass.utils import SpyglassMixin, SpyglassParams
+from spyglass.utils import SpyglassMixin
 from spyglass.utils.nwb_helper_fn import get_electrode_indices
 
 schema = dj.schema("lfp_v2")
 
 
 @schema
-class LFPParams(FilterParamsMixin, SpyglassParams, dj.Lookup):
+class LFPParams(FilterParams, dj.Lookup):
     """Lowpass filter and output rate of an LFP.
 
     The filter is described by its frequencies. Its coefficients are designed

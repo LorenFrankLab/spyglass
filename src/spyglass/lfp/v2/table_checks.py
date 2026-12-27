@@ -22,6 +22,7 @@ from spyglass.lfp.v2.filtering import (
 )
 from spyglass.lfp.v2.plotting import plot_filter_response
 from spyglass.lfp.v2.sources import series_electrode_ids
+from spyglass.utils import SpyglassParams
 
 # Interval lists named in a message.
 _MAX_NAMES = 20
@@ -36,11 +37,10 @@ def naming_row(table_name: str, key: Mapping) -> Iterator[None]:
         raise ValueError(f"{table_name} row {dict(key)}: {err}") from err
 
 
-class CheckedRowsMixin:
-    """Check and compare the rows of a parameter table when inserting them.
+class CheckedParams(SpyglassParams):
+    """Parameter table that checks and compares its rows when inserting them.
 
-    List it before ``SpyglassParams``, which refuses to change stored rows. The
-    table has one primary key attribute, the name. It must set
+    The table has one primary key attribute, the name. It must set
     ``_default_rows``, a list of tuples in column order, and ``_check_row``,
     which takes a complete row and returns the values to store or raises
     ``ValueError``.
@@ -119,7 +119,7 @@ class CheckedRowsMixin:
         return list(new_rows.values())
 
 
-class FilterParamsMixin(CheckedRowsMixin):
+class FilterParams(CheckedParams):
     """Parameter table of a filter and its output rate.
 
     It must set ``_edge_columns``, the columns of the frequencies in the order
