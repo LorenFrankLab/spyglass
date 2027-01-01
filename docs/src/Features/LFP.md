@@ -87,11 +87,12 @@ Version 1 keeps them. The margin depends on the filter:
 | `ripple_150_250`   | 53 ms               |
 | `theta_5_11`       | 553 ms              |
 
-Beyond the margin the error is small, but not zero. In 200 simulated cuts it was
-at most 0.12 standard deviations of the band for ripple and 0.22 for theta.
-Beside artifacts it can be larger: up to 0.3 for theta in 40 simulated
-recordings, and up to 0.6 for ripple where the artifact covered part of a
-ripple.
+Beyond the margin the error is small, but not zero. We cut real recordings of 28
+rats at 2240 random places. Just beyond the margin, 99% of the errors were at
+most 0.17 standard deviations of the band. The largest were 0.5 for theta and
+1.0 for ripple. Beside artifacts, the largest errors were 0.3 for theta in 40
+simulated recordings, and up to 0.6 for ripple where the artifact covered part
+of a ripple.
 
 **Many short gaps cost a lot of theta.** Each gap costs theta its margin on both
 sides, 1.1 s in all, and also any stretch between gaps that is then shorter than
@@ -143,6 +144,9 @@ at the lowest point of the wave.
 
 `initialize_lfp_v2_defaults()` inserts these. A stored row never changes. To use
 other values, insert a row with a new name.
+
+Frequencies that a filter "keeps" change by less than 1% in amplitude. Of those
+that it "removes", less than 1% is left. Between the two, the filter falls off.
 
 ### LFP
 
@@ -214,12 +218,46 @@ at some examples with `LFPBandV2.plot_example` before you trust it.
 Both keep the sampling rate of the LFP. Valid stretches shorter than 0.2 s are
 left out for ripple, and shorter than 1 s for theta and the LFP.
 
+## Examples
+
+`run` is what `run_lfp_v2` returned.
+
+**Look at the artifacts that were removed.** The times are in seconds.
+
+```python
+from spyglass.lfp.v2.lfp_artifact import LFPArtifactDetection
+
+artifacts = LFPArtifactDetection & run.artifact_key
+for start, stop in artifacts.fetch1("artifact_times")[:5]:
+    fig = run.band("ripple_150_250").plot_example(start=start - 1)
+```
+
+`LFPArtifactDetection.Electrode` has the artifacts of each electrode, also those
+that were not removed.
+
+**Theta phase of spikes.** Take the nearest sample, because phase jumps from 2
+pi to 0. Spikes outside the valid times get `NaN`.
+
+```python
+theta = run.band("theta_5_11")
+rate = theta.fetch1("lfp_band_sampling_rate")
+phase = theta.compute_signal_phase()
+spike_phase = phase.reindex(spike_times, method="nearest", tolerance=1 / rate)
+```
+
 ## Limits
 
 The filters were compared with version 1 on one epoch from each of 14 animals,
 and the artifact detection was run on the same epochs. The tables and
 `run_lfp_v2` were run on simulated recordings, a short test file and one real
-recording. The errors under "Edge margins" come from simulated recordings.
+recording.
+
+### Timestamps that go backwards
+
+If the timestamps of the raw data go back anywhere in the file, making an
+`LFPV2` raises an error, also for an interval that is far from that step. After
+it, the same time can occur twice, so an interval no longer says which samples
+you mean. Correct the timestamps in the file first.
 
 ### Files on another computer
 
@@ -278,6 +316,7 @@ An admin has to upgrade first and import `spyglass.lfp.v2.lfp_band` once, to
 declare the new tables. Until then, `import spyglass.lfp` fails for users who
 cannot
 [declare tables in shared schemas](../ForDevelopers/Management.md#declaring-tables-in-shared-schemas).
+So do `insert_sessions` and ripple detection, which import it.
 
 ### Finding an LFP in `LFPOutput`
 

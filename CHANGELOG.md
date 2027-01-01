@@ -31,7 +31,8 @@ from spyglass.common.common_user import UserEnvironment
 UserEnvironment().alter()
 
 # Declare the LFP V2 tables and the `LFPV2` part of `LFPOutput`. An admin must
-# import this first: until then, `import spyglass.lfp` fails for other users.
+# import this first: until then, `import spyglass.lfp` and `insert_sessions` fail
+# for other users.
 from spyglass.lfp.v2 import lfp_band
 ```
 
@@ -216,6 +217,8 @@ class MyTable(SpyglassMixin, dj.Manual): ...
     - `LFPArtifactDetection` searches `LFPV1`, `LFPV2` and `ImportedLFP`. Its
         `mad_default` needs an artifact on more than 25% of the electrodes, not
         10% as in version 1, because that marks fewer ripples #1743
+    - `LFPV1` refuses to compute an LFP whose old entry is still in `LFPOutput`,
+        and says how to delete it #1743
     - `LFPBandV2` leaves artifacts out of its valid times, including those on a
         reference electrode. Ripple detection cannot use its bands yet #1743
     - `run_lfp_v2` makes an LFP, its artifacts and its bands in one call, and
