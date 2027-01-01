@@ -699,13 +699,19 @@ band_electrode_group_name
     for band, row in band_rows.items():
         if not (row and lfp_rate):
             continue
-        stored_band = artifact_key and LFPBandV2 & _band_key(
+        band_key = artifact_key and _band_key(
             artifact_key, lfp_key, group_name, band
         )
+        stored_band = band_key and LFPBandV2 & band_key
         rate, margin_s = None, None
         if stored_band:
             rate, margin_s = stored_band.fetch1(
                 "lfp_band_sampling_rate", "edge_margin_s"
+            )
+            attempt(
+                band,
+                stored_band.check_references,
+                LFPBandElectrodeGroup.fetch_references(band_key),
             )
             if valid_times is not None:
                 attempt(

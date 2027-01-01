@@ -320,9 +320,10 @@ supported.
     to reuse them. Give new times a new name.
 - **Electrodes of an LFP electrode group.** If you add electrodes to a group
     after you made an LFP from it, that LFP is not reused. Make a new group.
-- **Electrodes of a band electrode group.** `create_group` refuses to change a
-    group. If you edit the rows of `LFPBandElectrodeGroup.Electrode` by hand,
-    the stored bands do not notice.
+- **Electrodes and references of a band electrode group.** `create_group`
+    refuses to change a group. A band stores the references it was made with. If
+    someone edits the rows of `LFPBandElectrodeGroup.Electrode` by hand, the
+    band is not reused. Make a new group.
 
 ### Deleting an electrode group
 

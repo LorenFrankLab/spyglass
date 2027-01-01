@@ -185,6 +185,45 @@ def test_target_that_was_edited(
     assert tables.band_selection.insert_selection(key) == key
 
 
+@pytest.mark.parametrize("edit", ["reference", "electrode"])
+def test_references_that_were_edited(
+    tables, waves, make_band_key, populate_band, add_target, edit
+):
+    """A band keeps its references, and is not reused for other ones."""
+    target = add_target(waves.name, "quiet", [[52, 56]])
+    group = f"edited {edit}"
+    key = make_band_key(
+        waves.name, [2], {2: 5}, band_group=group, target=target
+    )
+    row = populate_band(key)
+    before = row.fetch1_dataframe()
+    members = tables.band_group.Electrode
+    member = (members & key).fetch1()
+    if edit == "reference":
+        members.update1({**member, "reference_electrode_id": 9})
+        now = {2: 9}
+    else:
+        members.insert1({**member, "electrode_id": 11})
+        now = {2: 5, 11: 5}
+
+    pd.testing.assert_frame_equal(row.fetch1_dataframe(), before)
+    assert row.fetch1("electrode_references") == {2: 5}
+    assert "minus electrode 5" in _titles(row.plot_example())
+    with pytest.raises(ValueError, match="changed after this band") as error:
+        tables.band_selection.insert_selection(key)
+    message = str(error.value)
+    assert f"{{2: 5}} then, {now} now" in message
+    printed = re.search(r"\(LFPBandV2 & (.*)\)\.delete\(\)", message)[1]
+    assert (tables.band & ast.literal_eval(printed)).fetch("KEY") == [key]
+
+
+def _titles(fig):
+    import matplotlib.pyplot as plt
+
+    plt.close(fig)
+    return " ".join(ax.get_title(loc="left") for ax in fig.axes)
+
+
 def test_says_how_many_samples_are_nan(
     tables, waves, make_band_key, populate_band, add_target, monkeypatch
 ):

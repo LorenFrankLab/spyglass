@@ -245,12 +245,13 @@ class LFPBandSelection(SpyglassMixin, dj.Manual):
         ValueError
             If ``key`` has missing or unknown fields, if its parts do not exist
             or do not fit together, or if the band was made and its target
-            interval changed since.
+            interval, electrodes or references changed since.
         """
         key = check_key_fields(cls(), key)
         with naming_row(cls.__name__, key):
-            _, stored_lfp, *_, target_times = _fetch_inputs(key)
+            _, stored_lfp, references, _, target_times = _fetch_inputs(key)
             if made := LFPBandV2 & key:
+                made.check_references(references)
                 made.check_times(target_times, stored_lfp.valid_times)
         cls().insert1(key, skip_duplicates=True)
         return key
@@ -270,8 +271,9 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
     An artifact that is only on a few signal electrodes is not removed. See
     ``LFPArtifactDetection.Electrode`` for the artifacts of each electrode.
 
-    The target times are stored with the band, so it stays the same if someone
-    edits the interval in ``IntervalList``.
+    The target times and the references are stored with the band, so it stays
+    the same if someone edits them in ``IntervalList`` or
+    ``LFPBandElectrodeGroup``.
 
     Steps
     -----
@@ -292,6 +294,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
     edge_margin_s: double           # time beside an artifact, gap or end that is not valid, in s
     segment_times: longblob         # first and last sample time of each stored stretch without gaps, shape (n, 2), in s
     target_times: longblob          # target interval when the band was made, shape (n, 2), in s
+    electrode_references: blob      # electrode subtracted from each electrode when the band was made, None for none
     """
 
     def make_fetch(self, key: dict) -> list:
@@ -384,6 +387,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             "edge_margin_s": bandpass.margin_s,
             "segment_times": bounds_to_times(band_times, grid.output_bounds),
             "target_times": target_times,
+            "electrode_references": references,
         }
         return [valid_times, row]
 
@@ -505,6 +509,27 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
                 f"(LFPBandV2 & {key}).delete()"
             )
 
+    def check_references(self, references: Mapping[int, int | None]) -> None:
+        """Raise if the electrodes or references changed after this band.
+
+        Parameters
+        ----------
+        references : mapping of int to int or None
+            Reference of each electrode of the group as it is now.
+        """
+        key, made_with = self.fetch1(
+            "KEY", "electrode_references", log_export=False
+        )
+        if made_with != references:
+            key["lfp_merge_id"] = str(key["lfp_merge_id"])
+            raise ValueError(
+                "the band electrode group "
+                f"'{key['lfp_band_electrode_group_name']}' changed after this "
+                f"band was made: references {made_with} then, "
+                f"{references} now. Put the new ones in a group with a new "
+                f"name, or delete the band with (LFPBandV2 & {key}).delete()"
+            )
+
     def plot_example(
         self,
         electrode: int | None = None,
@@ -541,7 +566,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         """
         self.ensure_single_entry()
         row = self.fetch1()
-        references = LFPBandElectrodeGroup.fetch_references(row)
+        references = row["electrode_references"]
         if electrode is None:
             electrode = next(iter(references))
         if electrode not in references:

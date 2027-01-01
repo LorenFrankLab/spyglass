@@ -750,6 +750,34 @@ def test_times_that_changed_after_a_band_was_made(
     assert "changed after this band was made" in problem
 
 
+def test_references_that_changed_after_a_band_was_made(
+    pipeline, tables, session, add_target
+):
+    """The call fits the group as it is now, but not the stored band."""
+    target = add_target(session.name, "new references", [[62, 66]])
+    call = dict(
+        nwb_file_name=session.name,
+        lfp_electrode_group_name="good",
+        target_interval_list_name=target,
+        artifact_params="none",
+        bands=["ripple_150_250"],
+        band_electrodes=[2],
+        band_electrode_group_name="edited",
+    )
+    pipeline.run_lfp_v2(**call, references={2: 5})
+    member = tables.band_group.Electrode & {
+        "nwb_file_name": session.name,
+        "lfp_band_electrode_group_name": "edited",
+    }
+    tables.band_group.Electrode.update1(
+        {**member.fetch1(), "reference_electrode_id": 9}
+    )
+    (problem,) = pipeline.preflight_lfp_v2(**call, references={2: 9}).problems
+    assert problem.startswith("ripple_150_250: the band electrode group")
+    with pytest.raises(ValueError, match="{2: 5} then, {2: 9} now"):
+        pipeline.run_lfp_v2(**call, references={2: 9})
+
+
 def test_bands_settings_need_bands(pipeline, session):
     for extra in (
         dict(references={2: 9}),
