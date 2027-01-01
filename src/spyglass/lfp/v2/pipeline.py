@@ -557,7 +557,15 @@ band_electrode_group_name
         with its fix, what already exists, the true output rates and the edge
         margins.
     """
-    bands = [bands] if isinstance(bands, str) else dict.fromkeys(bands or ())
+    bands = [bands] if isinstance(bands, str) else list(bands or ())
+    for name in (lfp_params, artifact_params, *bands):
+        if not isinstance(name, str | None):
+            raise TypeError(
+                "lfp_params, artifact_params and bands take names of stored "
+                f"parameters, not {name!r}. Insert the values under a name in "
+                "LFPParams, LFPArtifactParams or LFPBandParams first"
+            )
+    bands = list(dict.fromkeys(bands))
     lfp_key = {
         "nwb_file_name": nwb_file_name,
         "lfp_electrode_group_name": lfp_electrode_group_name,
@@ -652,7 +660,10 @@ band_electrode_group_name
         try:
             attempt("LFP", stored_lfp.check_electrodes)
         except FileNotFoundError as err:
-            problems.append(f"LFP: {err}")
+            problems.append(
+                f"LFP: {err}. Put the file back, or delete the LFP with "
+                f"(LFPV2 & {lfp_key}).delete() and make it again"
+            )
         lfp_rate = stored_lfp.fetch1("lfp_sampling_rate")
         if requested is not None:
             valid_times = attempt(
@@ -738,6 +749,16 @@ band_electrode_group_name
             f"copied into each new result file. Download it to {raw_path}"
         )
 
+    lfp_pass_hz = lfp_row["pass_hz"] if lfp_row else np.inf
+    if too_high := [
+        band
+        for band, row in band_rows.items()
+        if row and row["high_pass_hz"] > lfp_pass_hz
+    ]:
+        warnings.append(
+            f"{', '.join(too_high)}: the LFP filter weakens or removes "
+            f"frequencies above {lfp_pass_hz:g} Hz, which are in this band"
+        )
     if members and (bad := _describe_bad(members, wanted)):
         warnings.append(bad)
     return LFPPreflight(

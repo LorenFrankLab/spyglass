@@ -267,7 +267,7 @@ def test_only_chosen_electrodes_are_read(
     )
     everything = row.compute_signal_phase()
     signal_reads.clear()
-    phase = row.compute_signal_phase([9])
+    phase = row.compute_signal_phase(9)
     pair = row.compute_signal_phase([9, 2, 9])
     assert [width for _, width in signal_reads] == [1, 2]
     np.testing.assert_array_equal(phase, everything[[9]])
@@ -617,7 +617,7 @@ def test_group_that_another_process_made(
     [
         ([2, 99], None, r"\[99\] are not in the LFP electrode group"),
         ([2], {2: 99}, r"\[99\] are not in the LFP electrode group"),
-        ([2], {2: -1}, r"\[-1\] are not in the LFP electrode group"),
+        ([2], {2: -1}, "leave the electrode out of references"),
         ([2], {5: 9}, r"references has electrodes \[5\]"),
         ([2, 9], {2: 9, 9: 9}, r"\[9\] are their own reference"),
         ([2], {2: 11}, r"reference electrodes \[11\] are marked as bad"),

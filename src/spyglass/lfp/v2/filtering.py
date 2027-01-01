@@ -202,8 +202,8 @@ def design_filter(
     check_filter_edges(edges_hz)
     if edges_hz[-1] >= sampling_rate / 2:
         raise ValueError(
-            f"The highest filter frequency ({edges_hz[-1]} Hz) must be below "
-            f"half the sampling rate ({sampling_rate / 2} Hz). Choose "
+            f"The highest filter frequency ({edges_hz[-1]:g} Hz) must be below "
+            f"half the sampling rate ({sampling_rate / 2:.6g} Hz). Choose "
             "parameters with lower frequencies"
         )
     # The wider one would leave the filter too weak on its narrow side.
@@ -282,16 +282,17 @@ def plan_decimation(
     output_rate = sampling_rate / decimation
     if abs(output_rate - target_rate) > MAX_RATE_ERROR * target_rate:
         raise ValueError(
-            f"Cannot reach {target_rate} Hz from {sampling_rate} Hz by "
-            f"whole-number downsampling. The nearest rate is {output_rate} Hz. "
-            "Choose parameters with a target_sampling_rate near that"
+            f"Cannot reach {target_rate:.6g} Hz from {sampling_rate:.6g} Hz by "
+            f"whole-number downsampling. The nearest rate is {output_rate:.6g} "
+            "Hz. Choose parameters with a target_sampling_rate near that"
         )
     pass_hz, stop_hz = edges_hz[-2:]
     if stop_hz > output_rate - pass_hz:
         raise ValueError(
-            f"At {output_rate} Hz, frequencies up to {stop_hz} Hz would alias "
-            f"into the passband (up to {pass_hz} Hz). Lower the upper stop "
-            f"frequency to {output_rate - pass_hz} Hz, or raise the output rate"
+            f"At {output_rate:.6g} Hz, frequencies up to {stop_hz:g} Hz would "
+            f"alias into the passband (up to {pass_hz:g} Hz). Lower the upper "
+            f"stop frequency to {output_rate - pass_hz:.6g} Hz, or raise the "
+            "output rate"
         )
     return decimation, output_rate
 

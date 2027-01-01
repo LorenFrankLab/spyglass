@@ -430,13 +430,13 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         )
 
     def compute_analytic_signal(
-        self, electrode_list: Sequence[int] | None = None
+        self, electrode_list: int | Sequence[int] | None = None
     ) -> pd.DataFrame:
         """Compute the analytic signal of one row, in the target interval.
 
         Parameters
         ----------
-        electrode_list : sequence of int, optional
+        electrode_list : int or sequence of int, optional
             Electrodes to return, in this order. By default all.
 
         Returns
@@ -449,13 +449,13 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         return self._fetch_frame(analytic_signal, "uV", electrode_list)
 
     def compute_signal_phase(
-        self, electrode_list: Sequence[int] | None = None
+        self, electrode_list: int | Sequence[int] | None = None
     ) -> pd.DataFrame:
         """Compute the phase of one row, in the target interval.
 
         Parameters
         ----------
-        electrode_list : sequence of int, optional
+        electrode_list : int or sequence of int, optional
             Electrodes to return, in this order. By default all.
 
         Returns
@@ -468,13 +468,13 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         return self._fetch_frame(signal_phase, "rad", electrode_list)
 
     def compute_signal_power(
-        self, electrode_list: Sequence[int] | None = None
+        self, electrode_list: int | Sequence[int] | None = None
     ) -> pd.DataFrame:
         """Compute the power of one row, in the target interval.
 
         Parameters
         ----------
-        electrode_list : sequence of int, optional
+        electrode_list : int or sequence of int, optional
             Electrodes to return, in this order. By default all.
 
         Returns
@@ -634,7 +634,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         self,
         compute: Callable[[np.ndarray, np.ndarray], np.ndarray],
         unit: str,
-        electrode_list: Sequence[int] | None = None,
+        electrode_list: int | Sequence[int] | None = None,
         include_invalid: bool = False,
     ) -> pd.DataFrame:
         """Apply a function to the stored band and cut it to the target.
@@ -648,6 +648,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             source = row["lfp_band"]
             electrode_ids = [int(e) for e in series_electrode_ids(source)]
             if electrode_list is not None:
+                electrode_list = np.atleast_1d(electrode_list).tolist()
                 missing = sorted(set(electrode_list) - set(electrode_ids))
                 if missing:
                     raise ValueError(
@@ -730,6 +731,11 @@ def pair_references(
             "references must be a dictionary of electrode to reference, such "
             f"as {{12: 40, 13: 40}}, not {references!r}"
         ) from err
+    if -1 in references.values():
+        raise ValueError(
+            "-1 is not an electrode. For no reference, as -1 meant in version "
+            "1, leave the electrode out of references"
+        )
     if unused := sorted(set(references) - set(electrodes)):
         raise ValueError(
             f"references has electrodes {unused}, which are not in electrodes "

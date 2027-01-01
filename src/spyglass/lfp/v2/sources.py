@@ -216,13 +216,20 @@ def open_series(
     Raises
     ------
     ValueError
-        If the file does not hold the series.
+        If the file is damaged or does not hold the series.
     FileNotFoundError
         If the file is not on disk and no shared source has it.
     """
     # Not from the shared cache, which keeps a file that was replaced since.
     if Path(path).exists():
-        with pynwb.NWBHDF5IO(path, "r", load_namespaces=True) as io:
+        try:
+            io = pynwb.NWBHDF5IO(path, "r", load_namespaces=True)
+        except OSError as err:
+            raise ValueError(
+                f"{path} cannot be read: {err}. Replace it with a complete "
+                "copy, or if it holds a result, delete that and make it again"
+            ) from err
+        with io:
             yield _get_series(io.read(), path, object_id)
         return
     nwbfile = get_nwb_file(path)

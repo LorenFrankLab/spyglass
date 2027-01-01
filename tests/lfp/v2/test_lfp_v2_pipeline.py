@@ -285,6 +285,20 @@ def test_stored_lfp_whose_file_is_nowhere(
         session.name, "good", target
     ).problems
     assert problem.startswith("LFP: ") and name in problem
+    assert f"(LFPV2 & {run.lfp_key}).delete()" in problem
+
+
+def test_damaged_file(pipeline, common, session, add_target, move_away):
+    """Such as a raw file that was only copied in part."""
+    target = add_target(session.name, "damaged raw", [[62, 65]])
+    path = Path(common.Nwbfile.get_abs_path(session.name))
+    put_back = move_away(path)
+    path.write_bytes(Path(f"{path}.moved").read_bytes()[:100_000])
+    (problem,) = pipeline.preflight_lfp_v2(session.name, "ca1", target).problems
+    assert problem.startswith(f"LFP: {path} cannot be read: ")
+    assert "complete copy" in problem
+    path.unlink()
+    put_back()
 
 
 def test_linked_raw_file_that_comes_back(
@@ -404,6 +418,33 @@ def test_names_to_choose_from(pipeline, tables, second_session):
     assert f"['{RAW_TIMES}', 'z', 'a_0'," in problem
     assert problem.endswith("] or the 12 others in IntervalList")
     (tables.group & {"nwb_file_name": second_session}).delete(safemode=False)
+
+
+@pytest.mark.parametrize(
+    "wrong", [dict(bands=[(5, 11)]), dict(lfp_params={"pass_hz": 400})]
+)
+def test_values_instead_of_names(pipeline, session, wrong):
+    with pytest.raises(TypeError, match="names of stored parameters, not"):
+        pipeline.preflight_lfp_v2(session.name, "ca1", "quiet", **wrong)
+
+
+def test_band_above_the_lfp(pipeline, tables, session):
+    """The LFP keeps up to 400 Hz."""
+    tables.band_params.insert(
+        [
+            ("just above", 340, 350, 401, 411, None, 1),
+            ("up to 400", 340, 350, 400, 410, None, 1),
+        ]
+    )
+    report = pipeline.preflight_lfp_v2(
+        session.name,
+        "good",
+        "quiet",
+        artifact_params="mad_default",
+        bands=["up to 400", "just above"],
+    )
+    (warning,) = report.warnings
+    assert warning.startswith("just above: the LFP filter")
 
 
 def test_artifact_params_have_to_be_chosen(pipeline, session):
