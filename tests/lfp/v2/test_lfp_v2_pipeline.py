@@ -1357,7 +1357,14 @@ def test_find_results_of_two_lfp_params(pipeline, session, add_target):
     target = add_target(session.name, "two params", [[62, 65]])
     ids = {
         params: pipeline.run_lfp_v2(
-            session.name, "good", target, params, "none", "ripple_150_250"
+            session.name,
+            "good",
+            target,
+            params,
+            "none",
+            "ripple_150_250",
+            [5, 2],
+            {2: 9},
         ).lfp_merge_id
         for params in (DEFAULT, "v1_400_425_1khz")
     }
@@ -1368,6 +1375,8 @@ def test_find_results_of_two_lfp_params(pipeline, session, add_target):
     assert list(found.lfp_merge_id) == [
         i for i in ids.values() for _ in range(2)
     ]
+    assert list(found.electrodes) == [[2, 5, 9], [2, 5]] * 2
+    assert list(found.references) == [None, {2: 9}] * 2
 
 
 def test_describe_electrodes(pipeline, tables, session):
