@@ -138,6 +138,7 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
     ---
     -> IntervalList           # valid times of the LFP without artifacts
     artifact_times: longblob  # first and last sample time of each artifact, with the removal window, shape (n, 2), in s
+    spyglass_version: varchar(16)  # Spyglass that found them. LFPV2 and LFPBandV2 have theirs in the file
     """
 
     class Electrode(SpyglassMixinPart):
@@ -193,7 +194,14 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
         interval_key = insert_valid_times(
             key["nwb_file_name"], "lfp_v2_artifact", valid_times
         )
-        self.insert1({**key, **interval_key, "artifact_times": artifact_times})
+        self.insert1(
+            {
+                **key,
+                **interval_key,
+                "artifact_times": artifact_times,
+                "spyglass_version": self._spyglass_version,
+            }
+        )
         self.Electrode.insert(
             {**key, "electrode_id": electrode, "artifact_times": times}
             for electrode, times in times_by_electrode.items()

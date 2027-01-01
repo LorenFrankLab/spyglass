@@ -332,6 +332,8 @@ def test_pulse_is_found(tables, waves, make_lfp, detect_in, source):
     # The lowpass filter can reach further.
     assert np.all(np.abs(artifacts - pulse) < 0.1)
 
+    assert row.fetch1("spyglass_version") == row._spyglass_version
+
     # The interval is what is left of the valid times.
     interval = (tables.intervals & row.fetch1()).fetch1()
     assert interval["interval_list_name"].startswith("lfp_v2_artifact_")
