@@ -141,7 +141,8 @@ def test_constant_electrode(detect):
     x = _noise(1000, 2)
     x[:, 1] = 7.0
     x[100, 1] += 3
-    assert detect(x, "mad", MAD).by_electrode[1] == []
+    x[200, 1] += 10
+    assert detect(x, "mad", MAD).by_electrode[1] == [[195, 206]]
 
 
 def test_reference_artifacts_count_for_the_band(v2, detect):

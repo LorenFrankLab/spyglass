@@ -3,8 +3,9 @@ from datetime import datetime, timezone
 import h5py
 import numpy as np
 import pytest
-from pynwb import NWBFile
+from pynwb import NWBHDF5IO, NWBFile, TimeSeries
 from pynwb.ecephys import ElectricalSeries
+from pynwb.testing.mock.file import mock_NWBFile
 
 
 @pytest.fixture(scope="module")
@@ -189,3 +190,26 @@ def test_filtering_a_bridged_signal_in_chunks(
             band, coefficients, grid, chunk_samples=chunk
         )
         np.testing.assert_allclose(found, expected, atol=1e-5, rtol=0)
+
+
+def test_first_electrode_as_reference(v2, as_source, make_segments):
+    x = np.random.default_rng(0).normal(size=(50, 2))
+    _, segments = make_segments([50])
+    band = v2.sources.make_band_source(
+        as_source(x), {1: 0}, np.empty((0, 2), dtype=int), segments
+    )
+    np.testing.assert_array_equal(band.read(0, 50)[:, 0], x[:, 1] - x[:, 0])
+
+
+def test_file_that_was_replaced(v2, tmp_path):
+    """The new one is read, although the path is the same."""
+    path = tmp_path / "x.nwb"
+    for value in (1.0, 2.0):
+        nwbfile = mock_NWBFile()
+        series = TimeSeries(name="s", data=[value], unit="V", rate=1.0)
+        nwbfile.add_acquisition(series)
+        path.unlink(missing_ok=True)
+        with NWBHDF5IO(path, "w") as io:
+            io.write(nwbfile)
+        with v2.sources.open_series(str(path), series.object_id) as found:
+            assert found.data[0] == value

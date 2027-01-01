@@ -986,3 +986,52 @@ def test_deleting_the_lfp_deletes_what_was_made_from_it(
     # The same calls work again, although old interval lists stay behind.
     again = make_band_key(waves.name, lfp_group="deleted", target=target)
     assert len(populate_band(again)) == 1
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "fetch1_dataframe",
+        "compute_analytic_signal",
+        "compute_signal_phase",
+        "compute_signal_power",
+        "plot_example",
+    ],
+)
+def test_reading_needs_one_row(
+    waves, tables, make_band_key, populate_band, add_target, method
+):
+    target = add_target(waves.name, "quiet", [[52, 56]])
+    for params in ("theta_5_11", "ripple_150_250"):
+        populate_band(make_band_key(waves.name, params=params, target=target))
+    rows = tables.band & {"target_interval_list_name": target}
+    with pytest.raises(KeyError, match="1 entry"):
+        getattr(rows, method)()
+
+
+def test_target_in_two_parts(waves, make_band_key, populate_band, add_target):
+    """The time between them is left out, although values are stored there."""
+    target = add_target(waves.name, "two parts", [[52, 54], [55, 56.5]])
+    row = populate_band(
+        make_band_key(waves.name, params="ripple_150_250", target=target)
+    )
+    for frame in (
+        row.fetch1_dataframe(),
+        row.fetch1_dataframe(include_invalid=True),
+        row.compute_signal_phase(),
+    ):
+        times = frame.index.to_numpy()
+        assert len(times) == 2001 + 1501
+        assert not np.any((times > 54.0005) & (times < 54.9995))
+
+
+def test_rate_is_not_rounded(ingest_recording, make_band_key, populate_band):
+    rate = 9_999.4
+    times = np.arange(100_000) / rate
+    wave = 100 * np.sin(2 * np.pi * 8 * times)[:, None]
+    name = ingest_recording("lfpv2truerate", wave, [3], timestamps=times)
+    row = populate_band(
+        make_band_key(name, [3], lfp_electrodes=[3], artifacts="none")
+    )
+    stored = row.fetch1("lfp_band_sampling_rate")
+    assert stored == pytest.approx(rate / 10, abs=1e-4)

@@ -7,6 +7,7 @@ The recording has known theta and ripple waves, a pulse on every electrode at
 import doctest
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -110,12 +111,15 @@ def test_run_and_repeat(pipeline, tables, session, count_rows):
     """A repeat gives the same ids and adds no row to any table."""
     call = dict(
         nwb_file_name=session.name,
-        lfp_electrode_group_name="ca1",
+        lfp_electrode_group_name="repeat",
         target_interval_list_name="both pulses",
         artifact_params="mad_default",
         bands=BANDS,
         band_electrodes=[5, 2],
         references={2: 9},
+    )
+    tables.group.create_lfp_electrode_group(
+        session.name, "repeat", [2, 5, 9, 11]
     )
     before = count_rows()
     report = pipeline.preflight_lfp_v2(**call)
@@ -159,7 +163,7 @@ def test_run_and_repeat(pipeline, tables, session, count_rows):
 
     # The keys lead to the results.
     lfp_row = tables.output.LFPV2 & {"merge_id": first.lfp_merge_id}
-    assert lfp_row.fetch1("lfp_electrode_group_name") == "ca1"
+    assert lfp_row.fetch1("lfp_electrode_group_name") == "repeat"
     assert len(tables.artifacts & first.artifact_key) == 1
     theta = first.band("theta_5_11").fetch1_dataframe()
     expected = session.analytic("theta", 2, 9, theta.index.to_numpy()).real
@@ -195,8 +199,9 @@ def test_reports_true_rates_and_margins(pipeline, session, add_target):
     assert "stored" in after.summary() and "to make" not in after.summary()
 
 
-def test_lfp_only(pipeline, tables, session):
-    run = pipeline.run_lfp_v2(session.name, "good", "quiet")
+def test_lfp_only(pipeline, session, add_target):
+    target = add_target(session.name, "only an lfp", [[62, 69]])
+    run = pipeline.run_lfp_v2(session.name, "good", target)
     assert run.computed == {"LFP"}
     assert run.artifact_key is None and run.band_keys == {}
     assert run.references == {}
@@ -383,20 +388,22 @@ def test_shipped_params_that_were_not_inserted(
     assert pipeline.preflight_lfp_v2(**call)
 
 
-def test_names_to_choose_from(pipeline, tables, second_session):
+def test_names_to_choose_from(pipeline, tables, ingest_recording):
     """What a new user needs next is in the message."""
-    call = (second_session, "ca1", "sleep")
+    wave = np.sin(np.arange(20_000) / 200)[:, None] * [1, 2]
+    name = ingest_recording("lfpv2names", wave, [2, 5], rate=10_000.0)
+    call = (name, "ca1", "sleep")
     no_group, no_target = pipeline.preflight_lfp_v2(*call).problems
     assert "'ca1' does not exist" in no_group
     assert "has no LFP electrode groups yet. Make it with" in no_group
     assert (
         "LFPElectrodeGroup.create_lfp_electrode_group("
-        f"nwb_file_name='{second_session}', group_name='ca1', "
+        f"nwb_file_name='{name}', group_name='ca1', "
         "electrode_list=[...])"
     ) in no_group
     assert no_target.endswith(f"Choose one of ['{RAW_TIMES}']")
     tables.group.create_lfp_electrode_group(
-        nwb_file_name=second_session, group_name="ca1", electrode_list=[2, 5]
+        nwb_file_name=name, group_name="ca1", electrode_list=[2, 5]
     )
     (problem,) = pipeline.preflight_lfp_v2(*call[:1], "ca2", RAW_TIMES).problems
     assert "which has ['ca1']. Choose one of those, or make it" in problem
@@ -406,18 +413,17 @@ def test_names_to_choose_from(pipeline, tables, second_session):
     tables.intervals.insert(
         [
             {
-                "nwb_file_name": second_session,
-                "interval_list_name": name,
+                "nwb_file_name": name,
+                "interval_list_name": interval,
                 "valid_times": np.array([[1, 2]]),
                 "pipeline": pipeline_name,
             }
-            for name, pipeline_name in made_by.items()
+            for interval, pipeline_name in made_by.items()
         ]
     )
     (problem,) = pipeline.preflight_lfp_v2(*call).problems
     assert f"['{RAW_TIMES}', 'z', 'a_0'," in problem
     assert problem.endswith("] or the 12 others in IntervalList")
-    (tables.group & {"nwb_file_name": second_session}).delete(safemode=False)
 
 
 @pytest.mark.parametrize(
@@ -720,6 +726,9 @@ def test_row_inserted_by_hand_in_another_case(
     assert run.lfp_key == key
     assert run.computed == {"Artifacts", "ripple_150_250"}
     assert pipeline.run_lfp_v2(*call).computed == set()
+    found = pipeline.find_lfp_results(session.name)
+    found = found[found.target_interval_list_name == target]
+    assert list(found.electrodes) == [[2, 5, 9], [2, 5, 9]]
 
 
 @pytest.fixture
@@ -901,9 +910,10 @@ def _valid_by_hand(times, artifacts, margin, ends=None):
 
 
 def test_numbers_in_the_summary(pipeline, tables, session):
+    tables.group.create_lfp_electrode_group(session.name, "numbers", [2, 5, 9])
     run = pipeline.run_lfp_v2(
         session.name,
-        "good",
+        "numbers",
         "both pulses",
         artifact_params="mad half",
         bands=BANDS,
@@ -933,7 +943,7 @@ def test_numbers_in_the_summary(pipeline, tables, session):
         assert requested == 20.0
         assert share == pytest.approx(100 * seconds[stage] / 20, abs=0.051)
     assert text.splitlines()[0] == (
-        f"LFP v2: {session.name} / good / both pulses"
+        f"LFP v2: {session.name} / numbers / both pulses"
     )
     assert re.search(rf"LFP .* 1000\.00 Hz .*{DEFAULT}", text)
     assert re.search("Artifacts .* 1 found .*mad half", text)
@@ -944,6 +954,18 @@ def test_numbers_in_the_summary(pipeline, tables, session):
     assert f"LFP merge id: {run.lfp_merge_id}" in text
     assert "no data" not in text
     assert "cannot be used for ripple detection yet" in text
+
+
+def test_artifact_that_lasts_longer_on_the_reference(pipeline, monkeypatch):
+    """It is the one that all electrodes have, not another."""
+    found = SimpleNamespace(
+        group=np.array([[1.0, 2.0]]), by_electrode={9: np.array([[0.9, 2.1]])}
+    )
+    monkeypatch.setattr(pipeline, "fetch_artifact_times", lambda key: found)
+    run = SimpleNamespace(
+        band_keys={"theta": {}}, artifact_key={}, references={2: 9}
+    )
+    assert pipeline.LFPRun._count_reference_artifacts(run) == {}
 
 
 def test_requested_time_without_data(pipeline, session):
@@ -1299,27 +1321,29 @@ def test_failure_keeps_a_selection_that_was_there(
 def test_find_results_across_settings(
     pipeline,
     tables,
-    session,
-    second_session,
+    ingest_recording,
     make_lfp,
     detect_in,
     populate_band,
 ):
     """Two bands and two artifact settings on one LFP, and an LFP of v1."""
-    tables.group.create_lfp_electrode_group(second_session, "ca1", [2, 5])
-    empty = pipeline.find_lfp_results(second_session)
+    times = np.arange(100_000) / 10_000
+    wave = 100 * np.sin(2 * np.pi * 8 * times)[:, None] * [1, 2]
+    name = ingest_recording("lfpv2found", wave, [2, 5], timestamps=times)
+    tables.group.create_lfp_electrode_group(name, "ca1", [2, 5])
+    empty = pipeline.find_lfp_results(name)
     assert empty.empty
 
-    call = (second_session, "ca1", RAW_TIMES, DEFAULT)
+    call = (name, "ca1", RAW_TIMES, DEFAULT)
     runs = {
-        name: pipeline.run_lfp_v2(*call, name, BANDS)
-        for name in ("mad_default", "none")
+        artifacts: pipeline.run_lfp_v2(*call, artifacts, BANDS)
+        for artifacts in ("mad_default", "none")
     }
     assert runs["none"].lfp_merge_id == runs["mad_default"].lfp_merge_id
     assert runs["none"].computed == {"Artifacts", *BANDS}
-    v1_id, _ = make_lfp("LFPV1", second_session, "ca1", [2, 5])
+    v1_id, _ = make_lfp("LFPV1", name, "ca1", [2, 5])
     band_key = {
-        **detect_in(second_session, v1_id, "none"),
+        **detect_in(name, v1_id, "none"),
         "lfp_electrode_group_name": "ca1",
         "lfp_band_electrode_group_name": "electrodes_1",
         "lfp_band_params_name": "theta_5_11",
@@ -1327,7 +1351,7 @@ def test_find_results_across_settings(
     }
     populate_band(band_key)
 
-    found = pipeline.find_lfp_results(second_session)
+    found = pipeline.find_lfp_results(name)
     assert list(found.columns) == list(empty.columns)
     assert list(found.result) == ["LFP", *["band"] * 5]
     assert list(found.lfp_merge_id) == [runs["none"].lfp_merge_id] * 5 + [v1_id]
@@ -1400,8 +1424,7 @@ def test_export_holds_one_session(
 ):
     """Nothing of another session, and nothing for looking around."""
     add_target(second_session, "quiet", [[2, 8]])
-    if not tables.group & {"nwb_file_name": second_session}:
-        tables.group.create_lfp_electrode_group(second_session, "ca1", [2, 5])
+    tables.group.create_lfp_electrode_group(second_session, "ca1", [2, 5])
     call = ("ca1", "quiet", DEFAULT, "mad_default", BANDS)
     pipeline.run_lfp_v2(second_session, *call)
 

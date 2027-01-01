@@ -725,3 +725,17 @@ def test_import_first(lfp, dj_config):
         timeout=300,
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_dataframe_needs_one_row(tables, waves, make_lfp):
+    for group in ("one", "two"):
+        make_lfp("LFPV2", waves.name, group, [2, 5])
+    with pytest.raises(KeyError, match="1 entry"):
+        (tables.lfp & {"nwb_file_name": waves.name}).fetch1_dataframe()
+
+
+def test_session_without_raw_data(tables):
+    from spyglass.lfp.v2.lfp import fetch_raw
+
+    with pytest.raises(ValueError, match="no raw data in Raw"):
+        fetch_raw("none_.nwb")

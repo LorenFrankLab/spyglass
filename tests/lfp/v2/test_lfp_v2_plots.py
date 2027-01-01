@@ -274,3 +274,46 @@ def test_plot_response(
 
     with pytest.raises(KeyError, match="1 entry"):
         table().plot_response()
+
+
+def test_filter_plot_at_another_rate(plt, tables):
+    row = tables.band_params & {"lfp_band_params_name": "ripple_150_250"}
+    assert "2000 Hz" in row.plot_response(2000.0).get_suptitle()
+
+
+def test_shaded_parts_of_the_filter_plot(plt, tables):
+    """The passband on the left, and the margin in ms on the right."""
+    row = tables.band_params & {"lfp_band_params_name": "ripple_150_250"}
+    by_frequency, by_time = row.plot_response().axes
+    for ax, expected in ((by_frequency, [150, 250]), (by_time, [-53, 53])):
+        (patch,) = ax.patches
+        box = patch.get_extents().transformed(ax.transData.inverted())
+        np.testing.assert_allclose([box.x0, box.x1], expected, atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "params, duration_s", [("theta_5_11", 4 * 0.553), ("ripple_150_250", 2)]
+)
+def test_plot_example_without_artifacts(
+    plt, waves, make_band_key, populate_band, add_target, params, duration_s
+):
+    """It starts with the valid times."""
+    target = add_target(waves.name, "no pulse", [[52, 54], [55, 57]])
+    band = populate_band(
+        make_band_key(
+            waves.name, artifacts="none", params=params, target=target
+        )
+    )
+    bottom = band.plot_example().axes[1]
+    assert "52.000 s" in bottom.get_xlabel()
+    last = bottom.lines[0].get_xdata()[-1]
+    assert last == pytest.approx(duration_s, abs=0.002)
+
+
+def test_plot_example_starts_with_the_first_artifact(tables):
+    """In time. Those of the references are listed last."""
+    from spyglass.lfp.v2.lfp_band import _choose_start
+
+    artifacts = np.array([[60, 60.1], [40, 40.1]])
+    valid = np.array([[30, 39.9], [40.2, 59.9], [60.2, 80]])
+    assert _choose_start(artifacts, valid, 0.1, 2) == pytest.approx(39.05)

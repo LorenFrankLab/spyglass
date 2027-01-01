@@ -275,3 +275,23 @@ def test_memory_depends_on_chunk_not_length(v2):
     )
     assert long < 1.05 * short
     assert _peak_megabytes(v2, 6_000_000, 1_500_000) > 2 * long
+
+
+@pytest.mark.parametrize(
+    "edges, rate, margin_ms",
+    [
+        ((400, 500), 30_000, 5),
+        ((400, 425), 30_000, 19),
+        ((140, 150, 250, 260), 1000, 53),
+        ((4, 5, 11, 12), 1000, 553),
+    ],
+)
+def test_margins_of_the_shipped_filters(v2, edges, rate, margin_ms):
+    """As listed in the documentation."""
+    plan = v2.filtering.plan_filter(edges, rate, 1000)
+    assert round(1000 * plan.margin_s) == margin_ms
+
+
+def test_description_names_pass_and_stop(v2):
+    lowpass = v2.filtering.plan_filter((400, 500), 30_000, 1000)
+    assert "pass 400 Hz, stop 500 Hz" in lowpass.describe()

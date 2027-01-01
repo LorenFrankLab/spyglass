@@ -126,6 +126,8 @@ def test_ignored_starting_time_is_refused(v2):
         # Shortened, but still counted from zero.
         check(regular(10_000, 1000.0, 50.0), np.array([[2, 3], [4, 8]]))
     check(regular(10_000, 1000.0, 5.0), np.array([[5, 15]]))
+    # Too long for the recording wherever it starts, which is another problem.
+    check(regular(10_000, 1000.0, 5.0), np.array([[5, 20]]))
     check(regular(10_000, 1000.0, 0.0), np.array([[0, 10]]))
     check(5 + np.arange(10_000) / 1000, np.array([[0, 10]]))
 
@@ -264,3 +266,17 @@ def test_bounds_and_masks(v2):
         v2.segments.widen_bounds(bounds, 2, segments),
         [[0, 5], [2, 5], [5, 6], [6, 10], [9, 12]],
     )
+
+
+@pytest.mark.parametrize(
+    "requests",
+    [
+        [[0, 0.08], [0.02, 0.03]],  # one inside the other
+        [[0.06, 0.08], [0, 0.0505]],  # they touch
+    ],
+)
+def test_requests_without_a_gap_are_one_piece(v2, make_segments, requests):
+    times, segments = make_segments([100])
+    grid = v2.segments.plan_output(times, segments, requests, 10)
+    assert grid.output_bounds.tolist() == [[0, 9]]
+    np.testing.assert_array_equal(grid.input_indices(), np.arange(0, 81, 10))
