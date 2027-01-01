@@ -123,8 +123,7 @@ at the lowest point of the wave.
 | `LFPV1`                                                      | `LFPV2`                                                                                               |
 | `LFPArtifactDetectionParameters`                             | `LFPArtifactParams`                                                                                   |
 | `default_mad`                                                | `mad_default`. It needs more than 25% of electrodes, not 10%. It removes 25 ms on each side, not 5 ms |
-| `default_difference`                                         | `difference_default`. Its thresholds are in microvolts                                                |
-| `amplitude_thresh_1st`, `amplitude_thresh_2nd`               | `amplitude_thresh_1st_uv`, `amplitude_thresh_2nd_uv`                                                  |
+| `default_difference`                                         | No equivalent. In 14 animals it marked 34% of the ripples of the median animal as artifacts           |
 | `default_difference_ref` and other `referencing`             | No equivalent. Artifacts are found without a reference                                                |
 | `none`                                                       | `none`                                                                                                |
 | `LFPArtifactDetectionSelection`                              | `LFPArtifactSelection`. It takes the `merge_id` of the LFP                                            |
@@ -160,11 +159,6 @@ other values, insert a row with a new name.
     electrodes. A scaled MAD is similar to a standard deviation. It removes 25
     ms on each side. **Start with this one**, because it adapts to each
     electrode.
-- `difference_default`: marks samples where the signal changes by more than 500
-    uV within 15 ms on at least 10% of the electrodes, and has a range of more
-    than 1000 uV within 40 ms on at least 5% of them. It removes 5 ms on each
-    side. Use it only if you know how large your artifacts are. **It can mark
-    many ripples as artifacts**, see below.
 - `none`: finds nothing. Use it to keep artifacts on purpose.
 
 An artifact that is only on a few electrodes is not removed from their bands,
@@ -173,13 +167,12 @@ at some with `LFPBandV2.plot_example`, because large sharp waves and dentate
 spikes are counted as well. If they are artifacts, leave the electrode out: a
 jump on one electrode can look like a ripple.
 
-**Bursts of muscle activity**, such as chewing, are a problem for both. They
-have power between 150 and 250 Hz, so they can look like ripples. In simulated
-recordings with `mad_default`:
+**Bursts of muscle activity**, such as chewing, are a problem. They have power
+between 150 and 250 Hz, so they can look like ripples. In simulated recordings
+with `mad_default`:
 
 - **Small bursts**, no larger than the rest of the LFP, were never found, and
-    each made a false ripple. `difference_default` found about two in three, but
-    also marked many ripples.
+    each made a false ripple.
 - **Large bursts** were nearly always found, but not always whole. Their weak
     beginning or end can stay in the valid times and look like a ripple. This
     happened to 24 of 200 bursts, in 22 of 40 recordings.
@@ -188,11 +181,10 @@ So look at the ripples you detect beside artifacts, or while the animal chews or
 grooms.
 
 In a small group, a few electrodes are enough. `mad_default` needs one electrode
-in a group of up to 3, and two in a group of 4 to 7. `difference_default` needs
-one in a group of up to 10.
+in a group of up to 3, and two in a group of 4 to 7.
 
-**Both can mark real ripples as artifacts.** We ran them on one epoch from each
-of 14 animals, with 14 to 56 electrodes, and counted the ripples that overlap a
+**It can mark real ripples as artifacts.** We ran it on one epoch from each of
+14 animals, with 14 to 56 electrodes, and counted the ripples that overlap a
 marked time. Ripples were detected without a limit on running speed.
 
 | Parameters                                   | Median animal | Range      |
@@ -200,19 +192,18 @@ marked time. Ripples were detected without a limit on running speed.
 | `mad_default`                                | 3%            | 0 to 21%   |
 | The same, with 15% of the electrodes         | 6%            | 0 to 48%   |
 | The same, with 10% of the electrodes (as v1) | 9%            | 0.3 to 66% |
-| `difference_default`                         | 34%           | 3 to 86%   |
 
 A likely reason is where the electrodes are. Sharp waves are largest in the
 stratum radiatum, and dentate spikes in the dentate gyrus, so a few electrodes
 there can pass the threshold together. In 12 simulated recordings with 2 of 16
 electrodes in the dentate gyrus, 10% of the electrodes removed every dentate
-spike, and 25% removed none. `difference_default` also removed every one.
+spike, and 25% removed none.
 
 In the animal with 21%, most of the marked events that we looked at seemed to be
 movement artifacts. A higher proportion also misses more artifacts. In one
 recording, every electrode had sharp pulses for 9 s. `mad_default` left part of
 them in, and with them about 17 false ripples; with 15% it was about 6. So look
-at some examples with `LFPBandV2.plot_example` before you trust any of them.
+at some examples with `LFPBandV2.plot_example` before you trust it.
 
 ### Bands
 
@@ -332,14 +323,6 @@ supported.
 - **Electrodes of a band electrode group.** `create_group` refuses to change a
     group. If you edit the rows of `LFPBandElectrodeGroup.Electrode` by hand,
     the stored bands do not notice.
-
-### Artifact thresholds
-
-The thresholds of the `difference` algorithm are in microvolts, and their names
-end in `_uv`. In version 1 they were in the units of the raw file, so its names
-are refused. The numbers mean the same only if the `conversion` of the raw
-series is 1e-6, as in files from `trodes_to_nwb`. For other files, multiply a
-version 1 threshold by the microvolts per count (`conversion` times 1e6).
 
 ### Deleting an electrode group
 

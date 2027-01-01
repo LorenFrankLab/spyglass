@@ -408,7 +408,7 @@ def test_names_to_choose_from(pipeline, tables, second_session):
 def test_artifact_params_have_to_be_chosen(pipeline, session):
     with pytest.raises(ValueError, match="needed to make bands") as error:
         pipeline.run_lfp_v2(session.name, "ca1", "quiet", bands=BANDS)
-    for name in ("none", "mad_default", "difference_default"):
+    for name in ("none", "mad_default"):
         assert f"'{name}'" in str(error.value)
 
 

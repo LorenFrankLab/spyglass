@@ -7,7 +7,6 @@ from dataclasses import dataclass, fields
 from numbers import Real
 
 import numpy as np
-from scipy.ndimage import maximum_filter1d, minimum_filter1d
 from scipy.stats import norm
 
 from spyglass.lfp.v2.sources import MicrovoltSource
@@ -18,10 +17,6 @@ from spyglass.lfp.v2.time_segments import (
     mask_to_bounds,
     widen_bounds,
 )
-
-# Time over which the difference detector measures a fast change, as in v1,
-# which uses 15 samples at 1 kHz.
-_FAST_CHANGE_MS = 15.0
 
 # Electrodes held in memory at once. Reading any number of them takes a pass
 # over the whole file.
@@ -67,105 +62,25 @@ class MadParams:
             lambda x: 0 <= x < 1,
         )
 
-    def find_exceeding(
-        self, signal: np.ndarray, segments: TimeSegments
-    ) -> np.ndarray:
-        """Mark the samples far from the median, shape (1, n_time)."""
+    def find_exceeding(self, signal: np.ndarray) -> np.ndarray:
+        """Mark the samples far from the median, shape (n_time,)."""
         distance = np.abs(signal - np.median(signal))
         mad = np.median(distance) / norm.ppf(0.75)
         # A constant electrode has no spread to compare with.
         if np.isclose(mad, 0.0):
             mad = 1.0
-        return (distance / mad > self.mad_thresh)[None]
+        return distance / mad > self.mad_thresh
 
     def is_on_enough(self, counts: np.ndarray, n_electrodes: int) -> np.ndarray:
-        """Apply the proportion rule to ``counts``, shape (1, n_time)."""
-        return counts[0] > self.proportion_above_thresh * n_electrodes
+        """Apply the proportion rule to ``counts``, shape (n_time,)."""
+        return counts > self.proportion_above_thresh * n_electrodes
 
 
-@dataclass(frozen=True)
-class DifferenceParams:
-    """Parameters of the ``difference`` algorithm.
-
-    A sample is an artifact when the signal changes by more than
-    ``amplitude_thresh_1st_uv`` over the 15 ms around it, and its range within
-    the local window exceeds ``amplitude_thresh_2nd_uv``. Each condition must
-    hold on at least its own proportion of the electrodes.
-
-    Parameters
-    ----------
-    amplitude_thresh_1st_uv, amplitude_thresh_2nd_uv : float
-        Thresholds in microvolts.
-    proportion_above_thresh_1st, proportion_above_thresh_2nd : float
-        Proportion of electrodes, above 0 and up to 1.
-    removal_window_ms : float
-        Half of this is added to each side of an artifact.
-    local_window_ms : float
-        Full width of the window for the second threshold.
-    """
-
-    amplitude_thresh_1st_uv: float
-    proportion_above_thresh_1st: float
-    amplitude_thresh_2nd_uv: float
-    proportion_above_thresh_2nd: float
-    removal_window_ms: float
-    local_window_ms: float
-
-    def __post_init__(self) -> None:
-        for name in (
-            "amplitude_thresh_1st_uv",
-            "amplitude_thresh_2nd_uv",
-            "local_window_ms",
-        ):
-            _check(self, name, "above 0", lambda x: x > 0)
-        for name in (
-            "proportion_above_thresh_1st",
-            "proportion_above_thresh_2nd",
-        ):
-            _check(self, name, "above 0 and at most 1", lambda x: 0 < x <= 1)
-        _check(self, "removal_window_ms", "0 or more", lambda x: x >= 0)
-
-    def find_exceeding(
-        self, signal: np.ndarray, segments: TimeSegments
-    ) -> np.ndarray:
-        """Mark the samples above each threshold, shape (2, n_time)."""
-        n_steps = _to_samples(_FAST_CHANGE_MS, segments)
-        n_before = (n_steps - 1) // 2
-        n_after = n_steps - n_before
-        half_local = max(1, _to_samples(self.local_window_ms / 2, segments))
-
-        exceeds = np.empty((2, len(signal)), dtype=bool)
-        for a, b in segments.bounds:
-            x = signal[a:b]
-            index = np.arange(len(x))
-            change = (
-                x[np.minimum(index + n_after, len(x) - 1)]
-                - x[np.maximum(index - n_before, 0)]
-            )
-            # Repeating the edge sample adds nothing to a minimum or maximum.
-            window = dict(size=2 * half_local, mode="nearest")
-            local_range = maximum_filter1d(x, **window) - minimum_filter1d(
-                x, **window
-            )
-            exceeds[0, a:b] = np.abs(change) > self.amplitude_thresh_1st_uv
-            exceeds[1, a:b] = local_range > self.amplitude_thresh_2nd_uv
-        return exceeds
-
-    def is_on_enough(self, counts: np.ndarray, n_electrodes: int) -> np.ndarray:
-        """Apply both proportion rules to ``counts``, shape (2, n_time)."""
-        proportions = np.array(
-            [self.proportion_above_thresh_1st, self.proportion_above_thresh_2nd]
-        )
-        needed = np.ceil(n_electrodes * proportions)
-        return np.all(counts >= needed[:, None], axis=0)
-
-
-ArtifactParams = NoArtifactParams | MadParams | DifferenceParams
+ArtifactParams = NoArtifactParams | MadParams
 
 ARTIFACT_ALGORITHMS = {
     "none": NoArtifactParams,
     "mad": MadParams,
-    "difference": DifferenceParams,
 }
 
 
@@ -228,7 +143,7 @@ def parse_artifact_params(
 
     Returns
     -------
-    NoArtifactParams, MadParams or DifferenceParams
+    NoArtifactParams or MadParams
 
     Raises
     ------
@@ -271,7 +186,7 @@ def detect_artifacts(
         Sample times in seconds.
     segments : TimeSegments
         Segments of ``timestamps``. Window lengths use its sampling rate.
-    params : NoArtifactParams, MadParams or DifferenceParams
+    params : NoArtifactParams or MadParams
 
     Returns
     -------
@@ -291,14 +206,14 @@ def detect_artifacts(
         )
 
     by_electrode = {}
-    counts = 0  # one row per condition: electrodes that meet it at each sample
+    counts = np.zeros(source.n_time, dtype=np.int32)
     for first in range(0, source.n_electrodes, _N_READ):
         electrodes = source.electrode_ids[first : first + _N_READ]
         signals = source.select(electrodes).read(0, source.n_time)
         for electrode, signal in zip(electrodes, signals.T):
-            conditions = params.find_exceeding(signal, segments)
-            counts = counts + conditions.astype(np.int32)
-            by_electrode[int(electrode)] = to_times(np.all(conditions, axis=0))
+            exceeds = params.find_exceeding(signal)
+            counts += exceeds
+            by_electrode[int(electrode)] = to_times(exceeds)
         # Or they stay in memory while the next ones are read.
         del signals, signal
 

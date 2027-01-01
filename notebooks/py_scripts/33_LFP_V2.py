@@ -388,23 +388,20 @@ margins.round(3)
 # - `mad_default` marks samples that are far from the electrode's median,
 #   compared with how much that electrode varies. It adapts to each electrode.
 #   Start with this one.
-# - `difference_default` marks fast changes above a threshold in microvolts. Use
-#   it only if you know how large your artifacts are. It can mark many ripples as
-#   artifacts.
 # - `none` keeps everything.
 #
-# The first two count an artifact only if enough electrodes have it at the same
+# `mad_default` counts an artifact only if enough electrodes have it at the same
 # time. This is the `proportion_above_thresh`. If it is low, ripples can be marked
 # as artifacts. The
 # [LFP page](https://lorenfranklab.github.io/spyglass/latest/Features/LFP/#artifacts)
 # says how often this happened in 14 recordings.
 #
-# Try more than one. The LFP is reused, so only the artifacts and the bands are
+# Compare the two. The LFP is reused, so only the artifacts and the bands are
 # made again. We already have `mad_default` from the run above.
 #
 
-for artifact_params in ["none", "difference_default"]:
-    run_lfp_v2(**{**settings, "artifact_params": artifact_params})
+no_search = run_lfp_v2(**{**settings, "artifact_params": "none"})
+print(no_search.summary())
 
 # `find_lfp_results` lists what is stored for a session. `valid_s` is the
 # duration of the valid times in seconds.
@@ -652,9 +649,9 @@ wide_run = run_lfp_v2(**{**settings, "bands": ["theta_5_11_transition_2hz"]})
 print(wide_run.summary())
 
 # `LFPParams` and `LFPArtifactParams` work the same way. For artifacts, give the
-# name of the algorithm and all of its parameters. Thresholds of the
-# `difference` algorithm are in microvolts. The threshold of the `mad` algorithm
-# is a multiple of the electrode's own spread, similar to standard deviations.
+# name of the algorithm and all of its parameters. The threshold of the `mad`
+# algorithm is a multiple of the electrode's own spread, similar to standard
+# deviations.
 #
 
 LFPArtifactParams().insert1(

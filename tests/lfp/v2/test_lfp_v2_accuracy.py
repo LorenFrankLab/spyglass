@@ -22,14 +22,6 @@ UV_PER_COUNT = 0.195
 LOWPASS = (400, 500)
 BANDS = {"theta": (4, 5, 11, 12), "ripple": (140, 150, 250, 260)}
 MAD = dict(mad_thresh=6.0, proportion_above_thresh=0.1, removal_window_ms=50.0)
-DIFFERENCE = dict(
-    amplitude_thresh_1st_uv=500.0,
-    proportion_above_thresh_1st=0.1,
-    amplitude_thresh_2nd_uv=1000.0,
-    proportion_above_thresh_2nd=0.05,
-    removal_window_ms=10.0,
-    local_window_ms=40.0,
-)
 # Largest error of any valid sample: amplitude in SD, and phase in degrees.
 TOLERANCE = {"theta": (0.35, 15), "ripple": (0.20, 10)}
 
@@ -229,9 +221,6 @@ CASES = {
         target=((8.01, 20.0), (24, 31.9)), detector=NONE
     ),
     "artifact": dict(added=_pulse(MIDDLE, 3000, 20)),
-    "artifact found by difference": dict(
-        added=_pulse(MIDDLE, 3000, 5), detector=("difference", DIFFERENCE)
-    ),
     "overlapping artifacts": dict(
         added=_pulse(MIDDLE, 3000, 20) - _pulse(MIDDLE + 1200, 4000, 20)
     ),

@@ -44,18 +44,13 @@ class LFPArtifactParams(CheckedParams, dj.Lookup):
         the threshold on a few electrodes. It removes 25 ms on each side of
         an artifact instead of 5 ms, because the tail of an artifact disturbs
         the theta band.
-    difference_default
-        The numbers of v1's ``default_difference``. The thresholds are in
-        microvolts, but v1 compared them with raw counts. It is as sensitive
-        as v1 only where one raw count is 1 uV, as in files written by
-        ``trodes_to_nwb``. It can mark many ripples as artifacts.
     """
 
     definition = """
     lfp_artifact_params_name: varchar(64)  # name of this set of values
     ---
-    algorithm: varchar(32)                 # none, mad or difference
-    params: blob                           # every parameter of the algorithm, with thresholds in uV and windows in ms
+    algorithm: varchar(32)                 # none or mad
+    params: blob                           # every parameter of the algorithm, with windows in ms
     """
 
     _default_rows = [
@@ -67,18 +62,6 @@ class LFPArtifactParams(CheckedParams, dj.Lookup):
                 "mad_thresh": 6.0,
                 "proportion_above_thresh": 0.25,
                 "removal_window_ms": 50.0,
-            },
-        ),
-        (
-            "difference_default",
-            "difference",
-            {
-                "amplitude_thresh_1st_uv": 500.0,
-                "proportion_above_thresh_1st": 0.1,
-                "amplitude_thresh_2nd_uv": 1000.0,
-                "proportion_above_thresh_2nd": 0.05,
-                "removal_window_ms": 10.0,
-                "local_window_ms": 40.0,
             },
         ),
     ]

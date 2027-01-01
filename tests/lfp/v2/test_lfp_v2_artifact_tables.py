@@ -47,12 +47,6 @@ def test_shipped_params(tables, lfp):
             "removal_window_ms": 50,
         },
     )
-    of_v1 = v1("default_difference")
-    in_uv = {k + "_uv" * k.startswith("amplitude"): of_v1[k] for k in of_v1}
-    assert v2("difference_default") == ("difference", in_uv)
-    # Their thresholds were in counts, so the names of v1 are refused.
-    with pytest.raises(ValueError, match="unknown.*amplitude_thresh_1st'"):
-        tables.artifact_params.insert1(("from v1", "difference", of_v1))
 
 
 def _mad(name, **changes):
@@ -326,26 +320,17 @@ def test_group_that_gained_an_electrode_is_refused(tables, waves, make_lfp):
 # -------------------------------- Detection --------------------------------
 
 
-@pytest.mark.parametrize("params", ["mad_default", "difference_default"])
 @pytest.mark.parametrize("source", SOURCES)
-def test_pulses_are_found(tables, waves, make_lfp, detect_in, source, params):
-    """One of 4 electrodes is enough for "difference", but not for "mad"."""
+def test_pulse_is_found(tables, waves, make_lfp, detect_in, source):
+    """The one on all electrodes, but not the one on a single electrode."""
     merge_id, _ = make_lfp(source, waves.name, "read", waves.electrodes)
-    row = tables.artifacts & detect_in(waves.name, merge_id, params)
+    row = tables.artifacts & detect_in(waves.name, merge_id, "mad_default")
     artifacts = row.fetch1("artifact_times")
-    half_window = {"mad_default": 0.025, "difference_default": 0.005}[params]
-    pulses = list(waves.pulses.values())
-    if params == "mad_default":
-        pulses = [waves.pulses["all"]]
-    # The lowpass filter and the detector's windows can reach further.
-    for pulse in pulses:
-        hit = artifacts[
-            (artifacts[:, 1] > pulse) & (artifacts[:, 0] < pulse + 0.02)
-        ]
-        assert hit.min() <= pulse - half_window + 0.002
-        assert hit.max() >= pulse + 0.019 + half_window - 0.002
-        assert np.all(np.abs(hit - pulse) < 0.1)
-    assert np.all(np.abs(artifacts[:, :1] - pulses).min(axis=1) < 0.1)
+    pulse, half_window = waves.pulses["all"], 0.025
+    assert artifacts.min() <= pulse - half_window + 0.002
+    assert artifacts.max() >= pulse + 0.019 + half_window - 0.002
+    # The lowpass filter can reach further.
+    assert np.all(np.abs(artifacts - pulse) < 0.1)
 
     # The interval is what is left of the valid times.
     interval = (tables.intervals & row.fetch1()).fetch1()
@@ -458,13 +443,12 @@ def write_lfp(tmp_path, stored_lfp):
     return write
 
 
-@pytest.mark.parametrize("params", ["mad_default", "difference_default"])
-def test_memory_does_not_grow_with_electrodes(tables, write_lfp, params):
+def test_memory_does_not_grow_with_electrodes(tables, write_lfp):
+    row = tables.artifact_params & {"lfp_artifact_params_name": "mad_default"}
+    algorithm, values = row.fetch1("algorithm", "params")
     peaks = []
     for n_electrodes in (4, 24):
         stored = write_lfp(n_electrodes)
-        row = tables.artifact_params & {"lfp_artifact_params_name": params}
-        algorithm, values = row.fetch1("algorithm", "params")
         tracemalloc.start()
         tables.artifacts().make_compute({}, algorithm, values, stored)
         peaks.append(tracemalloc.get_traced_memory()[1])

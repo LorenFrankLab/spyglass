@@ -4,14 +4,6 @@ import numpy as np
 import pytest
 
 MAD = dict(mad_thresh=6.0, proportion_above_thresh=0.1, removal_window_ms=10.0)
-DIFFERENCE = dict(
-    amplitude_thresh_1st_uv=500.0,
-    proportion_above_thresh_1st=0.1,
-    amplitude_thresh_2nd_uv=1000.0,
-    proportion_above_thresh_2nd=0.05,
-    removal_window_ms=10.0,
-    local_window_ms=40.0,
-)
 
 
 @pytest.fixture
@@ -59,20 +51,12 @@ def _noise(n_time, n_electrodes, seed=0, scale=100.0):
         ("mad", {"proportion_above_thresh": 1.0}, "below 1"),
         ("mad", {"proportion_above_thresh": -0.1}, "below 1"),
         ("mad", {"removal_window_ms": -1}, "removal_window_ms"),
-        (
-            "difference",
-            {"amplitude_thresh_2nd_uv": -1},
-            "amplitude_thresh_2nd_uv",
-        ),
-        ("difference", {"proportion_above_thresh_1st": 0}, "1st"),
-        ("difference", {"proportion_above_thresh_2nd": 1.1}, "2nd"),
-        ("difference", {"local_window_ms": np.inf}, "local_window_ms"),
     ],
 )
 def test_bad_parameters(v2, algorithm, change, message):
     """A value of None in this table stands for a missing parameter."""
-    params = {"mad": MAD, "difference": DIFFERENCE}.get(algorithm, {})
-    params = {k: v for k, v in {**params, **change}.items() if v is not None}
+    params = {**MAD, **change} if algorithm == "mad" else change
+    params = {k: v for k, v in params.items() if v is not None}
     with pytest.raises(ValueError, match=message):
         v2.artifacts.parse_artifact_params(algorithm, params)
 
@@ -117,28 +101,18 @@ def test_mad_uses_the_whole_recording(detect):
     assert run.group and all(a >= 3000 for a, _ in run.group)
 
 
-@pytest.mark.parametrize("algorithm", ["mad", "difference"])
-def test_windows_stop_at_gaps(detect, algorithm):
+def test_windows_stop_at_gaps(detect):
     """An artifact on the last sample before a gap leaves the next one alone."""
-    params = {"mad": MAD, "difference": DIFFERENCE}[algorithm]
     x = _noise(2000, 2, scale=20.0)
     x[996:1000] = 3000
-    run = detect(x, algorithm, params, [1000, 1000])
+    run = detect(x, "mad", MAD, [1000, 1000])
     ((start, stop),) = run.group
     assert 970 < start <= 991 and stop == 1000
     x = _noise(2000, 2, scale=20.0)
     x[1000:1004] = 3000
-    run = detect(x, algorithm, params, [1000, 1000])
+    run = detect(x, "mad", MAD, [1000, 1000])
     ((start, stop),) = run.group
     assert start == 1000 and 1009 <= stop < 1030
-
-
-def test_step_across_a_gap_is_not_an_artifact(detect):
-    """The difference detector ignores a change of level between segments."""
-    x = _noise(2000, 2, scale=20.0)
-    x[1000:] += 3000
-    assert detect(x, "difference", DIFFERENCE, [1000, 1000]).group == []
-    assert len(detect(x, "difference", DIFFERENCE).group) == 1
 
 
 @pytest.mark.parametrize("rate", [1000.0, 999.967, 1500.0])
@@ -150,20 +124,6 @@ def test_windows_are_in_milliseconds(detect, rate):
     assert start == 3000 - round(5e-3 * rate)
     assert stop == 3001 + round(5e-3 * rate)
 
-    x = _noise(6000, 1, scale=1.0)
-    x[3000:] += 2000
-    params = dict(DIFFERENCE, removal_window_ms=0.0)
-    ((start, stop),) = detect(x, "difference", params, rate=rate).group
-    assert (stop - start) / rate == pytest.approx(0.015, abs=1.1 / rate)
-
-
-@pytest.mark.parametrize("rate", [1000.0, 2000.0])
-def test_local_window_is_in_milliseconds(detect, rate):
-    """A ramp needs 25 ms to pass 1000 uV, more than half of the window."""
-    ms = np.arange(6000) * 1000 / rate
-    x = np.clip(ms - 1500, 0, 30)[:, None] * 40.0  # 40 uV per ms
-    assert len(detect(x, "difference", DIFFERENCE, rate=rate).group) == 1
-
 
 def test_mad_matches_v1(detect, common, lfp):
     from spyglass.lfp.v1.lfp_artifact_MAD_detection import mad_artifact_detector
@@ -174,43 +134,6 @@ def test_mad_matches_v1(detect, common, lfp):
     _, expected = mad_artifact_detector(recording, **MAD)
     assert len(expected) > 10
     np.testing.assert_allclose(run.found.group, expected)
-
-
-def test_difference_matches_v1(detect, lfp):
-    """Same artifact cores as v1, away from the ends of the recording."""
-    from spyglass.lfp.v1 import lfp_artifact_difference_detection as v1
-
-    x = np.cumsum(np.random.default_rng(6).normal(0, 60, (6000, 12)), axis=0)
-    params = dict(DIFFERENCE, removal_window_ms=0.0)
-    run = detect(x, "difference", params)
-    with pytest.MonkeyPatch.context() as patch:
-        # Its log calls have the wrong number of arguments.
-        patch.setattr(v1, "logger", SimpleNamespace(info=lambda *a: None))
-        params = {name.removesuffix("_uv"): params[name] for name in params}
-        _, found = v1.difference_artifact_detector(x, run.times, **params)
-    v1_samples = np.round(np.asarray(found) * 1000).astype(int)
-    in_v1 = np.zeros(6000, dtype=bool)
-    for a, b in v1_samples:
-        in_v1[a : b + 1] = True
-    in_v2 = np.zeros(6000, dtype=bool)
-    for a, b in run.group:
-        in_v2[a:b] = True
-    inner = slice(30, -30)
-    assert 100 < in_v1.sum() < 5900
-    np.testing.assert_array_equal(in_v2[inner], in_v1[inner])
-
-
-def test_difference_needs_both_conditions(detect):
-    """A slow drift is large but not fast; a small step is fast, not large."""
-    x = np.zeros((4000, 1))
-    x[:, 0] = np.clip(np.arange(4000) - 1000, 0, 100) * 30.0  # 30 uV per ms
-    drift = detect(x, "difference", DIFFERENCE)
-    x[:, 0] = np.where(np.arange(4000) < 2000, 0, 900)
-    step = detect(x, "difference", DIFFERENCE)
-    for found in (drift, step):
-        assert found.group == found.by_electrode[0] == []
-    x[:, 0] = np.where(np.arange(4000) < 2000, 0, 1100)
-    assert len(detect(x, "difference", DIFFERENCE).group) == 1
 
 
 def test_constant_electrode(detect):
