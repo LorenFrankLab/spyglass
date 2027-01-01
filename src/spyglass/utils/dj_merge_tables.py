@@ -299,6 +299,11 @@ class Merge(ExportMixin, dj.Manual):
         return query
 
     @classmethod
+    def _make_merge_id(cls, key: dict, source: str) -> str:
+        """Hash the primary key of a part parent and its name to an ID."""
+        return dj.hash.key_hash({**key, cls()._reserved_sk: source})
+
+    @classmethod
     def _merge_insert(cls, rows: list, part_name: str = None, **kwargs) -> None:
         """Insert rows into merge, ensuring data exists in part parent(s).
 
@@ -353,7 +358,7 @@ class Merge(ExportMixin, dj.Manual):
                         logger.info(f"Key already in part {part_name}: {key}")
                         continue
                     master_sk = {cls()._reserved_sk: part_name}
-                    uuid = dj.hash.key_hash(key | master_sk)
+                    uuid = cls._make_merge_id(key, part_name)
                     master_pk = {cls()._reserved_pk: uuid}
 
                     master_entries.append({**master_pk, **master_sk})

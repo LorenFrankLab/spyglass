@@ -67,8 +67,7 @@ class LFPOutput(_Merge, SpyglassMixin):
         key : mapping
             Primary key of the LFP in that table.
         """
-        # As ``insert`` makes it.
-        merge_id = UUID(dj.hash.key_hash({**key, "source": source}))
+        merge_id = UUID(cls._make_merge_id(key, source))
         entry = {"merge_id": merge_id}
         if cls & entry and not getattr(cls, source) & entry:
             raise ValueError(cls.describe_leftover(source, merge_id))
