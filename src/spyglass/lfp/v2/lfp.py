@@ -30,6 +30,7 @@ from spyglass.lfp.v2.sources import (
     series_electrode_ids,
 )
 from spyglass.lfp.v2.table_checks import (
+    delete_command,
     FilterParams,
     check_electrode_group,
     check_key_fields,
@@ -285,7 +286,7 @@ class LFPV2(SpyglassMixin, dj.Computed):
                 f"made: {describe_times(made_for)} then, "
                 f"{describe_times(requested_times)} now. Put the new times in "
                 "an interval with a new name, or delete the LFP with "
-                f"(LFPV2 & {key}).delete()"
+                f"{delete_command('LFPV2', key)}"
             )
 
 

@@ -37,6 +37,7 @@ from spyglass.lfp.v2.table_checks import (
     FilterParams,
     check_key_fields,
     check_session,
+    delete_command,
     fetch_group_electrodes,
     fetch_params,
     fetch_times,
@@ -55,7 +56,6 @@ from spyglass.lfp.v2.time_segments import (
 from spyglass.lfp.v2.valid_times import (
     band_valid_times,
     intervals_to_bounds,
-    overlap_any,
     samples_in_intervals,
 )
 from spyglass.utils import SpyglassMixin, SpyglassMixinPart
@@ -507,14 +507,12 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             for times in (made_for, target_times)
         )
         if not np.array_equal(old, new):
-            # As text, so that the command below runs as it is.
-            key["lfp_merge_id"] = str(key["lfp_merge_id"])
             raise ValueError(
                 f"the target interval '{key['target_interval_list_name']}' "
                 f"changed after this band was made: {describe_times(old)} "
                 f"then, {describe_times(new)} now. Put the new times in an "
                 "interval with a new name, or delete the band with "
-                f"(LFPBandV2 & {key}).delete()"
+                f"{delete_command('LFPBandV2', key)}"
             )
 
     def check_references(self, references: Mapping[int, int | None]) -> None:
@@ -529,13 +527,13 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             "KEY", "electrode_references", log_export=False
         )
         if made_with != references:
-            key["lfp_merge_id"] = str(key["lfp_merge_id"])
             raise ValueError(
                 "the band electrode group "
                 f"'{key['lfp_band_electrode_group_name']}' changed after this "
                 f"band was made: references {made_with} then, "
                 f"{references} now. Put the new ones in a group with a new "
-                f"name, or delete the band with (LFPBandV2 & {key}).delete()"
+                "name, or delete the band with "
+                f"{delete_command('LFPBandV2', key)}"
             )
 
     def plot_example(
@@ -566,10 +564,10 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         -------
         matplotlib.figure.Figure
             The LFP minus its reference above, over the LFP before that in
-            gray, and the band below. Artifacts
-            that were removed are shaded, and so are the other times that are
-            not valid. Artifacts of this electrode that were left in the valid
-            times, because too few others had them, have their own color.
+            gray, and the band below. Artifacts that were removed are shaded,
+            and so are the other times that are not valid. Artifacts of this
+            electrode that were left in the valid times, because too few others
+            had them, have their own color.
 
         Raises
         ------
@@ -595,20 +593,17 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         if duration_s is None:
             duration_s = max(2.0, 4 * row["edge_margin_s"])
         if start is None and left_in:
-            left = {
-                e: found.by_electrode[e][
-                    overlap_any(found.by_electrode[e], valid_times)
+            if not len(left := found.left_in(electrode, valid_times)):
+                others = [
+                    e for e in references if len(found.left_in(e, valid_times))
                 ]
-                for e in references
-            }
-            if not len(left[electrode]):
                 raise ValueError(
                     f"No artifact of electrode {electrode} was left in the "
-                    "valid times. Electrodes that have some: "
-                    f"{[e for e in left if len(left[e])]}"
+                    f"valid times. Electrodes that have some: {others}"
                 )
-            a, b = left[electrode][0]
-            start = (a + min(b, a + duration_s) - duration_s) / 2
+            a, b = left[0]
+            # In the middle, or from its start if it is too long for that.
+            start = min((a + b - duration_s) / 2, a)
         elif start is None:
             start = _choose_start(
                 artifact_times, valid_times, row["edge_margin_s"], duration_s

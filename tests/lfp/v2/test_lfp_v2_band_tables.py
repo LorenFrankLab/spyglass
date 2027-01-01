@@ -156,6 +156,16 @@ def test_stored_series(tables, waves, make_band_key, populate_band, add_target):
     )
 
 
+def _check_refused(tables, key):
+    """A changed band is not reused. Returns the message, which deletes it."""
+    with pytest.raises(ValueError, match="changed after this band") as error:
+        tables.band_selection.insert_selection(key)
+    message = str(error.value)
+    printed = re.search(r"\(LFPBandV2 & (.*)\)\.delete\(\)", message)[1]
+    assert (tables.band & ast.literal_eval(printed)).fetch("KEY") == [key]
+    return message
+
+
 def test_target_that_was_edited(
     tables, waves, make_band_key, populate_band, add_target
 ):
@@ -174,11 +184,7 @@ def test_target_that_was_edited(
     pd.testing.assert_frame_equal(after, before)
     assert after.attrs == before.attrs
     np.testing.assert_array_equal(row.fetch1("target_times"), [[52, 56]])
-    with pytest.raises(ValueError, match="changed after this band") as error:
-        tables.band_selection.insert_selection(key)
-    message = str(error.value)
-    printed = re.search(r"\(LFPBandV2 & (.*)\)\.delete\(\)", message)[1]
-    assert (tables.band & ast.literal_eval(printed)).fetch("KEY") == [key]
+    _check_refused(tables, key)
 
     # The LFP ends at 80 s, so what lies beyond it does not matter.
     edit([[52.0, 56.0], [90.0, 95.0]])
@@ -209,12 +215,7 @@ def test_references_that_were_edited(
     pd.testing.assert_frame_equal(row.fetch1_dataframe(), before)
     assert row.fetch1("electrode_references") == {2: 5}
     assert "minus electrode 5" in _titles(row.plot_example())
-    with pytest.raises(ValueError, match="changed after this band") as error:
-        tables.band_selection.insert_selection(key)
-    message = str(error.value)
-    assert f"{{2: 5}} then, {now} now" in message
-    printed = re.search(r"\(LFPBandV2 & (.*)\)\.delete\(\)", message)[1]
-    assert (tables.band & ast.literal_eval(printed)).fetch("KEY") == [key]
+    assert f"{{2: 5}} then, {now} now" in _check_refused(tables, key)
 
 
 def _titles(fig):

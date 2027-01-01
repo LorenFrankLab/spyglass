@@ -252,6 +252,13 @@ def use_stored_names(table: dj.Table, key: Mapping) -> dict:
     return key
 
 
+def delete_command(table_name: str, key: Mapping) -> str:
+    """Write the command that deletes a row, for a message."""
+    # A merge id as text, so that the command runs as it is.
+    key = {name: str(value) for name, value in key.items()}
+    return f"({table_name} & {key}).delete()"
+
+
 def is_same_name(name: str, other: str) -> bool:
     """Compare names as MySQL does, ignoring case."""
     return name.casefold() == other.casefold()

@@ -7,7 +7,6 @@ The recording has known theta and ripple waves, a pulse on every electrode at
 import doctest
 import re
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -956,16 +955,12 @@ def test_numbers_in_the_summary(pipeline, tables, session):
     assert "cannot be used for ripple detection yet" in text
 
 
-def test_artifact_that_lasts_longer_on_the_reference(pipeline, monkeypatch):
+def test_artifact_that_lasts_longer_on_the_reference(v2, pipeline):
     """It is the one that all electrodes have, not another."""
-    found = SimpleNamespace(
+    found = v2.artifacts.ArtifactTimes(
         group=np.array([[1.0, 2.0]]), by_electrode={9: np.array([[0.9, 2.1]])}
     )
-    monkeypatch.setattr(pipeline, "fetch_artifact_times", lambda key: found)
-    run = SimpleNamespace(
-        band_keys={"theta": {}}, artifact_key={}, references={2: 9}
-    )
-    assert pipeline.LFPRun._count_reference_artifacts(run) == {}
+    assert pipeline._count_on_references(found, {2: 9}) == {}
 
 
 def test_requested_time_without_data(pipeline, session):

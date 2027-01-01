@@ -129,7 +129,7 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
 
     Steps
     -----
-    1. Search each electrode, without a reference, one time segment at a time.
+    1. Search each electrode, without a reference.
     2. Remove the artifacts from the valid times of the LFP.
     """
 

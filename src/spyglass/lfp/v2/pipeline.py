@@ -12,8 +12,8 @@ preflight. Only the preflight finds these:
 
 - bands without ``artifact_params``, or band settings without bands
 - a raw file that is not on this computer, which new LFPs and bands need
-- a target that the recording covers only in part, or bad electrodes in the
-  LFP, which are warnings
+- as warnings: a target that the recording covers only in part, bad electrodes
+  in the LFP, and a band above the frequencies of the LFP
 
 Examples
 --------
@@ -76,6 +76,7 @@ from spyglass.common.common_nwbfile import Nwbfile
 from spyglass.common.common_region import BrainRegion
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup
 from spyglass.lfp.lfp_merge import LFPOutput
+from spyglass.lfp.v2.artifacts import ArtifactTimes
 from spyglass.lfp.v2.lfp import (
     LFPV2,
     LFPParams,
@@ -102,6 +103,7 @@ from spyglass.lfp.v2.lfp_band import (
 from spyglass.lfp.v2.sources import make_source, open_series
 from spyglass.lfp.v2.table_checks import (
     check_session,
+    delete_command,
     fetch_group_electrodes,
     fetch_params,
     fetch_times,
@@ -114,7 +116,7 @@ from spyglass.lfp.v2.time_segments import (
     estimate_rate,
     get_timestamps,
 )
-from spyglass.lfp.v2.valid_times import overlap_any, samples_in_intervals
+from spyglass.lfp.v2.valid_times import samples_in_intervals
 from spyglass.utils import logger
 
 # Requested time outside the recording is reported above this share, which is
@@ -263,13 +265,14 @@ def run_lfp_v2(
                 # Another process may have taken the name since the preflight.
                 group_name = _choose_group_name(groups, report.references)
             makes_group = group_name not in groups
-            LFPBandElectrodeGroup.create_group(
-                lfp_key["nwb_file_name"],
-                lfp_key["lfp_electrode_group_name"],
-                group_name,
-                list(report.references),
-                report.references,
-            )
+            if groups.get(group_name) != report.references:
+                LFPBandElectrodeGroup.create_group(
+                    lfp_key["nwb_file_name"],
+                    lfp_key["lfp_electrode_group_name"],
+                    group_name,
+                    list(report.references),
+                    report.references,
+                )
     for band in report.bands:
         band_key = _band_key(artifact_key, lfp_key, group_name, band)
         with _stage(band, kept):
@@ -348,42 +351,6 @@ class LFPRun:
             f"This run has no band '{name}'. It has {list(self.band_keys)}"
         )
 
-    def _count_reference_artifacts(self) -> dict[int, int]:
-        """Count the artifacts of each reference that the LFP as a whole lacks.
-
-        One that is in both can last a little longer on the reference, so what
-        counts is its middle.
-        """
-        if not self.band_keys:
-            return {}
-        found = fetch_artifact_times(self.artifact_key)
-        counts = {}
-        for reference in sorted(set(self.references.values()) - {None}):
-            middles = found.by_electrode[reference].mean(axis=1)
-            is_in_group = samples_in_intervals(middles, found.group)
-            counts[reference] = int(np.sum(~is_in_group))
-        return {electrode: n for electrode, n in counts.items() if n}
-
-    def _count_artifacts_left(self) -> dict[int, int]:
-        """Count the artifacts of each electrode that reach valid band times.
-
-        The valid times leave out the artifacts that were removed, so what is
-        left was only on too few electrodes.
-        """
-        if not self.band_keys:
-            return {}
-        valid = [
-            fetch_valid_times(self.band(name).fetch1())
-            for name in self.band_keys
-        ]
-        found = fetch_artifact_times(self.artifact_key).by_electrode
-        counts = {}
-        for electrode in self.references:
-            times = found[electrode]
-            is_left = np.any([overlap_any(times, v) for v in valid], axis=0)
-            counts[electrode] = int(np.sum(is_left))
-        return {electrode: n for electrode, n in counts.items() if n}
-
     def summary(self) -> str:
         """Say what was made or reused, how much is valid and what to check.
 
@@ -396,8 +363,8 @@ class LFPRun:
         )
         requested_s = _duration(target.times)
 
-        def row(stage, params_name, table, *details):
-            share = _duration(fetch_valid_times(table.fetch1())) / requested_s
+        def row(stage, params_name, valid_times, *details):
+            share = _duration(valid_times) / requested_s
             return (
                 stage,
                 "computed" if stage in self.computed else "reused",
@@ -406,25 +373,40 @@ class LFPRun:
                 params_name,
             )
 
-        lfp = self.lfp()
-        rate = lfp.fetch1("lfp_sampling_rate")
+        lfp = self.lfp().fetch1()
         rows = [
-            row("LFP", self.lfp_key["lfp_params_name"], lfp, f"{rate:.2f} Hz")
+            row(
+                "LFP",
+                self.lfp_key["lfp_params_name"],
+                fetch_valid_times(lfp),
+                f"{lfp['lfp_sampling_rate']:.2f} Hz",
+            )
         ]
         if self.artifact_key:
-            detection = LFPArtifactDetection & self.artifact_key
+            detection = (LFPArtifactDetection & self.artifact_key).fetch1()
             found = "not searched"
             if _searches(self.artifact_key):
-                found = f"{len(detection.fetch1('artifact_times'))} found"
+                found = f"{len(detection['artifact_times'])} found"
             params_name = self.artifact_key["lfp_artifact_params_name"]
-            rows.append(row("Artifacts", params_name, detection, found))
-        for name in self.band_keys:
-            band = self.band(name)
-            rate, margin_s = band.fetch1(
-                "lfp_band_sampling_rate", "edge_margin_s"
-            )
             rows.append(
-                row(name, f"margin {margin_s:.3g} s", band, f"{rate:.2f} Hz")
+                row(
+                    "Artifacts",
+                    params_name,
+                    fetch_valid_times(detection),
+                    found,
+                )
+            )
+        valid_times = []
+        for name, key in self.band_keys.items():
+            band = (LFPBandV2 & key).fetch1()
+            valid_times.append(fetch_valid_times(band))
+            rows.append(
+                row(
+                    name,
+                    f"margin {band['edge_margin_s']:.3g} s",
+                    valid_times[-1],
+                    f"{band['lfp_band_sampling_rate']:.2f} Hz",
+                )
             )
 
         lines = [_title("LFP v2", self.lfp_key), *_align(rows)]
@@ -439,18 +421,7 @@ class LFPRun:
                     self.references,
                 )
             )
-        if removed := self._count_reference_artifacts():
-            lines.append(
-                f"  Artifacts on reference {_counts(removed)} were also removed "
-                "from the bands"
-            )
-        if left := self._count_artifacts_left():
-            lines.append(
-                "  Artifacts on too few electrodes to be removed: "
-                f"{_counts(left)}. They can be sharp waves or dentate spikes. "
-                "Look at some with plot_example("
-                f"{max(left, key=left.get)}, left_in=True)"
-            )
+            lines += self._describe_artifacts(valid_times)
         lines.append(f"  LFP merge id: {self.lfp_merge_id}")
 
         lines += _bullets("Warnings", self.warnings)
@@ -459,6 +430,28 @@ class LFPRun:
                 "  These bands cannot be used for ripple detection yet"
             )
         return "\n".join(lines)
+
+    def _describe_artifacts(self, valid_times: list[np.ndarray]) -> list[str]:
+        """Count the artifacts of single electrodes, as lines of the summary.
+
+        ``valid_times`` has those of each band, shape (n_valid, 2).
+        """
+        found = fetch_artifact_times(self.artifact_key)
+        lines = []
+        if removed := _count_on_references(found, self.references):
+            lines.append(
+                f"  Artifacts on reference {_counts(removed)} were also removed "
+                "from the bands"
+            )
+        left = {e: len(found.left_in(e, *valid_times)) for e in self.references}
+        if left := {electrode: n for electrode, n in left.items() if n}:
+            lines.append(
+                "  Artifacts on too few electrodes to be removed: "
+                f"{_counts(left)}. They can be sharp waves or dentate spikes. "
+                "Look at some with plot_example("
+                f"{max(left, key=left.get)}, left_in=True)"
+            )
+        return lines
 
 
 @contextmanager
@@ -496,6 +489,22 @@ def _band_key(
         "lfp_band_params_name": params_name,
         "target_interval_list_name": lfp_key["target_interval_list_name"],
     }
+
+
+def _count_on_references(
+    found: ArtifactTimes, references: Mapping[int, int | None]
+) -> dict[int, int]:
+    """Count the artifacts of each reference that the LFP as a whole lacks.
+
+    One that is in both can last a little longer on the reference, so what
+    counts is its middle.
+    """
+    counts = {}
+    for reference in sorted(set(references.values()) - {None}):
+        middles = found.by_electrode[reference].mean(axis=1)
+        is_in_group = samples_in_intervals(middles, found.group)
+        counts[reference] = int(np.sum(~is_in_group))
+    return {electrode: n for electrode, n in counts.items() if n}
 
 
 def _searches(artifact_key: dict) -> bool:
@@ -542,7 +551,7 @@ band_electrode_group_name
     -------
     LFPPreflight
         True if the run can start. ``summary()`` lists the problems found, each
-        with its fix, what already exists, the true output rates and the edge
+        with its fix, what already exists, the output rates and the edge
         margins.
     """
     bands = [bands] if isinstance(bands, str) else list(bands or ())
@@ -650,7 +659,7 @@ band_electrode_group_name
         except FileNotFoundError as err:
             problems.append(
                 f"LFP: {err}. Put the file back, or delete the LFP with "
-                f"(LFPV2 & {lfp_key}).delete() and make it again"
+                f"{delete_command('LFPV2', lfp_key)} and make it again"
             )
         lfp_rate = stored_lfp.fetch1("lfp_sampling_rate")
         if requested is not None:
@@ -689,8 +698,6 @@ band_electrode_group_name
             )
         is_stored = bool(artifact_key and LFPArtifactDetection & artifact_key)
         stages.append(StageCheck("Artifacts", artifact_params, is_stored))
-        if not is_stored:
-            artifact_key = None
 
     # The electrodes of the bands.
     group_name, wanted, is_new = None, {}, False
@@ -842,7 +849,8 @@ class StageCheck:
     is_stored : bool
         Whether the result already exists and would be reused.
     sampling_rate : float, optional
-        True output rate in Hz.
+        Output rate in Hz. Estimated from the first samples if the LFP is not
+        stored yet.
     margin_s : float, optional
         Time beside a gap, artifact or end that is not valid, in seconds.
     """
@@ -1039,9 +1047,10 @@ def find_lfp_results(nwb_file_name: str) -> pd.DataFrame:
 
         ``electrodes`` lists the electrodes: for an LFP, those that its group
         has now. ``references`` has the electrode that was subtracted from each
-        band electrode, for those that have one. The other columns are the electrode groups, the parameter
-        names and the target interval that it was made from (None where one does
-        not apply),
+        band electrode, for those that have one.
+
+        The other columns are the electrode groups, the parameter names and the
+        target interval that it was made from (None where one does not apply),
         its true rate in Hz, the duration of its valid times in seconds, the
         ``merge_id`` of the LFP in ``LFPOutput`` (None if that entry was
         deleted), and the name of its valid times in ``IntervalList``.

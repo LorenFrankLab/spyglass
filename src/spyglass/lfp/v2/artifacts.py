@@ -1,4 +1,4 @@
-"""Find large transients in the LFP, within one time segment at a time."""
+"""Find large transients in the LFP."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from spyglass.lfp.v2.time_segments import (
     mask_to_bounds,
     widen_bounds,
 )
+from spyglass.lfp.v2.valid_times import overlap_any
 
 # Electrodes held in memory at once. Reading any number of them takes a pass
 # over the whole file.
@@ -128,6 +129,26 @@ class ArtifactTimes:
         ]
         return np.vstack([self.group, *on_references])
 
+    def left_in(self, electrode: int, *valid_times: np.ndarray) -> np.ndarray:
+        """Collect the artifacts of an electrode that reach valid times.
+
+        Too few electrodes had them, so they were not removed.
+
+        Parameters
+        ----------
+        electrode : int
+        *valid_times : np.ndarray, shape (n_valid, 2)
+            Valid times of one or more bands, in seconds.
+
+        Returns
+        -------
+        np.ndarray, shape (n_artifacts, 2)
+            In seconds.
+        """
+        times = self.by_electrode[electrode]
+        reached = [overlap_any(times, valid) for valid in valid_times]
+        return times[np.any(reached, axis=0)]
+
 
 def parse_artifact_params(
     algorithm: str, params: Mapping[str, float]
@@ -175,8 +196,8 @@ def detect_artifacts(
 ) -> ArtifactTimes:
     """Find artifacts in the LFP, holding a few electrodes in memory at a time.
 
-    Medians and MADs are taken over all segments together. Every window stops
-    at the edges of its segment.
+    Medians and MADs are taken over all segments together. The removal window
+    stops at the edges of a segment.
 
     Parameters
     ----------
@@ -185,7 +206,7 @@ def detect_artifacts(
     timestamps : np.ndarray, shape (n_time,)
         Sample times in seconds.
     segments : TimeSegments
-        Segments of ``timestamps``. Window lengths use its sampling rate.
+        Segments of ``timestamps``. The removal window uses its sampling rate.
     params : NoArtifactParams or MadParams
 
     Returns
@@ -196,7 +217,9 @@ def detect_artifacts(
         none = np.empty((0, 2))
         return ArtifactTimes(none, {int(e): none for e in source.electrode_ids})
 
-    half_window = _to_samples(params.removal_window_ms / 2, segments)
+    half_window = round(
+        params.removal_window_ms / 2 / 1000 * segments.sampling_rate
+    )
 
     def to_times(is_artifact: np.ndarray) -> np.ndarray:
         found = mask_to_bounds(is_artifact, segments.bounds)
@@ -225,11 +248,6 @@ def _merge_bounds(bounds: np.ndarray, segment_bounds: np.ndarray) -> np.ndarray:
     """Merge bounds that overlap or touch inside a segment."""
     mask = bounds_to_mask(bounds, segment_bounds[-1, 1])
     return mask_to_bounds(mask, segment_bounds)
-
-
-def _to_samples(duration_ms: float, segments: TimeSegments) -> int:
-    """Nearest number of samples in a duration."""
-    return round(duration_ms / 1000 * segments.sampling_rate)
 
 
 def _check(
