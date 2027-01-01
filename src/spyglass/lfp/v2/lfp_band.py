@@ -55,6 +55,7 @@ from spyglass.lfp.v2.time_segments import (
 from spyglass.lfp.v2.valid_times import (
     band_valid_times,
     intervals_to_bounds,
+    overlap_any,
     samples_in_intervals,
 )
 from spyglass.utils import SpyglassMixin, SpyglassMixinPart
@@ -542,6 +543,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         electrode: int | None = None,
         start: float | None = None,
         duration_s: float | None = None,
+        left_in: bool = False,
     ):
         """Draw a short stretch of one row under the LFP it was made from.
 
@@ -556,11 +558,15 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             with the valid times.
         duration_s : float, optional
             By default 2 s, or four edge margins if that is longer.
+        left_in : bool, optional
+            If True and there is no ``start``, show the first artifact of this
+            electrode that was left in the valid times.
 
         Returns
         -------
         matplotlib.figure.Figure
-            The LFP minus its reference above, and the band below. Artifacts
+            The LFP minus its reference above, over the LFP before that in
+            gray, and the band below. Artifacts
             that were removed are shaded, and so are the other times that are
             not valid. Artifacts of this electrode that were left in the valid
             times, because too few others had them, have their own color.
@@ -568,8 +574,8 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         Raises
         ------
         ValueError
-            If the electrode is not in the band, or there are no samples in the
-            chosen time.
+            If the electrode is not in the band or has no artifact to show, or
+            if there are no samples in the chosen time.
         """
         self.ensure_single_entry()
         row = self.fetch1()
@@ -588,7 +594,22 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
 
         if duration_s is None:
             duration_s = max(2.0, 4 * row["edge_margin_s"])
-        if start is None:
+        if start is None and left_in:
+            left = {
+                e: found.by_electrode[e][
+                    overlap_any(found.by_electrode[e], valid_times)
+                ]
+                for e in references
+            }
+            if not len(left[electrode]):
+                raise ValueError(
+                    f"No artifact of electrode {electrode} was left in the "
+                    "valid times. Electrodes that have some: "
+                    f"{[e for e in left if len(left[e])]}"
+                )
+            a, b = left[electrode][0]
+            start = (a + min(b, a + duration_s) - duration_s) / 2
+        elif start is None:
             start = _choose_start(
                 artifact_times, valid_times, row["edge_margin_s"], duration_s
             )
@@ -628,6 +649,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
             valid_times,
             f"LFP, electrode {electrode}{minus}",
             f"{row['lfp_band_params_name']}, electrode {electrode}{minus}",
+            lfp_alone=None if reference is None else lfp[:, 0],
         )
 
     def _fetch_frame(

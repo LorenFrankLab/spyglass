@@ -180,14 +180,14 @@ def test_brain_events_are_not_taken_for_artifacts(
 
 
 def test_artifacts_on_one_electrode_are_reported(simulated, run):
-    """The warning also counts sharp waves and dentate spikes."""
-    (warning,) = [w for w in run.warnings if "of their own" in w]
-    counts = dict(re.findall(r"(\d+) \((\d+)\)", warning))
+    """The summary also counts sharp waves and dentate spikes."""
+    (line,) = [x for x in run.summary().splitlines() if "too few" in x]
+    counts = dict(re.findall(r"(\d+) \((\d+)\)", line))
     n_artifacts = len(simulated.artifacts["one electrode"])
     assert int(counts[str(4 * simulated.noisy_electrode)]) >= n_artifacts
     for column in np.flatnonzero(simulated.layers == "dentate"):
         assert str(4 * column) in counts
-    assert "dentate spikes" in warning
+    assert "dentate spikes" in line
 
 
 @pytest.mark.parametrize("name, tolerance", [*zip(EDGES, (0.2, 0.35))])

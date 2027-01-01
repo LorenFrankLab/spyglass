@@ -197,6 +197,25 @@ def samples_in_intervals(
     )
 
 
+def overlap_any(times: np.ndarray, others: np.ndarray) -> np.ndarray:
+    """Mark the intervals that share a time with any others.
+
+    Parameters
+    ----------
+    times : np.ndarray, shape (n_intervals, 2)
+        Start and stop times in seconds.
+    others : np.ndarray, shape (n_others, 2)
+        In seconds, separate and in order.
+
+    Returns
+    -------
+    np.ndarray of bool, shape (n_intervals,)
+    """
+    following = np.searchsorted(others[:, 1], times[:, 0])
+    starts = np.r_[others[:, 0], np.inf]
+    return starts[following] <= times[:, 1]
+
+
 def intervals_to_bounds(
     timestamps: np.ndarray, intervals: np.ndarray, segments: TimeSegments
 ) -> np.ndarray:

@@ -238,16 +238,15 @@ print(run.summary())
 # - **theta_5_11** and **ripple_150_250**: the share of the time that you can
 #   use. It is smaller than the share in the line above, because each band also
 #   loses its edge margin beside every artifact, gap and end, and any stretch
-#   that is too short. **Check this number first.** If it is low,
-#   see the section on artifacts and margins.
+#   that is too short. **Check this number first.** If it is low, see the
+#   section on artifacts and margins.
 # - **LFP electrodes** and **Band electrodes**: what was filtered, and the
 #   reference of each band electrode. The group in parentheses is a row in
 #   `LFPBandElectrodeGroup`, which the run made for you.
+# - **Artifacts on too few electrodes to be removed**: three electrodes have
+#   artifacts that stay in the bands. Look at them with `plot_example` (below),
+#   and leave out an electrode that has many, such as 64.
 # - **LFP merge id**: identifies this LFP in `LFPOutput`.
-# - **Warnings**: what to look at before you use the results. Three electrodes
-#   have artifacts of their own. They stay in the bands, because too few other
-#   electrodes had them. Look at them with `plot_example` (below), and leave out
-#   an electrode that has many, such as 64.
 #
 
 # ## Load the results
@@ -347,15 +346,11 @@ fig = (LFPBandParams & {"lfp_band_params_name": "theta_5_11"}).plot_response()
 fig = run.band("theta_5_11").plot_example()
 
 # You can choose the electrode, the start and the duration. Here is electrode
-# 64, which the summary warned about. The purple part is an artifact that was
-# left in, because too few other electrodes had it.
+# 64, which the summary named. With `left_in=True` you see an artifact that was
+# left in, because too few other electrodes had it. It is purple.
 #
 
-fig = run.band("theta_5_11").plot_example(
-    electrode=64,
-    start=theta_df.attrs["valid_times"][0][0],
-    duration_s=9,
-)
+fig = run.band("theta_5_11").plot_example(64, left_in=True)
 
 # ## Artifacts and margins
 #

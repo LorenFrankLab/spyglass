@@ -146,6 +146,29 @@ def test_plot_example_shades_who_had_the_artifact(plt, waves, make_band):
     )
 
 
+def test_plot_example_shows_the_lfp_before_referencing(plt, waves, make_band):
+    """A pulse on both electrodes only shows there."""
+    start = waves.pulses["all"] - 0.5
+    band = make_band([2, 5], {2: 5}, "ripple_150_250")
+    top = band.plot_example(2, start, 1).axes[0]
+    minus_reference, alone = (line.get_ydata() for line in top.lines)
+    assert np.abs(alone).max() > 2000 > 1000 > np.abs(minus_reference).max()
+    assert top.lines[1].get_label() == "before subtracting the reference"
+    assert len(band.plot_example(5, start, 1).axes[0].lines) == 1
+
+
+def test_plot_example_of_an_artifact_that_was_left_in(plt, waves, make_band):
+    """In the middle of the plot, and only if the electrode has one."""
+    band = make_band([2, 9], {2: 5}, "ripple_150_250")
+    axes = band.plot_example(9, left_in=True).axes
+    first = float(axes[1].get_xlabel().split()[2])
+    ((begin, end),) = _spans(axes[0], first)["artifact left in"]
+    assert begin < waves.pulses["electrode 9"] + 0.01 < end
+    assert (begin + end) / 2 == pytest.approx(first + 1, abs=0.002)
+    with pytest.raises(ValueError, match=r"electrode 2 was left.*some: \[9\]"):
+        band.plot_example(2, left_in=True)
+
+
 @pytest.fixture(scope="module")
 def long_artifacts(ingest_recording, make_band_key, populate_band, add_target):
     """Make a band of a recording with artifacts at 10-14 s and 20-21 s."""

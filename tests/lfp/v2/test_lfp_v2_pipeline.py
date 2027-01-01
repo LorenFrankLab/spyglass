@@ -999,9 +999,7 @@ def test_artifacts_in_the_summary(
 @pytest.mark.parametrize(
     "group, artifacts, references, expected",
     [
-        ("good", "mad half", {2: 9, 5: 9}, []),  # removed with the reference
-        ("good", "mad_default", None, []),  # one electrode is enough
-        ("good", "mad half", None, ["artifacts of their own.*: 9 \\(1\\)\\."]),
+        ("good", "mad_default", None, []),
         ("good", "none", None, ["not searched for"]),
         (
             "ca1",
@@ -1026,9 +1024,7 @@ def test_warnings(pipeline, session, group, artifacts, references, expected):
     for pattern, warning in zip(expected, run.warnings):
         assert re.search(pattern, warning)
         assert f"    - {warning}" in run.summary()
-    # Which electrode has its own artifacts is only known after the run.
-    known = [w for w in run.warnings if "of their own" not in w]
-    assert report.warnings == known
+    assert report.warnings == run.warnings
     assert ("Warnings" in run.summary()) == bool(expected)
 
 
@@ -1059,22 +1055,58 @@ def test_warnings_without_bands(pipeline, session):
     assert run.warnings == [bad]
 
 
-def test_artifact_outside_the_bands_is_not_counted(pipeline, session):
-    call = (session.name, "good", "both pulses", DEFAULT, "mad half", BANDS)
-    assert pipeline.run_lfp_v2(*call, [2, 5]).warnings == []
-    (warning,) = pipeline.run_lfp_v2(*call, [2, 9]).warnings
-    assert "(number of artifacts): 9 (1)." in warning
+def _left_in(run):
+    """Electrodes and numbers of artifacts that the summary says are left."""
+    found = re.findall(
+        r"too few electrodes to be removed: (.*?)\.", run.summary()
+    )
+    assert len(found) <= 1
+    return found[0] if found else None
 
 
-def test_artifact_outside_the_target_is_not_counted(
-    pipeline, session, add_target
+@pytest.mark.parametrize(
+    "electrodes, references, expected",
+    [
+        ([2, 5], None, None),
+        ([2, 9], None, "9 (1)"),
+        ([2, 9], {2: 9}, None),  # removed with the reference
+    ],
+)
+def test_artifacts_left_in_the_bands(
+    pipeline, session, electrodes, references, expected
 ):
-    """Nor one that is hidden by the margin of a removed artifact."""
-    target = add_target(session.name, "first pulse only", [[55, 69.5]])
+    """Counted for the electrodes of the bands. They are no warning."""
+    run = pipeline.run_lfp_v2(
+        session.name,
+        "good",
+        "both pulses",
+        DEFAULT,
+        "mad half",
+        BANDS,
+        electrodes,
+        references,
+    )
+    assert _left_in(run) == expected
+    assert run.warnings == []
+    if expected:
+        assert "plot_example(9, left_in=True)" in run.summary()
+
+
+@pytest.mark.parametrize(
+    "stop, expected",
+    [
+        (69.5, None),  # before the pulse
+        (70.2, "9 (1)"),  # in the margin of theta, but valid for ripple
+    ],
+)
+def test_artifacts_left_near_the_end_of_the_target(
+    pipeline, session, add_target, stop, expected
+):
+    target = add_target(session.name, f"62 to {stop} s", [[62, stop]])
     run = pipeline.run_lfp_v2(
         session.name, "good", target, DEFAULT, "mad half", BANDS
     )
-    assert run.warnings == []
+    assert _left_in(run) == expected
 
 
 # --------------------------------- Interrupted ---------------------------------
@@ -1389,17 +1421,11 @@ def test_defaults_can_be_repeated(pipeline, count_rows):
     assert count_rows() == before
 
 
-def test_duration_and_overlap(pipeline):
+def test_duration(pipeline):
     """Overlaps count once, and order does not matter."""
     duration = pipeline._duration
     assert duration([[5, 6], [0, 2], [1, 3], [1.5, 2]]) == pytest.approx(4)
     assert duration(np.empty((0, 2))) == 0
-    others = np.array([[1, 2], [4, 5]])
-    times = np.array([[0, 0.5], [0, 1], [1.2, 1.3], [2.5, 3], [3, 9], [6, 7]])
-    np.testing.assert_array_equal(
-        pipeline._overlaps(times, others),
-        [False, True, True, False, True, False],
-    )
 
 
 @pytest.mark.parametrize(

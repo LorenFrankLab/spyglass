@@ -97,6 +97,7 @@ def plot_band_window(
     valid_times: np.ndarray,
     lfp_label: str,
     band_label: str,
+    lfp_alone: np.ndarray | None = None,
 ):
     """Draw a stretch of a band under the LFP it was made from.
 
@@ -119,6 +120,9 @@ def plot_band_window(
         Valid times of the band in seconds.
     lfp_label, band_label : str
         Titles of the two panels.
+    lfp_alone : np.ndarray, shape (n_lfp,), optional
+        LFP before its reference was subtracted. An artifact on both can only
+        be seen here.
 
     Returns
     -------
@@ -146,6 +150,14 @@ def plot_band_window(
     axes[1].set_xlabel(f"Time after {first:.3f} s (s)")
 
     axes[0].plot(*_break_at_gaps(lfp_times, lfp), color=_INK, lw=1)
+    if lfp_alone is not None:
+        axes[0].plot(
+            *_break_at_gaps(lfp_times, lfp_alone),
+            color=_NOT_VALID_LINE,
+            lw=1,
+            zorder=1.5,
+            label="before subtracting the reference",
+        )
     axes[1].plot(*_break_at_gaps(band_times, band), color=_NOT_VALID_LINE, lw=1)
     valid_band = np.where(is_valid, band, np.nan)
     axes[1].plot(*_break_at_gaps(band_times, valid_band), color=_LINE, lw=1.5)
@@ -172,7 +184,7 @@ def plot_band_window(
             )
     handles, labels = axes[0].get_legend_handles_labels()
     if labels:
-        fig.legend(handles, labels, loc="outside upper right", ncols=3)
+        fig.legend(handles, labels, loc="outside upper right", ncols=4)
     return fig
 
 

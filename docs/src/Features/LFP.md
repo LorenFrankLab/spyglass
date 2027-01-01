@@ -162,10 +162,10 @@ other values, insert a row with a new name.
 - `none`: finds nothing. Use it to keep artifacts on purpose.
 
 An artifact that is only on a few electrodes is not removed from their bands,
-unless one of them is a reference. The summary of a run warns about these. Look
-at some with `LFPBandV2.plot_example`, because large sharp waves and dentate
-spikes are counted as well. If they are artifacts, leave the electrode out: a
-jump on one electrode can look like a ripple.
+unless one of them is a reference. The summary of a run counts these. Look at
+some with `LFPBandV2.plot_example(electrode, left_in=True)`, because large sharp
+waves and dentate spikes are counted as well. If they are artifacts, leave the
+electrode out: a jump on one electrode can look like a ripple.
 
 **Bursts of muscle activity**, such as chewing, are a problem. They have power
 between 150 and 250 Hz, so they can look like ripples. In simulated recordings

@@ -142,3 +142,12 @@ def test_error_names_the_step(v2, make_segments, change, message):
         v2.valid.band_valid_times(
             times, segments, *(np.asarray(v) for v in args.values())
         )
+
+
+def test_overlap_any(v2):
+    others = np.array([[1, 2], [4, 5]])
+    times = np.array([[0, 0.5], [0, 1], [1.2, 1.3], [2.5, 3], [3, 9], [6, 7]])
+    np.testing.assert_array_equal(
+        v2.valid.overlap_any(times, others),
+        [False, True, True, False, True, False],
+    )

@@ -114,7 +114,7 @@ from spyglass.lfp.v2.time_segments import (
     estimate_rate,
     get_timestamps,
 )
-from spyglass.lfp.v2.valid_times import samples_in_intervals
+from spyglass.lfp.v2.valid_times import overlap_any, samples_in_intervals
 from spyglass.utils import logger
 
 # Requested time outside the recording is reported above this share, which is
@@ -275,17 +275,7 @@ def run_lfp_v2(
         with _stage(band, kept):
             band_keys[band] = make(band, LFPBandSelection, LFPBandV2, band_key)
 
-    warnings = list(report.warnings)
-    if left := _count_artifacts_left(
-        artifact_key, band_keys, report.references
-    ):
-        warnings.append(
-            "some electrodes have artifacts of their own left in the bands. "
-            f"Electrode (number of artifacts): {_counts(left)}. They can be "
-            "sharp waves or dentate spikes, so look at some with plot_example "
-            "before you leave out an electrode"
-        )
-    for warning in warnings:
+    for warning in report.warnings:
         logger.warning(f"run_lfp_v2: {warning}")
     return LFPRun(
         lfp_key=lfp_key,
@@ -295,7 +285,7 @@ def run_lfp_v2(
         computed=frozenset(computed),
         references=report.references,
         made_band_electrode_group=makes_group,
-        warnings=warnings,
+        warnings=report.warnings,
     )
 
 
@@ -323,7 +313,7 @@ class LFPRun:
     made_band_electrode_group : bool
         Whether this call made the band electrode group.
     warnings : list of str
-        What to look at before using the results, as found by this call.
+        What to look at before using the results, as found by the preflight.
     """
 
     lfp_key: dict
@@ -372,6 +362,26 @@ class LFPRun:
             middles = found.by_electrode[reference].mean(axis=1)
             is_in_group = samples_in_intervals(middles, found.group)
             counts[reference] = int(np.sum(~is_in_group))
+        return {electrode: n for electrode, n in counts.items() if n}
+
+    def _count_artifacts_left(self) -> dict[int, int]:
+        """Count the artifacts of each electrode that reach valid band times.
+
+        The valid times leave out the artifacts that were removed, so what is
+        left was only on too few electrodes.
+        """
+        if not self.band_keys:
+            return {}
+        valid = [
+            fetch_valid_times(self.band(name).fetch1())
+            for name in self.band_keys
+        ]
+        found = fetch_artifact_times(self.artifact_key).by_electrode
+        counts = {}
+        for electrode in self.references:
+            times = found[electrode]
+            is_left = np.any([overlap_any(times, v) for v in valid], axis=0)
+            counts[electrode] = int(np.sum(is_left))
         return {electrode: n for electrode, n in counts.items() if n}
 
     def summary(self) -> str:
@@ -434,6 +444,13 @@ class LFPRun:
                 f"  Artifacts on reference {_counts(removed)} were also removed "
                 "from the bands"
             )
+        if left := self._count_artifacts_left():
+            lines.append(
+                "  Artifacts on too few electrodes to be removed: "
+                f"{_counts(left)}. They can be sharp waves or dentate spikes. "
+                "Look at some with plot_example("
+                f"{max(left, key=left.get)}, left_in=True)"
+            )
         lines.append(f"  LFP merge id: {self.lfp_merge_id}")
 
         lines += _bullets("Warnings", self.warnings)
@@ -479,34 +496,6 @@ def _band_key(
         "lfp_band_params_name": params_name,
         "target_interval_list_name": lfp_key["target_interval_list_name"],
     }
-
-
-def _count_artifacts_left(
-    artifact_key: dict | None,
-    band_keys: Mapping[str, dict],
-    electrodes: Iterable[int],
-) -> dict[int, int]:
-    """Count the artifacts of each electrode that reach valid band times.
-
-    The valid times leave out the artifacts that were removed, so what is left
-    was only on too few signal electrodes.
-    """
-    if not band_keys:
-        return {}
-    valid = [
-        fetch_valid_times((LFPBandV2 & key).fetch1())
-        for key in band_keys.values()
-    ]
-    found = fetch_artifact_times(artifact_key).by_electrode
-    left = {
-        electrode: int(
-            np.any(
-                [_overlaps(found[electrode], v) for v in valid], axis=0
-            ).sum()
-        )
-        for electrode in electrodes
-    }
-    return {electrode: n for electrode, n in left.items() if n}
 
 
 def _searches(artifact_key: dict) -> bool:
@@ -1190,16 +1179,6 @@ def _duration(times: np.ndarray) -> float:
     """Total time inside any of the intervals, shape (n, 2), in seconds."""
     merged = Interval(np.asarray(times), warn=False).union([])
     return float(np.sum(np.diff(merged.times)))
-
-
-def _overlaps(times: np.ndarray, others: np.ndarray) -> np.ndarray:
-    """Mark the intervals, shape (n, 2), that share a time with any others.
-
-    ``others``, shape (m, 2), are separate and in order.
-    """
-    following = np.searchsorted(others[:, 1], times[:, 0])
-    starts = np.r_[others[:, 0], np.inf]
-    return starts[following] <= times[:, 1]
 
 
 # ------------------------------------ Text -----------------------------------
