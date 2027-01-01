@@ -80,7 +80,6 @@ from spyglass.lfp.v2.lfp import (
     LFPV2,
     LFPParams,
     LFPSelection,
-    check_no_leftover_entry,
     fetch_raw,
     limit_to_raw,
 )
@@ -644,7 +643,7 @@ band_electrode_group_name
         "LFP", fetch_times, nwb_file_name, target_interval_list_name
     )
     raw = attempt("LFP", fetch_raw, nwb_file_name)
-    attempt("LFP", check_no_leftover_entry, lfp_key)
+    attempt("LFP", LFPOutput.check_no_leftover, "LFPV2", lfp_key)
     requested = None
     if raw is not None and target is not None:
         requested = attempt("LFP", limit_to_raw, target, raw)

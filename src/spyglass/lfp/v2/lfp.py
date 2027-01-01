@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from uuid import UUID
 
 import datajoint as dj
 import numpy as np
@@ -41,7 +40,6 @@ from spyglass.lfp.v2.table_checks import (
     fetch_valid_times,
     get_analysis_path,
     insert_valid_times,
-    leftover_entry_message,
     naming_row,
 )
 from spyglass.lfp.v2.time_segments import (
@@ -311,8 +309,10 @@ def _fetch_inputs(key: dict) -> list:
     requested_times : np.ndarray, shape (n_intervals, 2)
         Target times that lie inside the raw valid times, in seconds.
     """
+    from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
+
     check_session(key["nwb_file_name"])
-    check_no_leftover_entry(key)
+    LFPOutput.check_no_leftover("LFPV2", key)
 
     params = fetch_params(LFPParams, key["lfp_params_name"])
     electrode_ids = list(fetch_group_electrodes(key))
@@ -377,20 +377,6 @@ def limit_to_raw(target: Interval, raw: Mapping) -> np.ndarray:
             "these valid times if they ignore the starting_time of the file"
         )
     return requested.times
-
-
-def check_no_leftover_entry(key: dict) -> None:
-    """Raise if ``LFPOutput`` has an entry for this LFP key without its part.
-
-    It would block the registration, after the LFP was computed.
-    """
-    from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
-
-    # As the merge table makes it from the key of the LFP.
-    merge_id = UUID(dj.hash.key_hash({**key, "source": "LFPV2"}))
-    entry = {"merge_id": merge_id}
-    if LFPOutput & entry and not LFPOutput.LFPV2 & entry:
-        raise ValueError(leftover_entry_message("LFPV2", merge_id))
 
 
 def describe_times(times: np.ndarray) -> str:

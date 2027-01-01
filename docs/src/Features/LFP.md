@@ -325,8 +325,9 @@ supported.
     someone edits the rows of `LFPBandElectrodeGroup.Electrode` by hand, the
     band is not reused. Make a new group.
 
-### Deleting an electrode group
+### Deleting LFPs of both versions at once
 
-If a version 1 and a version 2 LFP share an electrode group, deleting the group
-can leave an entry in `LFPOutput` without its LFP. When you make the `LFPV2`
-again, an error tells you so and gives the command that deletes the entry.
+If a session has LFPs of version 1 and version 2, deleting the session, its raw
+file or an electrode group that both use leaves an entry in `LFPOutput` without
+its LFP. When you make that LFP again, with either version, an error tells you
+so and gives the command that deletes the entry.

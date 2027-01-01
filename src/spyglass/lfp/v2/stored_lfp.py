@@ -22,7 +22,6 @@ from spyglass.lfp.v2.table_checks import (
     fetch_valid_times,
     get_analysis_path,
     is_same_name,
-    leftover_entry_message,
 )
 from spyglass.lfp.v2.time_segments import (
     TimeSegments,
@@ -143,7 +142,7 @@ def fetch_stored_lfp(nwb_file_name: str, lfp_merge_id: UUID | str) -> StoredLFP:
         )
     part = getattr(LFPOutput, source) & entry.fetch1("KEY")
     if not part:
-        raise ValueError(leftover_entry_message(source, lfp_merge_id))
+        raise ValueError(LFPOutput.describe_leftover(source, lfp_merge_id))
     row = (LFPOutput().merge_get_parent_class(source) & part.fetch1()).fetch1()
     if not is_same_name(row["nwb_file_name"], nwb_file_name):
         raise ValueError(

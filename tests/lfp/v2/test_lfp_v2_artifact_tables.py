@@ -174,6 +174,28 @@ def test_unknown_lfp(stored_lfp, waves):
         stored_lfp.fetch_stored_lfp(waves.name, uuid4())
 
 
+def test_entry_of_a_deleted_v1_lfp(tables, lfp, waves, make_lfp, monkeypatch):
+    """It is named before the LFP is computed again."""
+    from spyglass.common import AnalysisNwbfile
+
+    args = ("LFPV1", waves.name, "deleted v1", [2, 5])
+    merge_id, _ = make_lfp(*args)
+    entry = {"merge_id": merge_id}
+    key = (tables.output.LFPV1 & entry).fetch1()
+    (tables.output.LFPV1 & entry).delete_quick()
+    row = lfp.v1.LFPV1 & key
+    key = row.fetch1("KEY")
+    row.delete_quick()
+    with monkeypatch.context() as patch:
+        patch.setattr(AnalysisNwbfile, "create", None)
+        with pytest.raises(ValueError, match="LFPV1 row.*was deleted") as error:
+            lfp.v1.LFPV1.populate(key)
+    assert f"'{merge_id}'}}).super_delete()" in str(error.value)
+    (tables.output & entry).super_delete(safemode=False)
+    lfp.v1.LFPV1.populate(key)
+    assert (tables.output.LFPV1 & key).fetch1("merge_id") == merge_id
+
+
 def test_entry_without_its_lfp(tables, stored_lfp, waves, make_lfp):
     """One delete that reaches LFPs of two sources leaves an entry behind."""
     merge_ids = [

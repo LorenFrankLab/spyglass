@@ -62,6 +62,9 @@ class LFPV1(SpyglassMixin, dj.Computed):
         the AnalysisNwbfile table. The valid times for the filtered data are
         stored in the IntervalList table.
         """
+        from spyglass.lfp.lfp_merge import LFPOutput
+
+        LFPOutput.check_no_leftover("LFPV1", key)
         lfp_file_name = AnalysisNwbfile().create(key["nwb_file_name"])
         # get the NWB object with the data
         nwbf_key = {"nwb_file_name": key["nwb_file_name"]}
@@ -185,8 +188,6 @@ class LFPV1(SpyglassMixin, dj.Computed):
         self.insert1(key)
 
         # finally, we insert this into the LFP output table.
-        from spyglass.lfp.lfp_merge import LFPOutput
-
         orig_key["analysis_file_name"] = lfp_file_name
         orig_key["lfp_object_id"] = lfp_object_id
         LFPOutput.insert1(orig_key)

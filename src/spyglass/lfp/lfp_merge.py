@@ -1,3 +1,6 @@
+from collections.abc import Mapping
+from uuid import UUID
+
 import datajoint as dj
 import pandas as pd
 
@@ -50,6 +53,38 @@ class LFPOutput(_Merge, SpyglassMixin):
         ---
         -> CommonLFP
         """
+
+    @classmethod
+    def check_no_leftover(cls, source: str, key: Mapping) -> None:
+        """Raise if this LFP was deleted before, but not its entry here.
+
+        The entry would block the registration, after the LFP was computed.
+
+        Parameters
+        ----------
+        source : str
+            ``LFPV1`` or ``LFPV2``.
+        key : mapping
+            Primary key of the LFP in that table.
+        """
+        # As ``insert`` makes it.
+        merge_id = UUID(dj.hash.key_hash({**key, "source": source}))
+        entry = {"merge_id": merge_id}
+        if cls & entry and not getattr(cls, source) & entry:
+            raise ValueError(cls.describe_leftover(source, merge_id))
+
+    @staticmethod
+    def describe_leftover(source: str, merge_id: UUID | str) -> str:
+        """Say how to delete an entry whose LFP was deleted.
+
+        DataJoint leaves such entries when one delete reaches LFPs of two
+        sources.
+        """
+        return (
+            f"the {source} row of this LFP was deleted, but not its entry in "
+            "LFPOutput. Delete the entry, and anything still attached to it, "
+            f"with (LFPOutput & {{'merge_id': '{merge_id}'}}).super_delete()"
+        )
 
     def fetch1_dataframe(self, *attrs, **kwargs):
         """Fetch a single dataframe from the merged table.
