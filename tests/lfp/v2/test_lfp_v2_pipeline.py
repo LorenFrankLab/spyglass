@@ -6,6 +6,7 @@ The recording has known theta and ripple waves, a pulse on every electrode at
 
 import doctest
 import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -1107,6 +1108,93 @@ def test_failed_band_keeps_what_came_before(
         "reused",
         "computed",
     ]
+
+
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+@pytest.mark.parametrize("stage", ["LFP", "ripple_150_250"])
+def test_stopped_run_leaves_nothing_behind(
+    pipeline, common, tables, session, monkeypatch, add_target, stage, error
+):
+    """Neither its file nor the selection, also after Ctrl-C."""
+    from spyglass.lfp.v2 import lfp, lfp_band
+
+    target = add_target(session.name, f"{stage} {error.__name__}", [[62, 68]])
+    call = (session.name, "good", target, DEFAULT, "none")
+    module, selection = {
+        "LFP": (lfp, tables.selection),
+        "ripple_150_250": (lfp_band, tables.band_selection),
+    }[stage]
+    if stage != "LFP":
+        pipeline.run_lfp_v2(*call)
+
+    def fail(*args, **kwargs):
+        raise error("stopped")
+
+    folder = Path(common.AnalysisNwbfile()._analysis_dir)
+    before = set(folder.rglob("*.nwb"))
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "filter_and_decimate", fail)
+        with pytest.raises((RuntimeError, KeyboardInterrupt), match="stopped"):
+            pipeline.run_lfp_v2(*call, "ripple_150_250")
+    assert set(folder.rglob("*.nwb")) == before
+    assert not selection & {"target_interval_list_name": target}
+    assert stage in pipeline.run_lfp_v2(*call, "ripple_150_250").computed
+
+
+@pytest.mark.parametrize("electrodes", [[2], [2, 9]])
+def test_group_name_that_another_run_took(
+    pipeline, tables, session, monkeypatch, electrodes
+):
+    """After the preflight, for the same electrodes or for others."""
+    group = f"parallel {electrodes}"
+    tables.group.create_lfp_electrode_group(session.name, group, [2, 5, 9])
+    preflight = pipeline.preflight_lfp_v2
+
+    def preflight_then_wait(*args, **kwargs):
+        report = preflight(*args, **kwargs)
+        tables.band_group.create_group(
+            session.name, group, report.band_electrode_group_name, electrodes
+        )
+        return report
+
+    monkeypatch.setattr(pipeline, "preflight_lfp_v2", preflight_then_wait)
+    run = pipeline.run_lfp_v2(
+        session.name, group, "quiet", DEFAULT, "none", "ripple_150_250", [2]
+    )
+    is_same = electrodes == [2]
+    assert run.made_band_electrode_group != is_same
+    (key,) = run.band_keys.values()
+    assert key["lfp_band_electrode_group_name"] == (
+        "electrodes_1" if is_same else "electrodes_2"
+    )
+    assert list(run.band("ripple_150_250").fetch1_dataframe()) == [2]
+
+
+@pytest.mark.parametrize("stage", ["LFP", "Artifacts", "ripple_150_250"])
+def test_same_run_in_another_process(
+    pipeline, tables, session, monkeypatch, add_target, stage
+):
+    """The other one is faster, and its result is used."""
+    target = add_target(session.name, f"twice {stage}", [[62, 68]])
+    table = {"LFP": tables.lfp, "Artifacts": tables.artifacts}.get(
+        stage, tables.band
+    )
+    compute = table.make_compute
+
+    def compute_slowly(self, key, *args):
+        monkeypatch.undo()
+        table.populate(key)
+        # In one process, the end of that populate also closes this one.
+        monkeypatch.setattr(table, "_allow_insert", True)
+        return compute(self, key, *args)
+
+    monkeypatch.setattr(table, "make_compute", compute_slowly)
+    run = pipeline.run_lfp_v2(
+        session.name, "good", target, DEFAULT, "none", "ripple_150_250"
+    )
+    others = {"LFP", "Artifacts", "ripple_150_250"} - {stage}
+    assert run.computed == others
+    assert len(run.band("ripple_150_250")) == 1
 
 
 def test_failure_keeps_a_selection_that_was_there(

@@ -590,6 +590,28 @@ def test_group_can_be_repeated(tables, group_args):
     assert tables.band_group.fetch_references(key) == {2: 9, 5: None}
 
 
+@pytest.mark.parametrize("references", [{2: 9}, {2: 5}])
+def test_group_that_another_process_made(
+    tables, group_args, monkeypatch, references
+):
+    """After the check that the name is free."""
+    args = (*group_args[:2], f"parallel {references}", [2])
+    safe_context = tables.band_group._safe_context
+
+    def wait():
+        monkeypatch.undo()
+        tables.band_group.create_group(*args, {2: 9})
+        return safe_context()
+
+    monkeypatch.setattr(tables.band_group, "_safe_context", wait)
+    if references == {2: 9}:
+        key = tables.band_group.create_group(*args, references)
+        assert len(tables.band_group & key) == 1
+    else:
+        with pytest.raises(ValueError, match="already used"):
+            tables.band_group.create_group(*args, references)
+
+
 @pytest.mark.parametrize(
     "electrodes, references, message",
     [

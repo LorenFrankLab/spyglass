@@ -8,6 +8,7 @@ from operator import index
 import datajoint as dj
 import numpy as np
 import pandas as pd
+from datajoint.errors import DuplicateError
 
 from spyglass.common.common_interval import (  # noqa: F401
     Interval,
@@ -151,9 +152,14 @@ class LFPBandElectrodeGroup(SpyglassMixin, dj.Manual):
             for member in members.fetch("KEY")
             if (electrode := member["electrode_id"]) in wanted
         ]
-        with cls._safe_context():
-            cls().insert1(key)
-            cls.Electrode().insert(rows)
+        try:
+            with cls._safe_context():
+                cls().insert1(key)
+                cls.Electrode().insert(rows)
+        except DuplicateError:
+            # Another process made the group after the check above.
+            with naming_row(cls.__name__, key):
+                check_same_references(cls.fetch_references(key), wanted)
         return key
 
     @classmethod

@@ -68,6 +68,7 @@ from uuid import UUID
 
 import numpy as np
 import pandas as pd
+from datajoint.errors import DuplicateError
 
 from spyglass.common.common_ephys import Electrode
 from spyglass.common.common_interval import Interval, IntervalList
@@ -221,11 +222,16 @@ def run_lfp_v2(
             return key
         try:
             table.populate(key)
-        except Exception:
-            # Or a later populate of the whole table would stop here too.
-            if is_new:
-                (selection & key).delete_quick()
-            raise
+        except BaseException as err:
+            if not table & key:
+                # Or a later populate of the whole table would make this row.
+                if is_new:
+                    (selection & key).delete_quick()
+                raise
+            # Another process was faster and made the same result.
+            if not isinstance(err, DuplicateError):
+                raise
+            return key
         computed.add(stage)
         return key
 
@@ -250,19 +256,23 @@ def run_lfp_v2(
                 artifact_key,
             )
 
+    group_name, makes_group = report.band_electrode_group_name, False
     if report.bands:
         with _stage("Band electrodes", kept):
+            groups = _fetch_band_groups(lfp_key)
+            if band_electrode_group_name is None:
+                # Another process may have taken the name since the preflight.
+                group_name = _choose_group_name(groups, report.references)
+            makes_group = group_name not in groups
             LFPBandElectrodeGroup.create_group(
                 lfp_key["nwb_file_name"],
                 lfp_key["lfp_electrode_group_name"],
-                report.band_electrode_group_name,
+                group_name,
                 list(report.references),
                 report.references,
             )
     for band in report.bands:
-        band_key = _band_key(
-            artifact_key, lfp_key, report.band_electrode_group_name, band
-        )
+        band_key = _band_key(artifact_key, lfp_key, group_name, band)
         with _stage(band, kept):
             band_keys[band] = make(band, LFPBandSelection, LFPBandV2, band_key)
 
@@ -285,7 +295,7 @@ def run_lfp_v2(
         band_keys=band_keys,
         computed=frozenset(computed),
         references=report.references,
-        made_band_electrode_group=report.makes_band_electrode_group,
+        made_band_electrode_group=makes_group,
         warnings=warnings,
     )
 
@@ -912,14 +922,7 @@ def _choose_band_group(
         Whether the group has to be made.
     """
     stage = "Band electrodes"
-    rows = _look_up(
-        LFPBandElectrodeGroup.Electrode,
-        {k: lfp_key[k] for k in ("nwb_file_name", "lfp_electrode_group_name")},
-    ).fetch(as_dict=True, order_by="KEY", log_export=False)
-    stored = {}
-    for row in rows:
-        group = stored.setdefault(row["lfp_band_electrode_group_name"], {})
-        group[row["electrode_id"]] = row["reference_electrode_id"]
+    stored = _fetch_band_groups(lfp_key)
     if name is not None:
         name = next((n for n in stored if is_same_name(n, name)), name)
 
@@ -948,16 +951,38 @@ def _choose_band_group(
     if name in stored:
         problems.attempt(stage, check_same_references, stored[name], wanted)
     elif name is None:
-        numbered = (f"electrodes_{i}" for i in count(1))
-        name = next(numbered)
-        while name in stored and stored[name] != wanted:
-            name = next(numbered)
-        # A group that someone else named is as good as a new one.
-        if name not in stored:
-            name = next((n for n in stored if stored[n] == wanted), name)
+        name = _choose_group_name(stored, wanted)
     else:
         problems.attempt(stage, check_group_name, name)
     return name, wanted, name not in stored
+
+
+def _fetch_band_groups(lfp_key: dict) -> dict[str, dict[int, int | None]]:
+    """Fetch the references of every band electrode group of an LFP, by name."""
+    rows = _look_up(
+        LFPBandElectrodeGroup.Electrode,
+        {k: lfp_key[k] for k in ("nwb_file_name", "lfp_electrode_group_name")},
+    ).fetch(as_dict=True, order_by="KEY", log_export=False)
+    groups = {}
+    for row in rows:
+        group = groups.setdefault(row["lfp_band_electrode_group_name"], {})
+        group[row["electrode_id"]] = row["reference_electrode_id"]
+    return groups
+
+
+def _choose_group_name(
+    stored: Mapping[str, dict[int, int | None]],
+    wanted: Mapping[int, int | None],
+) -> str:
+    """Name a stored group with these references, or a new one."""
+    numbered = (f"electrodes_{i}" for i in count(1))
+    name = next(numbered)
+    while name in stored and stored[name] != wanted:
+        name = next(numbered)
+    # A group that someone else named is as good as a new one.
+    if name not in stored:
+        name = next((n for n in stored if stored[n] == wanted), name)
+    return name
 
 
 def _describe_missing(target: Interval, covered: np.ndarray) -> str | None:

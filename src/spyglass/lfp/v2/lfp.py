@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from pathlib import Path
 from uuid import UUID
 
 import datajoint as dj
@@ -407,7 +408,8 @@ def create_file(
 ) -> Iterator[tuple[str, pynwb.NWBHDF5IO]]:
     """Create an analysis file and open it to write.
 
-    ``make_insert`` has to register it, with ``analysis_table.add``.
+    ``make_insert`` has to register it, with ``analysis_table.add``. If the
+    block raises, the file is deleted again.
 
     Parameters
     ----------
@@ -424,8 +426,13 @@ def create_file(
     """
     file_name = analysis_table.create(key["nwb_file_name"])
     path = analysis_table.get_abs_path(file_name)
-    with pynwb.NWBHDF5IO(path, "a", load_namespaces=True) as io:
-        yield file_name, io
+    try:
+        with pynwb.NWBHDF5IO(path, "a", load_namespaces=True) as io:
+            yield file_name, io
+    except BaseException:
+        # No row names the file yet, so nothing else would find it for a day.
+        Path(path).unlink(missing_ok=True)
+        raise
 
 
 def add_empty_series(
