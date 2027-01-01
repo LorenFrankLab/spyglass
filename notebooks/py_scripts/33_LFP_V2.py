@@ -238,7 +238,7 @@ print(run.summary())
 # - **theta_5_11** and **ripple_150_250**: the share of the time that you can
 #   use. It is smaller than the share in the line above, because each band also
 #   loses its edge margin beside every artifact, gap and end, and any stretch
-#   shorter than 1 s that is left. **Check this number first.** If it is low,
+#   that is too short. **Check this number first.** If it is low,
 #   see the section on artifacts and margins.
 # - **LFP electrodes** and **Band electrodes**: what was filtered, and the
 #   reference of each band electrode. The group in parentheses is a row in
@@ -381,7 +381,7 @@ margins.round(3)
 # So one artifact costs theta about 1.1 s, plus the artifact itself. The same
 # margin is lost once at each end of the LFP and on each side of a gap.
 # Artifacts that are close together share their margins. Valid stretches shorter
-# than `min_segment_s` (1 s for the shipped parameters) are left out as well.
+# than `min_segment_s` (1 s for theta, 0.2 s for ripple) are left out as well.
 #
 # ### Choosing artifact parameters
 #

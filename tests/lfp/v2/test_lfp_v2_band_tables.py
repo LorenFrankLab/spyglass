@@ -661,7 +661,7 @@ def test_params(tables):
     rows = tables.band_params.fetch(as_dict=True)
     shipped = {r.pop("lfp_band_params_name"): tuple(r.values()) for r in rows}
     assert shipped["theta_5_11"] == (4, 5, 11, 12, None, 1)
-    assert shipped["ripple_150_250"] == (140, 150, 250, 260, None, 1)
+    assert shipped["ripple_150_250"] == (140, 150, 250, 260, None, 0.2)
 
     # Stored without a rate, which pandas holds as NaN.
     copied = tables.band_params.fetch(format="frame").loc[["theta_5_11"]]

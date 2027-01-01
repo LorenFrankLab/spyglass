@@ -211,8 +211,8 @@ at some examples with `LFPBandV2.plot_example` before you trust it.
 - `ripple_150_250`: keeps 150 to 250 Hz, removes below 140 Hz and above 260 Hz.
     You can use it to look at the ripple band, but not to detect ripples.
 
-Both keep the sampling rate of the LFP. All LFP and band parameters leave out
-valid stretches shorter than 1 s.
+Both keep the sampling rate of the LFP. Valid stretches shorter than 0.2 s are
+left out for ripple, and shorter than 1 s for theta and the LFP.
 
 ## Limits
 

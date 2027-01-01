@@ -207,9 +207,10 @@ class LFPBandParams(FilterParams, dj.Lookup):
         "high_stop_hz",
     )
     _usual_rate = 1000.0
+    # A ripple fits in 0.2 s. Longer limits lose the time between artifacts.
     _default_rows = [
         ("theta_5_11", 4.0, 5.0, 11.0, 12.0, None, 1.0),
-        ("ripple_150_250", 140.0, 150.0, 250.0, 260.0, None, 1.0),
+        ("ripple_150_250", 140.0, 150.0, 250.0, 260.0, None, 0.2),
     ]
 
 
