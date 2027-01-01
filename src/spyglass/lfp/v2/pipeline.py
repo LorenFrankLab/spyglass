@@ -80,7 +80,6 @@ from spyglass.lfp.v2.lfp import (
     LFPParams,
     LFPSelection,
     check_no_leftover_entry,
-    choose_lfp_times,
     fetch_raw,
     limit_to_raw,
 )
@@ -111,17 +110,11 @@ from spyglass.lfp.v2.table_checks import (
     use_stored_names,
 )
 from spyglass.lfp.v2.time_segments import (
-    bounds_to_times,
     check_raw_valid_times,
-    evenly_spaced_segments,
+    estimate_rate,
     get_timestamps,
-    segments_from_valid_times,
 )
-from spyglass.lfp.v2.valid_times import (
-    band_valid_times,
-    intervals_to_bounds,
-    samples_in_intervals,
-)
+from spyglass.lfp.v2.valid_times import samples_in_intervals
 from spyglass.utils import logger
 
 # Requested time outside the recording is reported above this share, which is
@@ -538,7 +531,7 @@ def preflight_lfp_v2(
     Nothing is inserted and no signal is read. A check that needs something
     that is missing is left out. Some problems can only be found by the run
     itself, such as signal values that are NaN, timestamps that do not
-    increase, and artifacts that leave no valid times.
+    increase, and a target too short to leave any valid times.
 
     Parameters
     ----------
@@ -643,37 +636,32 @@ band_electrode_group_name
         ):
             warnings.append(missing)
     raw_path = Nwbfile.get_abs_path(nwb_file_name)
-    lfp_rate = segment_times = valid_times = None
+    lfp_rate = valid_times = None
     stored_lfp = LFPV2 & lfp_key
     if stored_lfp:
         try:
             attempt("LFP", stored_lfp.check_electrodes)
         except FileNotFoundError as err:
             problems.append(f"LFP: {err}")
-        lfp_rate, segment_times = stored_lfp.fetch1(
-            "lfp_sampling_rate", "segment_times"
-        )
+        lfp_rate = stored_lfp.fetch1("lfp_sampling_rate")
         if requested is not None:
             valid_times = attempt(
                 "LFP", _fetch_unchanged_times, stored_lfp, requested
             )
     elif lfp_row and raw:
         try:
-            planned = attempt(
+            lfp_rate = attempt(
                 "LFP",
-                _plan_lfp,
+                _plan_rate,
                 problems,
                 raw_path,
                 members or (),
                 lfp_row,
                 raw,
-                requested,
             )
         except FileNotFoundError:
             # The check of the raw file below says where to put it.
-            planned = None
-        if planned:
-            lfp_rate, segment_times, valid_times = planned
+            pass
     stages.append(
         StageCheck(
             "LFP",
@@ -708,11 +696,6 @@ band_electrode_group_name
         )
 
     # The bands.
-    removed_times = np.empty((0, 2))
-    if artifact_key:
-        removed_times = fetch_artifact_times(artifact_key).removed_with(
-            wanted.values()
-        )
     for band, row in band_rows.items():
         if not (row and lfp_rate):
             continue
@@ -730,18 +713,6 @@ band_electrode_group_name
                 )
         elif bandpass := attempt(band, LFPBandParams.design, row, lfp_rate):
             rate, margin_s = bandpass.output_rate, bandpass.margin_s
-            if valid_times is not None:
-                attempt(
-                    band,
-                    _check_band_times,
-                    row,
-                    bandpass.margin_samples,
-                    target.times,
-                    removed_times,
-                    lfp_rate,
-                    segment_times,
-                    valid_times,
-                )
         stages.append(StageCheck(band, band, bool(stored_band), rate, margin_s))
 
     makes_file = any(s.stage != "Artifacts" and not s.is_stored for s in stages)
@@ -887,43 +858,22 @@ def _choices_of_artifact_params() -> str:
     )
 
 
-def _plan_lfp(
+def _plan_rate(
     problems: _Problems,
     raw_path: str,
     electrodes: Iterable[int],
     params: dict,
     raw: dict,
-    requested_times: np.ndarray | None,
-) -> tuple[float, np.ndarray | None, np.ndarray | None]:
-    """Work out the rate and times of an LFP that was not made yet, or raise.
+) -> float:
+    """Work out the rate of an LFP that was not made yet in Hz, or raise.
 
-    ``problems`` gets the reasons why ``LFPV2`` could not make it that do not
-    affect its rate.
-
-    Returns
-    -------
-    lfp_rate : float
-        True rate in Hz.
-    segment_times, valid_times : np.ndarray, shape (n, 2), or None
-        In seconds.
+    ``problems`` gets what is wrong with its electrodes.
     """
-
-    def choose_times() -> tuple[np.ndarray, np.ndarray]:
-        grid, valid_times = choose_lfp_times(
-            params, lowpass, timestamps, segments, requested_times
-        )
-        return bounds_to_times(timestamps, grid.sample_bounds), valid_times
-
     with open_series(raw_path, raw["raw_object_id"]) as series:
         problems.attempt("LFP", make_source, series, list(electrodes))
         timestamps = get_timestamps(series)
         check_raw_valid_times(timestamps, raw["valid_times"])
-        segments = segments_from_valid_times(timestamps, raw["valid_times"])
-        lowpass = LFPParams.design(params, segments.sampling_rate)
-        times = None
-        if requested_times is not None:
-            times = problems.attempt("LFP", choose_times)
-    return lowpass.output_rate, *(times or (None, None))
+        return LFPParams.design(params, estimate_rate(timestamps)).output_rate
 
 
 def _fetch_unchanged_times(
@@ -932,31 +882,6 @@ def _fetch_unchanged_times(
     """Fetch the valid times of an LFP, or raise if its times changed."""
     stored_lfp.check_times(requested_times)
     return fetch_valid_times(stored_lfp.fetch1())
-
-
-def _check_band_times(
-    params: dict,
-    margin_samples: int,
-    target_times: np.ndarray,
-    removed_times: np.ndarray,
-    lfp_rate: float,
-    segment_times: np.ndarray,
-    valid_times: np.ndarray,
-) -> None:
-    """Raise if a band would have no valid times.
-
-    ``removed_times`` is empty if artifacts were not searched for yet.
-    """
-    timestamps, segments = evenly_spaced_segments(segment_times, lfp_rate)
-    band_valid_times(
-        timestamps,
-        segments,
-        target_times,
-        valid_times,
-        intervals_to_bounds(timestamps, removed_times, segments),
-        margin_samples,
-        params["min_segment_s"],
-    )
 
 
 def _choose_band_group(

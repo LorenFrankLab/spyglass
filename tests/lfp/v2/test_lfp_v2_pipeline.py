@@ -437,8 +437,6 @@ GOOD = dict(
         (dict(group="none"), "create_lfp_electrode_group"),
         (dict(target="none"), "'none' does not exist in this session"),
         (dict(target="outside"), "no valid raw data"),
-        (dict(target="0.5 s"), "LFP: No valid times.*shorter than 1.0 s"),
-        (dict(target="1.5 s", band="theta_5_11"), "theta.*shorter than 1.0 s"),
         (dict(lfp_params="none"), "LFPParams has no parameters"),
         (dict(lfp_params="aliases at 1 kHz"), "alias into the passband"),
         (dict(lfp_params="rate out of reach"), "Cannot reach 6000"),
@@ -526,7 +524,7 @@ def test_preflight_agrees_with_the_tables(
     assert check() == accepted
 
 
-@pytest.mark.parametrize("target", ["0.5 s", "outside", "missing"])
+@pytest.mark.parametrize("target", ["outside", "missing"])
 def test_bands_are_checked_without_times(pipeline, session, target):
     """A target that cannot be used does not hide a problem of a band."""
     report = pipeline.preflight_lfp_v2(
@@ -541,15 +539,24 @@ def test_bands_are_checked_without_times(pipeline, session, target):
     assert rates["alias at 250"] is None
 
 
-def test_target_too_short_for_the_margins(pipeline, session):
-    """The margin that is the reason is shown beside the problem."""
-    report = pipeline.preflight_lfp_v2(
-        session.name, "good", "1.5 s", DEFAULT, "none", BANDS
-    )
-    (problem,) = report.problems
-    assert problem.startswith("theta_5_11: No valid times are left")
-    assert "Choose a longer target interval" in problem
+@pytest.mark.parametrize(
+    "target, stage, kept",
+    [("0.5 s", "LFP", "none"), ("1.5 s", "theta_5_11", "LFP, Artifacts")],
+)
+def test_target_too_short_for_the_margins(
+    pipeline, session, target, stage, kept
+):
+    """Only the run finds this, and keeps what it made before."""
+    call = (session.name, "good", target, DEFAULT, "none", "theta_5_11")
+    report = pipeline.preflight_lfp_v2(*call)
+    assert report
     assert re.search(r"theta_5_11 .*margin 0\.553 s", report.summary())
+    with pytest.raises(RuntimeError, match=f"at the stage '{stage}'") as error:
+        pipeline.run_lfp_v2(*call)
+    text = str(error.value)
+    assert "No valid times are left after dropping stretches" in text
+    assert "Choose a longer target interval" in text
+    assert f"Finished stages were kept: {kept}" in text
 
 
 def test_preflight_sees_a_changed_electrode_group(pipeline, tables, session):
@@ -561,28 +568,6 @@ def test_preflight_sees_a_changed_electrode_group(pipeline, tables, session):
     report = pipeline.preflight_lfp_v2(*call)
     (problem,) = report.problems
     assert "changed after its LFP was made" in problem
-
-
-def test_preflight_uses_stored_artifacts(pipeline, session, add_target):
-    """Artifacts that leave nothing are only known once they were found."""
-    target = add_target(session.name, "around a pulse", [[59.2, 60.8]])
-    call = (session.name, "good", target, DEFAULT, "mad half")
-    assert pipeline.preflight_lfp_v2(*call, "ripple_150_250")
-    pipeline.run_lfp_v2(*call)
-    report = pipeline.preflight_lfp_v2(*call, "ripple_150_250")
-    (problem,) = report.problems
-    assert re.search("ripple_150_250: No valid times are left", problem)
-
-
-def test_preflight_sees_artifacts_on_references(pipeline, session, add_target):
-    """The pulse on electrode 9 is only removed where 9 is subtracted."""
-    target = add_target(session.name, "around 70 s", [[69.2, 70.8]])
-    call = (session.name, "good", target, DEFAULT, "mad half")
-    pipeline.run_lfp_v2(*call)
-    bands = ("ripple_150_250", [2])
-    assert pipeline.preflight_lfp_v2(*call, *bands, {2: 5})
-    (problem,) = pipeline.preflight_lfp_v2(*call, *bands, {2: 9}).problems
-    assert re.search("ripple_150_250: No valid times are left", problem)
 
 
 def test_preflight_sees_a_leftover_entry(pipeline, tables, session, add_target):
@@ -608,17 +593,6 @@ def with_gap(tables, ingest_recording):
     name = ingest_recording("lfpv2gap", wave, [3], timestamps=times)
     tables.group.create_lfp_electrode_group(name, "all", [3])
     return name
-
-
-def test_preflight_sees_a_gap(pipeline, with_gap, add_target):
-    """1.4 s on each side hold no valid second of theta. 3.8 s would."""
-    target = add_target(with_gap, "around the gap", [[2.6, 6.4]])
-    call = (with_gap, "all", target, DEFAULT, "none")
-    for _ in ("before", "after"):
-        assert pipeline.preflight_lfp_v2(*call, "ripple_150_250")
-        (problem,) = pipeline.preflight_lfp_v2(*call, "theta_5_11").problems
-        assert problem.startswith("theta_5_11: No valid times are left")
-        pipeline.run_lfp_v2(*call)
 
 
 def test_raw_times_that_someone_changed(pipeline, tables, ingest_recording):

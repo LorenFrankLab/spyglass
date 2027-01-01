@@ -23,7 +23,7 @@ from spyglass.common.common_nwbfile import (  # noqa: F401
 )
 from spyglass.common.common_session import Session  # noqa: F401
 from spyglass.lfp.lfp_electrode import LFPElectrodeGroup  # noqa: F401
-from spyglass.lfp.v2.filtering import FilterPlan, filter_and_decimate
+from spyglass.lfp.v2.filtering import filter_and_decimate
 from spyglass.lfp.v2.sources import (
     make_source,
     open_series,
@@ -44,8 +44,6 @@ from spyglass.lfp.v2.table_checks import (
     naming_row,
 )
 from spyglass.lfp.v2.time_segments import (
-    OutputGrid,
-    TimeSegments,
     bounds_to_times,
     check_raw_valid_times,
     find_segments,
@@ -189,8 +187,14 @@ class LFPV2(SpyglassMixin, dj.Computed):
 
             lowpass = LFPParams.design(params, segments.sampling_rate)
 
-            grid, valid_times = choose_lfp_times(
-                params, lowpass, timestamps, segments, requested_times
+            grid = plan_output(
+                timestamps, segments, requested_times, lowpass.decimation
+            )
+            valid_times = lfp_valid_times(
+                grid,
+                timestamps,
+                lowpass.margin_samples,
+                params["min_segment_s"],
             )
             lfp_times = grid.read_timestamps(timestamps)
 
@@ -284,43 +288,6 @@ class LFPV2(SpyglassMixin, dj.Computed):
                 "an interval with a new name, or delete the LFP with "
                 f"(LFPV2 & {key}).delete()"
             )
-
-
-def choose_lfp_times(
-    params: Mapping,
-    lowpass: FilterPlan,
-    timestamps,
-    segments: TimeSegments,
-    requested_times: np.ndarray,
-) -> tuple[OutputGrid, np.ndarray]:
-    """Choose the samples of an LFP, and find which of them are valid.
-
-    Parameters
-    ----------
-    params : mapping
-        Row of ``LFPParams``.
-    lowpass : FilterPlan
-        From ``LFPParams.design``.
-    timestamps : array-like, shape (n_time,)
-        Sample times of the raw data in seconds. May be on disk.
-    segments : TimeSegments
-        Segments of ``timestamps``.
-    requested_times : np.ndarray, shape (n_intervals, 2)
-        In seconds.
-
-    Returns
-    -------
-    grid : OutputGrid
-        Raw samples to keep.
-    valid_times : np.ndarray, shape (n_valid, 2)
-        In seconds.
-    """
-    grid = plan_output(
-        timestamps, segments, requested_times, lowpass.decimation
-    )
-    return grid, lfp_valid_times(
-        grid, timestamps, lowpass.margin_samples, params["min_segment_s"]
-    )
 
 
 def _fetch_inputs(key: dict) -> list:

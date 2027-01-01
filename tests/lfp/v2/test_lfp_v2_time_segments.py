@@ -70,75 +70,13 @@ def test_few_timestamps(v2, times):
         assert segments.sampling_rate == pytest.approx(1000)
 
 
-def _with_gaps(first_after_gap, n_time=200_000, rate=1000.0):
-    times = np.arange(n_time) / rate
-    for first in first_after_gap:
-        times[first:] += 0.5
-    return times
-
-
-def test_segments_from_valid_times(v2, tmp_path):
-    """Valid times as ``Raw`` stores them give the same segments."""
-    from spyglass.utils.nwb_helper_fn import get_valid_intervals
-
-    times = _with_gaps([500, 501, 90_000])
-    valid = get_valid_intervals(times, 1000.0, 1.75, 0)
-    expected = v2.segments.find_segments(times)
-    with h5py.File(tmp_path / "times.h5", "w") as f:
-        found = v2.segments.segments_from_valid_times(
-            f.create_dataset("t", data=times), valid[::-1]
-        )
-    np.testing.assert_array_equal(found.bounds, expected.bounds)
-    np.testing.assert_array_equal(found.times, expected.times)
-    assert found.sampling_rate == expected.sampling_rate
-
-
-def test_segments_from_shortened_valid_times(v2, monkeypatch):
-    """They are followed to the gap, or as far as a filter reaches."""
-    monkeypatch.setattr(v2.segments, "_LOOK_AROUND", 1000)
-    times = _with_gaps([500, 90_000])
-    inside = [[600, 700], [1500, 1600], [50_000, 60_000], [199_900, 199_950]]
-    found = v2.segments.segments_from_valid_times(times, times[inside])
-    np.testing.assert_array_equal(
-        found.bounds, [[500, 2601], [49_000, 61_001], [198_900, 200_000]]
-    )
-    assert found.sampling_rate == pytest.approx(1000)
-    with pytest.raises(ValueError, match="no sample"):
-        v2.segments.segments_from_valid_times(times, np.array([[900, 901]]))
-
-
-def test_segments_from_valid_times_read_little(v2):
-    """A long recording is looked up, not read."""
-
-    class Counted:
-        n_read = 0
-
-        def __init__(self, values):
-            self.values = values
-
-        def __len__(self):
-            return len(self.values)
-
-        def __getitem__(self, item):
-            found = self.values[item]
-            self.n_read += np.size(found)
-            return found
-
-    times = Counted(np.arange(20_000_000) / 30_000)
-    valid = np.array([[0, 300], [400, 600]])
-    segments = v2.segments.segments_from_valid_times(times, valid)
-    assert segments.sampling_rate == pytest.approx(30_000)
-    assert times.n_read < 1_500_000
-
-
-def test_evenly_spaced_segments(v2, make_segments):
-    times, segments = make_segments([1000, 1, 73])
-    found_times, found = v2.segments.evenly_spaced_segments(
-        segments.times, segments.sampling_rate
-    )
-    np.testing.assert_allclose(found_times, times, atol=1e-12)
-    np.testing.assert_array_equal(found.bounds, segments.bounds)
-    np.testing.assert_array_equal(found.times, segments.times)
+def test_rate_from_the_first_samples(v2):
+    """Close to the true rate, also with gaps and times since 1970."""
+    times = 1.7e9 + np.arange(200_000) / 29_999
+    times[50_000:] += 0.5
+    assert v2.segments.estimate_rate(times) == pytest.approx(29_999, rel=1e-6)
+    regular = v2.segments.RegularTimestamps(1000, 29_999.0)
+    assert v2.segments.estimate_rate(regular) == 29_999
 
 
 def test_series_with_only_a_rate(v2):
