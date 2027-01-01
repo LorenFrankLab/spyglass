@@ -616,6 +616,8 @@ def test_group_that_gained_an_electrode_is_refused(
     tables, session, make_key, populate
 ):
     """The stored LFP no longer has the electrodes its group names."""
+    from spyglass.lfp.v2.pipeline import find_lfp_results
+
     key = make_key(session, "grown", [4])
     row = populate(key)
     tables.selection.insert_selection(key)
@@ -630,6 +632,13 @@ def test_group_that_gained_an_electrode_is_refused(
     ):
         with pytest.raises(ValueError, match=r"\[4\] then, \[4, 12\] now"):
             check()
+
+    # What is listed is what the file has.
+    assert list(row.fetch1_dataframe().columns) == [4]
+    assert row.fetch1("electrode_ids") == [4]
+    found = find_lfp_results(session)
+    found = found[found.lfp_electrode_group_name == "grown"]
+    assert list(found.electrodes) == [[4]]
 
 
 def test_changed_times_are_refused(tables, session, make_key, populate):

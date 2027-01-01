@@ -148,6 +148,7 @@ class LFPV2(SpyglassMixin, dj.Computed):
     -> IntervalList            # valid times: samples away from gaps and recording ends
     lfp_object_id: varchar(40)  # object ID of the LFP in the file
     lfp_sampling_rate: double  # true rate, not rounded, in Hz
+    electrode_ids: blob        # electrode of each column of the LFP
     segment_times: longblob    # first and last sample time of each stored stretch without gaps, shape (n, 2), in s
     requested_times: longblob  # target times with valid raw data when the LFP was made, shape (n, 2), in s
     """
@@ -219,6 +220,7 @@ class LFPV2(SpyglassMixin, dj.Computed):
             "analysis_file_name": file_name,
             "lfp_object_id": series.object_id,
             "lfp_sampling_rate": lowpass.output_rate,
+            "electrode_ids": electrode_ids,
             "segment_times": bounds_to_times(lfp_times, grid.output_bounds),
             "requested_times": requested_times,
         }

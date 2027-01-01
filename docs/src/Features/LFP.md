@@ -358,7 +358,8 @@ supported.
     `IntervalList`. `run_lfp_v2` and the `insert_selection` methods then refuse
     to reuse them. Give new times a new name.
 - **Electrodes of an LFP electrode group.** If you add electrodes to a group
-    after you made an LFP from it, that LFP is not reused. Make a new group.
+    after you made an LFP from it, the LFP keeps the electrodes it was made
+    with, which are stored with it, and is not reused. Make a new group.
 - **Electrodes and references of a band electrode group.** `create_group`
     refuses to change a group. A band stores the references it was made with. If
     someone edits the rows of `LFPBandElectrodeGroup.Electrode` by hand, the

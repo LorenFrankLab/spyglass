@@ -410,8 +410,7 @@ class LFPRun:
             )
 
         lines = [_title("LFP v2", self.lfp_key), *_align(rows)]
-        electrodes = fetch_group_electrodes(self.lfp_key)
-        lines.append(f"  LFP electrodes: {_ranges(electrodes)}")
+        lines.append(f"  LFP electrodes: {_ranges(lfp['electrode_ids'])}")
         if self.band_keys:
             band_key = next(iter(self.band_keys.values()))
             lines.append(
@@ -1045,9 +1044,9 @@ def find_lfp_results(nwb_file_name: str) -> pd.DataFrame:
         Each LFP is followed by its bands. Bands made from an LFP of another
         table come last. Empty if there are no results.
 
-        ``electrodes`` lists the electrodes: for an LFP, those that its group
-        has now. ``references`` has the electrode that was subtracted from each
-        band electrode, for those that have one.
+        ``electrodes`` lists the electrodes that the LFP or band has.
+        ``references`` has the electrode that was subtracted from each band
+        electrode, for those that have one.
 
         The other columns are the electrode groups, the parameter names and the
         target interval that it was made from (None where one does not apply),
@@ -1082,18 +1081,6 @@ def find_lfp_results(nwb_file_name: str) -> pd.DataFrame:
         as_dict=True, log_export=False
     )
 
-    members = {}
-    for member in _look_up(LFPElectrodeGroup.LFPElectrode, session_key).fetch(
-        "lfp_electrode_group_name",
-        "electrode_id",
-        as_dict=True,
-        order_by="electrode_id",
-        log_export=False,
-    ):
-        # A row inserted by hand can spell the name in another case.
-        name = member["lfp_electrode_group_name"].casefold()
-        members.setdefault(name, []).append(member["electrode_id"])
-
     def lfp_key(row) -> tuple:
         return tuple(row[k] for k in LFPV2.primary_key)
 
@@ -1110,7 +1097,7 @@ def find_lfp_results(nwb_file_name: str) -> pd.DataFrame:
     rows = []
     for lfp in lfps:
         lfp["result"] = "LFP"
-        lfp["electrodes"] = members[lfp["lfp_electrode_group_name"].casefold()]
+        lfp["electrodes"] = lfp["electrode_ids"]
         lfp["lfp_merge_id"] = merge_ids.get(lfp_key(lfp))
         rows.append(lfp)
         for band in bands:
