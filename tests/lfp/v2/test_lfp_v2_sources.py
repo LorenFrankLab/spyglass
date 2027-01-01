@@ -213,3 +213,21 @@ def test_file_that_was_replaced(v2, tmp_path):
             io.write(nwbfile)
         with v2.sources.open_series(str(path), series.object_id) as found:
             assert found.data[0] == value
+
+
+@pytest.mark.parametrize("is_damaged", [True, False])
+def test_file_that_cannot_be_opened(v2, tmp_path, monkeypatch, is_damaged):
+    """Only a damaged one should be replaced."""
+    path = tmp_path / "x.nwb"
+    path.write_bytes(b"incomplete")
+    expected = ValueError, "complete copy"
+    if not is_damaged:
+        expected = PermissionError, "denied"
+
+        def refuse(*args, **kwargs):
+            raise PermissionError(13, "denied")
+
+        monkeypatch.setattr(v2.sources.pynwb, "NWBHDF5IO", refuse)
+    with pytest.raises(expected[0], match=expected[1]):
+        with v2.sources.open_series(str(path), "id"):
+            pass

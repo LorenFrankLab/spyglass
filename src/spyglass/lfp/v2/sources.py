@@ -225,6 +225,9 @@ def open_series(
         try:
             io = pynwb.NWBHDF5IO(path, "r", load_namespaces=True)
         except OSError as err:
+            # A damaged file has no errno. One without permission has.
+            if err.errno is not None:
+                raise
             raise ValueError(
                 f"{path} cannot be read: {err}. Replace it with a complete "
                 "copy, or if it holds a result, delete that and make it again"
