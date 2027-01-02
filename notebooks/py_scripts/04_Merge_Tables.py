@@ -151,18 +151,20 @@ result2 == result1
 #
 # These `get` functions will either return the part table of the Merge table or the parent table with the source information for that part.
 #
+# They raise an error if the restriction fits entries from more than one source, such as a session with LFPs of two versions. A `merge_id` always fits one.
+#
 
-result4 = LFPOutput.merge_get_part(restriction=nwb_file_dict, join_master=True)
+result4 = LFPOutput.merge_get_part(restriction=uuid_key, join_master=True)
 result4
 
-result5 = LFPOutput.merge_get_parent(restriction='nwb_file_name LIKE "mini%"')
+result5 = LFPOutput.merge_get_parent(restriction=uuid_key)
 result5
 
 # `fetch` will collect all relevant entries and return them as a list in
 # the format specified by keyword arguments and one's DataJoint config.
 #
 
-result6 = result5.fetch("lfp_sampling_rate")  # Sample rate for all mini* files
+result6 = result5.fetch("lfp_sampling_rate")
 result6
 
 # `merge_fetch` requires a restriction as the first argument. For no restriction,
