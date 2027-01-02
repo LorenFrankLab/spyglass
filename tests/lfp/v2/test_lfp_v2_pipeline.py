@@ -92,6 +92,18 @@ def count_rows(tables):
     return count
 
 
+def _settings(
+    nwb_file_name,
+    lfp_electrode_group_name,
+    target_interval_list_name,
+    lfp_params_name=DEFAULT,
+    artifact_params_name=None,
+    bands=None,
+):
+    """Arguments of a run by name, without those that are None."""
+    return {k: v for k, v in locals().items() if v is not None}
+
+
 def _stage_lines(summary):
     """Status, valid share in percent and requested seconds of each stage."""
     pattern = r"^  (\S+) +(computed|reused) .*valid ([\d.]+)% of ([\d.]+) s"
@@ -112,7 +124,7 @@ def test_run_and_repeat(pipeline, tables, session, count_rows):
         nwb_file_name=session.name,
         lfp_electrode_group_name="repeat",
         target_interval_list_name="both pulses",
-        artifact_params="mad_default",
+        artifact_params_name="mad_default",
         bands=BANDS,
         band_electrodes=[5, 2],
         references={2: 9},
@@ -175,11 +187,11 @@ def test_run_and_repeat(pipeline, tables, session, count_rows):
 def test_reports_true_rates_and_margins(pipeline, session, add_target):
     """The same before and after the run."""
     target = add_target(session.name, "rates", [[52, 58]])
-    call = (session.name, "ca1", target, DEFAULT, "none")
+    call = _settings(session.name, "ca1", target, DEFAULT, "none")
     bands = [*BANDS, "theta at 250"]
-    before = pipeline.preflight_lfp_v2(*call, bands)
-    pipeline.run_lfp_v2(*call, bands)
-    after = pipeline.preflight_lfp_v2(*call, bands)
+    before = pipeline.preflight_lfp_v2(**call, bands=bands)
+    pipeline.run_lfp_v2(**call, bands=bands)
+    after = pipeline.preflight_lfp_v2(**call, bands=bands)
     for report in (before, after):
         stages = {s.stage: s for s in report.stages}
         assert list(stages) == ["LFP", "Artifacts", *bands]
@@ -249,18 +261,19 @@ def test_raw_file_that_is_not_on_this_computer(
 ):
     """New files copy from it, but stored results do not need it."""
     target = add_target(session.name, "remote raw", [[62, 65]])
-    call = (session.name, "good", target, DEFAULT, "none")
-    pipeline.run_lfp_v2(*call)
+    call = _settings(session.name, "good", target, DEFAULT, "none")
+    pipeline.run_lfp_v2(**call)
     only_remote(common.Nwbfile.get_abs_path(session.name))
-    assert pipeline.preflight_lfp_v2(*call)
+    assert pipeline.preflight_lfp_v2(**call)
     for changed in (
-        (*call, "ripple_150_250"),
-        (*call[:3], "v1_400_425_1khz", "none"),
+        {**call, "bands": "ripple_150_250"},
+        {**call, "lfp_params_name": "v1_400_425_1khz"},
     ):
-        (problem,) = pipeline.preflight_lfp_v2(*changed).problems
+        (problem,) = pipeline.preflight_lfp_v2(**changed).errors
         assert "raw file is not on this computer" in problem
     # Finding artifacts makes no file.
-    assert pipeline.preflight_lfp_v2(*call[:4], "mad_default")
+    changed = {**call, "artifact_params_name": "mad_default"}
+    assert pipeline.preflight_lfp_v2(**changed)
 
 
 def test_raw_file_that_is_nowhere(
@@ -270,9 +283,9 @@ def test_raw_file_that_is_nowhere(
     path = common.Nwbfile.get_abs_path(session.name)
     move_away(path)
     report = pipeline.preflight_lfp_v2(
-        session.name, "ca1", target, bands="delta", artifact_params="none"
+        session.name, "ca1", target, bands="delta", artifact_params_name="none"
     )
-    missing_band, missing_file = report.problems
+    missing_band, missing_file = report.errors
     assert "no parameters named 'delta'" in missing_band
     assert "raw file is not on this computer" in missing_file
     assert path in missing_file
@@ -285,9 +298,7 @@ def test_stored_lfp_whose_file_is_nowhere(
     run = pipeline.run_lfp_v2(session.name, "good", target)
     name = run.lfp().fetch1("analysis_file_name")
     move_away(common.AnalysisNwbfile.get_abs_path(name, from_schema=True))
-    (problem,) = pipeline.preflight_lfp_v2(
-        session.name, "good", target
-    ).problems
+    (problem,) = pipeline.preflight_lfp_v2(session.name, "good", target).errors
     assert problem.startswith("LFP: ") and name in problem
     assert f"(LFPV2 & {run.lfp_key}).delete()" in problem
 
@@ -298,7 +309,7 @@ def test_damaged_file(pipeline, common, session, add_target, move_away):
     path = Path(common.Nwbfile.get_abs_path(session.name))
     put_back = move_away(path)
     path.write_bytes(Path(f"{path}.moved").read_bytes()[:100_000])
-    (problem,) = pipeline.preflight_lfp_v2(session.name, "ca1", target).problems
+    (problem,) = pipeline.preflight_lfp_v2(session.name, "ca1", target).errors
     assert problem.startswith(f"LFP: {path} cannot be read: ")
     assert "complete copy" in problem
     path.unlink()
@@ -312,7 +323,7 @@ def test_linked_raw_file_that_comes_back(
     target = add_target(session.name, "no original", [[62, 65]])
     path = common.Nwbfile.get_abs_path(session.name)
     put_back = move_away(path.replace("_.nwb", ".nwb"))
-    (problem,) = pipeline.preflight_lfp_v2(session.name, "ca1", target).problems
+    (problem,) = pipeline.preflight_lfp_v2(session.name, "ca1", target).errors
     assert path in problem and "linked file" in problem
     put_back()
     assert pipeline.preflight_lfp_v2(session.name, "ca1", target)
@@ -320,8 +331,10 @@ def test_linked_raw_file_that_comes_back(
 
 def test_preflight_reads_no_signal(pipeline, session, signal_reads, add_target):
     target = add_target(session.name, "unread", [[51, 79]])
-    call = (session.name, "good", target, DEFAULT, "mad_default", BANDS)
-    report = pipeline.preflight_lfp_v2(*call)
+    call = _settings(
+        session.name, "good", target, DEFAULT, "mad_default", BANDS
+    )
+    report = pipeline.preflight_lfp_v2(**call)
     assert report and not report.stages[0].is_stored
     assert signal_reads == []
 
@@ -332,7 +345,7 @@ def test_preflight_lists_every_problem(pipeline, session, count_rows):
         nwb_file_name=session.name,
         lfp_electrode_group_name="ca1",
         target_interval_list_name="missing",
-        lfp_params="lowpass",
+        lfp_params_name="lowpass",
         bands=["delta", "theta_5_11"],
         band_electrodes=[2, 9],
         references={2: 11, 9: 9},
@@ -342,14 +355,14 @@ def test_preflight_lists_every_problem(pipeline, session, count_rows):
     expected = [
         ("LFP: LFPParams has no parameters named 'lowpass'", "insert_default"),
         ("delta: LFPBandParams has no parameters", "Choose one of"),
-        ("Artifacts: artifact_params is needed", "'mad_default'"),
+        ("Artifacts: artifact_params_name is needed", "'mad_default'"),
         ("LFP: the interval list 'missing' does not", "Choose one of ['"),
         ("Band electrodes: electrodes [9] are their own", "Leave them out"),
         ("Band electrodes: reference electrodes [11]", "Choose other"),
     ]
-    assert len(report.problems) == len(expected)
+    assert len(report.errors) == len(expected)
     text = report.summary()
-    for (problem, fix), found in zip(expected, report.problems):
+    for (problem, fix), found in zip(expected, report.errors):
         assert found.startswith(problem) and fix in found
         assert found in text
     assert "Ready" not in text
@@ -374,13 +387,13 @@ def test_shipped_params_that_were_not_inserted(
         nwb_file_name=session.name,
         lfp_electrode_group_name="good",
         target_interval_list_name="quiet",
-        lfp_params="new lfp",
+        lfp_params_name="new lfp",
         bands=["new ripple", "ripple_150_250"],
     )
-    problem, _ = pipeline.preflight_lfp_v2(**call).problems
+    problem, _ = pipeline.preflight_lfp_v2(**call).errors
     assert "'new lfp', 'new ripple'" in problem
-    call["artifact_params"] = "new none"
-    (problem,) = pipeline.preflight_lfp_v2(**call).problems
+    call["artifact_params_name"] = "new none"
+    (problem,) = pipeline.preflight_lfp_v2(**call).errors
     assert "'new lfp', 'new none', 'new ripple'" in problem
     assert "initialize_lfp_v2_defaults()" in problem
     pipeline.initialize_lfp_v2_defaults()
@@ -392,7 +405,7 @@ def test_names_to_choose_from(pipeline, tables, ingest_recording):
     wave = np.sin(np.arange(20_000) / 200)[:, None] * [1, 2]
     name = ingest_recording("lfpv2names", wave, [2, 5], rate=10_000.0)
     call = (name, "ca1", "sleep")
-    no_group, no_target = pipeline.preflight_lfp_v2(*call).problems
+    no_group, no_target = pipeline.preflight_lfp_v2(*call).errors
     assert "'ca1' does not exist" in no_group
     assert "has no LFP electrode groups yet. Make it with" in no_group
     assert (
@@ -404,7 +417,7 @@ def test_names_to_choose_from(pipeline, tables, ingest_recording):
     tables.group.create_lfp_electrode_group(
         nwb_file_name=name, group_name="ca1", electrode_list=[2, 5]
     )
-    (problem,) = pipeline.preflight_lfp_v2(*call[:1], "ca2", RAW_TIMES).problems
+    (problem,) = pipeline.preflight_lfp_v2(*call[:1], "ca2", RAW_TIMES).errors
     assert "which has ['ca1']. Choose one of those, or make it" in problem
 
     # Names that a pipeline made come last, whatever their first letter.
@@ -420,13 +433,13 @@ def test_names_to_choose_from(pipeline, tables, ingest_recording):
             for interval, pipeline_name in made_by.items()
         ]
     )
-    (problem,) = pipeline.preflight_lfp_v2(*call).problems
+    (problem,) = pipeline.preflight_lfp_v2(*call).errors
     assert f"['{RAW_TIMES}', 'z', 'a_0'," in problem
     assert problem.endswith("] or the 12 others in IntervalList")
 
 
 @pytest.mark.parametrize(
-    "wrong", [dict(bands=[(5, 11)]), dict(lfp_params={"pass_hz": 400})]
+    "wrong", [dict(bands=[(5, 11)]), dict(lfp_params_name={"pass_hz": 400})]
 )
 def test_values_instead_of_names(pipeline, session, wrong):
     with pytest.raises(TypeError, match="names of stored parameters, not"):
@@ -445,7 +458,7 @@ def test_band_above_the_lfp(pipeline, tables, session):
         session.name,
         "good",
         "quiet",
-        artifact_params="mad_default",
+        artifact_params_name="mad_default",
         bands=["up to 400", "just above"],
     )
     (warning,) = report.warnings
@@ -462,7 +475,7 @@ def test_artifact_params_have_to_be_chosen(pipeline, session):
 GOOD = dict(
     group="good",
     target="quiet",
-    lfp_params=DEFAULT,
+    lfp_params_name=DEFAULT,
     artifacts="none",
     band="ripple_150_250",
     electrodes=[2, 5],
@@ -484,10 +497,10 @@ GOOD = dict(
         (dict(group="none"), "create_lfp_electrode_group"),
         (dict(target="none"), "'none' does not exist in this session"),
         (dict(target="outside"), "no valid raw data"),
-        (dict(lfp_params="none"), "LFPParams has no parameters"),
-        (dict(lfp_params="aliases at 1 kHz"), "alias into the passband"),
-        (dict(lfp_params="rate out of reach"), "Cannot reach 6000"),
-        (dict(lfp_params="above half the rate"), "must be below half"),
+        (dict(lfp_params_name="none"), "LFPParams has no parameters"),
+        (dict(lfp_params_name="aliases at 1 kHz"), "alias into the passband"),
+        (dict(lfp_params_name="rate out of reach"), "Cannot reach 6000"),
+        (dict(lfp_params_name="above half the rate"), "must be below half"),
         (dict(artifacts="mad"), "LFPArtifactParams has no parameters"),
         (dict(band="theta"), "LFPBandParams has no parameters"),
         (dict(band="alias at 250"), "alias into the passband"),
@@ -516,16 +529,16 @@ def test_preflight_agrees_with_the_tables(
             call["session"],
             call["group"],
             call["target"],
-            call["lfp_params"],
-            call["artifacts"],
-            [call["band"]],
-            call["electrodes"],
-            call["references"],
+            lfp_params_name=call["lfp_params_name"],
+            artifact_params_name=call["artifacts"],
+            bands=[call["band"]],
+            band_electrodes=call["electrodes"],
+            references=call["references"],
         )
         if message is None:
-            assert report.problems == []
+            assert report.errors == []
         else:
-            assert re.search(message, "\n".join(report.problems))
+            assert re.search(message, "\n".join(report.errors))
         return bool(report)
 
     def make():
@@ -537,7 +550,7 @@ def test_preflight_agrees_with_the_tables(
                 **session_key,
                 **group,
                 **target,
-                "lfp_params_name": call["lfp_params"],
+                "lfp_params_name": call["lfp_params_name"],
             }
         )
         tables.lfp.populate(lfp_key)
@@ -575,9 +588,13 @@ def test_preflight_agrees_with_the_tables(
 def test_bands_are_checked_without_times(pipeline, session, target):
     """A target that cannot be used does not hide a problem of a band."""
     report = pipeline.preflight_lfp_v2(
-        session.name, "ca1", target, DEFAULT, "none", ["alias at 250", *BANDS]
+        session.name,
+        "ca1",
+        target,
+        artifact_params_name="none",
+        bands=["alias at 250", *BANDS],
     )
-    of_lfp, of_band = report.problems
+    of_lfp, of_band = report.errors
     assert of_lfp.startswith("LFP: ")
     assert of_band.startswith("alias at 250: At 250")
     rates = {s.stage: s.sampling_rate for s in report.stages}
@@ -594,12 +611,14 @@ def test_target_too_short_for_the_margins(
     pipeline, session, target, stage, kept
 ):
     """Only the run finds this, and keeps what it made before."""
-    call = (session.name, "good", target, DEFAULT, "none", "theta_5_11")
-    report = pipeline.preflight_lfp_v2(*call)
+    call = _settings(
+        session.name, "good", target, DEFAULT, "none", "theta_5_11"
+    )
+    report = pipeline.preflight_lfp_v2(**call)
     assert report
     assert re.search(r"theta_5_11 .*margin 0\.553 s", report.summary())
     with pytest.raises(RuntimeError, match=f"at the stage '{stage}'") as error:
-        pipeline.run_lfp_v2(*call)
+        pipeline.run_lfp_v2(**call)
     text = str(error.value)
     assert "No valid times are left after dropping stretches" in text
     assert "Choose a longer target interval" in text
@@ -613,7 +632,7 @@ def test_preflight_sees_a_changed_electrode_group(pipeline, tables, session):
         session.name, "grown", [2, 5, 9], skip_duplicates=True
     )
     report = pipeline.preflight_lfp_v2(*call)
-    (problem,) = report.problems
+    (problem,) = report.errors
     assert "changed after its LFP was made" in problem
 
 
@@ -625,7 +644,7 @@ def test_preflight_sees_a_leftover_entry(pipeline, tables, session, add_target):
     entry = {"merge_id": first.lfp_merge_id}
     (tables.output.LFPV2 & entry).delete_quick()
     first.lfp().delete_quick()
-    (problem,) = pipeline.preflight_lfp_v2(*call).problems
+    (problem,) = pipeline.preflight_lfp_v2(*call).errors
     command = f"(LFPOutput & {{'merge_id': '{first.lfp_merge_id}'}})"
     assert problem.startswith("LFP: ") and command in problem
     (tables.output & entry).super_delete(warn=False, safemode=False)
@@ -651,7 +670,7 @@ def test_raw_times_that_someone_changed(pipeline, tables, ingest_recording):
     )
     tables.group.create_lfp_electrode_group(name, "all", [3])
     call = (name, "all", RAW_TIMES)
-    (problem,) = pipeline.preflight_lfp_v2(*call).problems
+    (problem,) = pipeline.preflight_lfp_v2(*call).errors
     assert "Set the valid_times" in problem
     tables.intervals.update1(
         {
@@ -674,8 +693,8 @@ def test_names_in_another_case(
         nwb_file_name=session.name,
         lfp_electrode_group_name="cased",
         target_interval_list_name=add_target(session.name, "Sleep", [[62, 68]]),
-        lfp_params=DEFAULT,
-        artifact_params="mad_default",
+        lfp_params_name=DEFAULT,
+        artifact_params_name="mad_default",
         band_electrode_group_name="Mine",
     )
     other = {name: value.swapcase() for name, value in call.items()}
@@ -699,7 +718,7 @@ def test_names_in_another_case(
             assert getattr(again, name) == getattr(first, name)
         (problem,) = pipeline.preflight_lfp_v2(
             **names, bands="ripple_150_250", band_electrodes=[5]
-        ).problems
+        ).errors
         assert "already used" in problem
     assert count_rows() == before
     (key,) = first.band_keys.values()
@@ -720,11 +739,13 @@ def test_row_inserted_by_hand_in_another_case(
     }
     tables.selection.insert1(key)
     tables.lfp.populate(key)
-    call = (session.name, "good", target, DEFAULT, "none", "ripple_150_250")
-    run = pipeline.run_lfp_v2(*call)
+    call = _settings(
+        session.name, "good", target, DEFAULT, "none", "ripple_150_250"
+    )
+    run = pipeline.run_lfp_v2(**call)
     assert run.lfp_key == key
     assert run.computed == {"Artifacts", "ripple_150_250"}
-    assert pipeline.run_lfp_v2(*call).computed == set()
+    assert pipeline.run_lfp_v2(**call).computed == set()
     found = pipeline.find_lfp_results(session.name)
     found = found[found.target_interval_list_name == target]
     assert list(found.electrodes) == [[2, 5, 9], [2, 5, 9]]
@@ -734,8 +755,8 @@ def test_row_inserted_by_hand_in_another_case(
 def stored_call(pipeline, common, session, add_target, move_away):
     """Arguments of a run that was made before its raw file was archived."""
     target = add_target(session.name, "edited", [[62, 66]])
-    call = (session.name, "good", target, DEFAULT, "none")
-    pipeline.run_lfp_v2(*call, "ripple_150_250")
+    call = _settings(session.name, "good", target, DEFAULT, "none")
+    pipeline.run_lfp_v2(**call, bands="ripple_150_250")
     move_away(common.Nwbfile.get_abs_path(session.name))
     return call
 
@@ -761,8 +782,8 @@ def test_times_that_changed_after_the_lfp_was_made(
     tables.intervals.update1({**key, "valid_times": np.array(times)})
     try:
         for band in ("ripple_150_250", "theta_5_11"):
-            report = pipeline.preflight_lfp_v2(*stored_call, band)
-            problem, *others = report.problems
+            report = pipeline.preflight_lfp_v2(**stored_call, bands=band)
+            problem, *others = report.errors
             # Only the band that is not stored yet needs the raw file.
             assert ["raw file" in other for other in others] == (
                 [True] if band == "theta_5_11" else []
@@ -771,11 +792,14 @@ def test_times_that_changed_after_the_lfp_was_made(
             assert "changed after this LFP was made" in problem
             assert "new name" in problem and ").delete()" in problem
             with pytest.raises(ValueError, match="Fix before running"):
-                pipeline.run_lfp_v2(*stored_call, band)
+                pipeline.run_lfp_v2(**stored_call, bands=band)
     finally:
         tables.intervals.update1({**key, "valid_times": old})
     assert count_rows() == before
-    assert pipeline.run_lfp_v2(*stored_call, "ripple_150_250").computed == set()
+    assert (
+        pipeline.run_lfp_v2(**stored_call, bands="ripple_150_250").computed
+        == set()
+    )
 
 
 def test_times_that_changed_after_a_band_was_made(
@@ -783,8 +807,8 @@ def test_times_that_changed_after_a_band_was_made(
 ):
     """The LFP still fits the interval, but the band was made from an edit."""
     target = add_target(session.name, "edited for a band", [[62, 66]])
-    call = (session.name, "good", target, DEFAULT, "none")
-    run = pipeline.run_lfp_v2(*call, "ripple_150_250")
+    call = _settings(session.name, "good", target, DEFAULT, "none")
+    run = pipeline.run_lfp_v2(**call, bands="ripple_150_250")
     interval = {"nwb_file_name": session.name, "interval_list_name": target}
     tables.intervals.update1({**interval, "valid_times": np.array([[62, 65]])})
     populate_band(
@@ -794,8 +818,8 @@ def test_times_that_changed_after_a_band_was_made(
         }
     )
     tables.intervals.update1({**interval, "valid_times": np.array([[62, 66]])})
-    assert pipeline.preflight_lfp_v2(*call, "ripple_150_250")
-    (problem,) = pipeline.preflight_lfp_v2(*call, BANDS).problems
+    assert pipeline.preflight_lfp_v2(**call, bands="ripple_150_250")
+    (problem,) = pipeline.preflight_lfp_v2(**call, bands=BANDS).errors
     assert problem.startswith("theta_5_11: the target interval")
     assert "changed after this band was made" in problem
 
@@ -809,7 +833,7 @@ def test_references_that_changed_after_a_band_was_made(
         nwb_file_name=session.name,
         lfp_electrode_group_name="good",
         target_interval_list_name=target,
-        artifact_params="none",
+        artifact_params_name="none",
         bands=["ripple_150_250"],
         band_electrodes=[2],
         band_electrode_group_name="edited",
@@ -822,7 +846,7 @@ def test_references_that_changed_after_a_band_was_made(
     tables.band_group.Electrode.update1(
         {**member.fetch1(), "reference_electrode_id": 9}
     )
-    (problem,) = pipeline.preflight_lfp_v2(**call, references={2: 9}).problems
+    (problem,) = pipeline.preflight_lfp_v2(**call, references={2: 9}).errors
     assert problem.startswith("ripple_150_250: the band electrode group")
     with pytest.raises(ValueError, match="{2: 5} then, {2: 9} now"):
         pipeline.run_lfp_v2(**call, references={2: 9})
@@ -837,7 +861,7 @@ def test_bands_settings_need_bands(pipeline, session):
         report = pipeline.preflight_lfp_v2(
             session.name, "good", "quiet", **extra
         )
-        (problem,) = report.problems
+        (problem,) = report.errors
         assert "only used for bands" in problem
 
 
@@ -853,14 +877,14 @@ def test_choice_of_the_band_electrode_group(pipeline, tables, session):
             session.name,
             group,
             "quiet",
-            artifact_params="none",
+            artifact_params_name="none",
             bands="ripple_150_250",
             band_electrodes=electrodes,
             references=references,
             band_electrode_group_name=name,
         )
         if not report:
-            return report.problems
+            return report.errors
         return (
             report.band_electrode_group_name,
             report.makes_band_electrode_group,
@@ -914,7 +938,7 @@ def test_numbers_in_the_summary(pipeline, tables, session):
         session.name,
         "numbers",
         "both pulses",
-        artifact_params="mad half",
+        artifact_params_name="mad half",
         bands=BANDS,
         band_electrodes=[2, 5, 9],
         references={2: 5},
@@ -1000,7 +1024,7 @@ def test_artifacts_in_the_summary(
         session.name,
         "good",
         "both pulses",
-        artifact_params=artifacts,
+        artifact_params_name=artifacts,
         bands="ripple_150_250",
         references=references,
     ).summary()
@@ -1031,7 +1055,7 @@ def test_warnings(pipeline, session, group, artifacts, references, expected):
         nwb_file_name=session.name,
         lfp_electrode_group_name=group,
         target_interval_list_name="both pulses",
-        artifact_params=artifacts,
+        artifact_params_name=artifacts,
         bands=BANDS,
         references=references,
     )
@@ -1056,6 +1080,24 @@ def test_run_logs_its_warnings(pipeline, session, monkeypatch):
         assert logged == [f"run_lfp_v2: {w}" for w in run.warnings]
 
 
+def test_run_logs_what_it_computes(pipeline, session, monkeypatch, add_target):
+    """A long run shows where it is, and a repeat has nothing to show."""
+    target = add_target(session.name, "logged", [[62, 65]])
+    call = _settings(session.name, "good", target, DEFAULT, "none")
+    logged = []
+    monkeypatch.setattr(pipeline.logger, "info", logged.append)
+    pipeline.run_lfp_v2(**call)
+    own = [line for line in logged if line.startswith("run_lfp_v2: ")]
+    assert [re.sub(r"[\d.]+ s$", "", line) for line in own] == [
+        f"run_lfp_v2: {stage} {text}"
+        for stage in ("LFP", "Artifacts")
+        for text in ("computing...", "computed in ")
+    ]
+    logged.clear()
+    pipeline.run_lfp_v2(**call)
+    assert not any(line.startswith("run_lfp_v2: ") for line in logged)
+
+
 def test_warnings_without_bands(pipeline, session):
     run = pipeline.run_lfp_v2(session.name, "ca1", "quiet")
     unchecked, bad = run.warnings
@@ -1065,7 +1107,7 @@ def test_warnings_without_bands(pipeline, session):
         session.name,
         "ca1",
         "quiet",
-        artifact_params="mad_default",
+        artifact_params_name="mad_default",
         bands=BANDS,
         band_electrodes=[2, 5],
     )
@@ -1097,11 +1139,10 @@ def test_artifacts_left_in_the_bands(
         session.name,
         "good",
         "both pulses",
-        DEFAULT,
-        "mad half",
-        BANDS,
-        electrodes,
-        references,
+        artifact_params_name="mad half",
+        bands=BANDS,
+        band_electrodes=electrodes,
+        references=references,
     )
     assert _left_in(run) == expected
     assert run.warnings == []
@@ -1121,7 +1162,7 @@ def test_artifacts_left_near_the_end_of_the_target(
 ):
     target = add_target(session.name, f"62 to {stop} s", [[62, stop]])
     run = pipeline.run_lfp_v2(
-        session.name, "good", target, DEFAULT, "mad half", BANDS
+        **_settings(session.name, "good", target, DEFAULT, "mad half", BANDS)
     )
     assert _left_in(run) == expected
 
@@ -1133,8 +1174,8 @@ def test_deleted_merge_entry_is_registered_again(
     pipeline, tables, session, count_rows, add_target
 ):
     target = add_target(session.name, "registered twice", [[63, 66]])
-    call = (session.name, "good", target, DEFAULT, "mad_default")
-    first = pipeline.run_lfp_v2(*call, "ripple_150_250")
+    call = _settings(session.name, "good", target, DEFAULT, "mad_default")
+    first = pipeline.run_lfp_v2(**call, bands="ripple_150_250")
     before = count_rows()
     entry = tables.output & {"merge_id": first.lfp_merge_id}
     entry.super_delete(warn=False, safemode=False)
@@ -1142,12 +1183,12 @@ def test_deleted_merge_entry_is_registered_again(
     assert not tables.output.LFPV2 & first.lfp_key
     assert not tables.band & first.band_keys["ripple_150_250"]
 
-    assert pipeline.preflight_lfp_v2(*call, "ripple_150_250")
+    assert pipeline.preflight_lfp_v2(**call, bands="ripple_150_250")
     results = pipeline.find_lfp_results(session.name)
     row = results[results.target_interval_list_name == target]
     assert list(row.lfp_merge_id) == [None]
 
-    second = pipeline.run_lfp_v2(*call, "ripple_150_250")
+    second = pipeline.run_lfp_v2(**call, bands="ripple_150_250")
     assert second.lfp_merge_id == first.lfp_merge_id
     assert second.computed == {"Artifacts", "ripple_150_250"}
     after = count_rows()
@@ -1162,7 +1203,7 @@ def test_failed_band_keeps_what_came_before(
         nwb_file_name=session.name,
         lfp_electrode_group_name="good",
         target_interval_list_name=add_target(session.name, "fails", [[62, 68]]),
-        artifact_params="mad_default",
+        artifact_params_name="mad_default",
         bands=BANDS,
     )
     compute = tables.band.make_compute
@@ -1209,13 +1250,13 @@ def test_stopped_run_leaves_nothing_behind(
     from spyglass.lfp.v2 import lfp, lfp_band
 
     target = add_target(session.name, f"{stage} {error.__name__}", [[62, 68]])
-    call = (session.name, "good", target, DEFAULT, "none")
+    call = _settings(session.name, "good", target, DEFAULT, "none")
     module, selection = {
         "LFP": (lfp, tables.selection),
         "ripple_150_250": (lfp_band, tables.band_selection),
     }[stage]
     if stage != "LFP":
-        pipeline.run_lfp_v2(*call)
+        pipeline.run_lfp_v2(**call)
 
     def fail(*args, **kwargs):
         raise error("stopped")
@@ -1225,10 +1266,10 @@ def test_stopped_run_leaves_nothing_behind(
     with monkeypatch.context() as patch:
         patch.setattr(module, "filter_and_decimate", fail)
         with pytest.raises((RuntimeError, KeyboardInterrupt), match="stopped"):
-            pipeline.run_lfp_v2(*call, "ripple_150_250")
+            pipeline.run_lfp_v2(**call, bands="ripple_150_250")
     assert set(folder.rglob("*.nwb")) == before
     assert not selection & {"target_interval_list_name": target}
-    assert stage in pipeline.run_lfp_v2(*call, "ripple_150_250").computed
+    assert stage in pipeline.run_lfp_v2(**call, bands="ripple_150_250").computed
 
 
 @pytest.mark.parametrize("electrodes", [[2], [2, 9]])
@@ -1249,7 +1290,12 @@ def test_group_name_that_another_run_took(
 
     monkeypatch.setattr(pipeline, "preflight_lfp_v2", preflight_then_wait)
     run = pipeline.run_lfp_v2(
-        session.name, group, "quiet", DEFAULT, "none", "ripple_150_250", [2]
+        session.name,
+        group,
+        "quiet",
+        artifact_params_name="none",
+        bands="ripple_150_250",
+        band_electrodes=[2],
     )
     is_same = electrodes == [2]
     assert run.made_band_electrode_group != is_same
@@ -1280,7 +1326,11 @@ def test_same_run_in_another_process(
 
     monkeypatch.setattr(table, "make_compute", compute_slowly)
     run = pipeline.run_lfp_v2(
-        session.name, "good", target, DEFAULT, "none", "ripple_150_250"
+        session.name,
+        "good",
+        target,
+        artifact_params_name="none",
+        bands="ripple_150_250",
     )
     others = {"LFP", "Artifacts", "ripple_150_250"} - {stage}
     assert run.computed == others
@@ -1305,7 +1355,7 @@ def test_failure_keeps_a_selection_that_was_there(
 
     monkeypatch.setattr(tables.lfp, "make_compute", fail)
     with pytest.raises(RuntimeError, match="disk is full"):
-        pipeline.run_lfp_v2(*key.values())
+        pipeline.run_lfp_v2(**key)
     assert tables.selection & key
     (tables.selection & key).delete_quick()
 
@@ -1329,9 +1379,11 @@ def test_find_results_across_settings(
     empty = pipeline.find_lfp_results(name)
     assert empty.empty
 
-    call = (name, "ca1", RAW_TIMES, DEFAULT)
+    call = _settings(name, "ca1", RAW_TIMES, DEFAULT)
     runs = {
-        artifacts: pipeline.run_lfp_v2(*call, artifacts, BANDS)
+        artifacts: pipeline.run_lfp_v2(
+            **{**call, "artifact_params_name": artifacts, "bands": BANDS}
+        )
         for artifacts in ("mad_default", "none")
     }
     assert runs["none"].lfp_merge_id == runs["mad_default"].lfp_merge_id
@@ -1379,11 +1431,11 @@ def test_find_results_of_two_lfp_params(pipeline, session, add_target):
             session.name,
             "good",
             target,
-            params,
-            "none",
-            "ripple_150_250",
-            [5, 2],
-            {2: 9},
+            lfp_params_name=params,
+            artifact_params_name="none",
+            bands="ripple_150_250",
+            band_electrodes=[5, 2],
+            references={2: 9},
         ).lfp_merge_id
         for params in (DEFAULT, "v1_400_425_1khz")
     }
@@ -1421,10 +1473,10 @@ def test_export_holds_one_session(
     add_target(second_session, "quiet", [[2, 8]])
     tables.group.create_lfp_electrode_group(second_session, "ca1", [2, 5])
     call = ("ca1", "quiet", DEFAULT, "mad_default", BANDS)
-    pipeline.run_lfp_v2(second_session, *call)
+    pipeline.run_lfp_v2(**_settings(second_session, *call))
 
     def use():
-        run = pipeline.run_lfp_v2(session.name, *call)
+        run = pipeline.run_lfp_v2(**_settings(session.name, *call))
         run.summary()
         run.band("theta_5_11").plot_example()
 

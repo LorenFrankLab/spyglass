@@ -10,7 +10,7 @@ The tables in ``lfp``, ``lfp_artifact`` and ``lfp_band`` can also be used one
 by one. Their ``insert_selection`` and ``make`` call the same checks as the
 preflight. Only the preflight finds these:
 
-- bands without ``artifact_params``, or band settings without bands
+- bands without ``artifact_params_name``, or band settings without bands
 - a raw file that is not on this computer, which new LFPs and bands need
 - as warnings: a target that the recording covers only in part, bad electrodes
   in the LFP, and a band above the frequencies of the LFP
@@ -44,7 +44,7 @@ Check the settings, run them and look at the result.
 ...     nwb_file_name=nwb_file_name,
 ...     lfp_electrode_group_name="all of ca1",
 ...     target_interval_list_name="raw data valid times",
-...     artifact_params="mad_default",
+...     artifact_params_name="mad_default",
 ...     bands=["theta_5_11", "ripple_150_250"],
 ...     references={2: 9, 5: 9},
 ... )
@@ -58,6 +58,7 @@ Check the settings, run them and look at the result.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -143,8 +144,9 @@ def run_lfp_v2(
     nwb_file_name: str,
     lfp_electrode_group_name: str,
     target_interval_list_name: str,
-    lfp_params: str = "lowpass_400_1khz",
-    artifact_params: str | None = None,
+    *,
+    lfp_params_name: str = "lowpass_400_1khz",
+    artifact_params_name: str | None = None,
     bands: Sequence[str] | str | None = None,
     band_electrodes: Sequence[int] | None = None,
     references: Mapping[int, int] | None = None,
@@ -168,9 +170,9 @@ def run_lfp_v2(
     target_interval_list_name : str
         Times to keep, for the LFP and the bands. A band loses its edge margin
         at each end of the LFP, so choose a longer interval than you need.
-    lfp_params : str, optional
+    lfp_params_name : str, optional
         Name in ``LFPParams``.
-    artifact_params : str, optional
+    artifact_params_name : str, optional
         Name in ``LFPArtifactParams``. Needed for bands; ``"none"`` keeps the
         artifacts.
     bands : sequence of str, optional
@@ -204,8 +206,8 @@ def run_lfp_v2(
         nwb_file_name,
         lfp_electrode_group_name,
         target_interval_list_name,
-        lfp_params=lfp_params,
-        artifact_params=artifact_params,
+        lfp_params_name=lfp_params_name,
+        artifact_params_name=artifact_params_name,
         bands=bands,
         band_electrodes=band_electrodes,
         references=references,
@@ -221,6 +223,8 @@ def run_lfp_v2(
         key = selection.insert_selection(key)
         if table & key:
             return key
+        logger.info(f"run_lfp_v2: {stage} computing...")
+        start = time.perf_counter()
         try:
             table.populate(key)
         except BaseException as err:
@@ -233,6 +237,8 @@ def run_lfp_v2(
             if not isinstance(err, DuplicateError):
                 raise
             return key
+        seconds = time.perf_counter() - start
+        logger.info(f"run_lfp_v2: {stage} computed in {seconds:.1f} s")
         computed.add(stage)
         return key
 
@@ -245,9 +251,9 @@ def run_lfp_v2(
         lfp_merge_id = (LFPOutput.LFPV2 & lfp_key).fetch1("merge_id")
 
     artifact_key, band_keys = None, {}
-    if artifact_params is not None:
+    if artifact_params_name is not None:
         artifact_key = _artifact_key(
-            lfp_key, lfp_merge_id, report.artifact_params
+            lfp_key, lfp_merge_id, report.artifact_params_name
         )
         with _stage("Artifacts", kept):
             artifact_key = make(
@@ -303,8 +309,9 @@ class LFPRun:
     lfp_merge_id : UUID
         ``merge_id`` of the LFP in ``LFPOutput``.
     artifact_key : dict or None
-        Primary key of ``LFPArtifactDetection``. None if ``artifact_params``
-        was not given. The parameters ``none`` have a key too.
+        Primary key of ``LFPArtifactDetection``. None if
+        ``artifact_params_name`` was not given. The parameters ``none`` have a
+        key too.
     band_keys : dict of str to dict
         Primary key of ``LFPBandV2`` for each band, by the name of its
         parameters.
@@ -517,7 +524,7 @@ def _searches(artifact_key: dict) -> bool:
 
 _NOT_CHECKED = (
     "artifacts were not searched for, so valid times may contain some. Choose "
-    "artifact_params, such as 'mad_default', to leave them out"
+    "artifact_params_name, such as 'mad_default', to leave them out"
 )
 
 
@@ -525,8 +532,9 @@ def preflight_lfp_v2(
     nwb_file_name: str,
     lfp_electrode_group_name: str,
     target_interval_list_name: str,
-    lfp_params: str = "lowpass_400_1khz",
-    artifact_params: str | None = None,
+    *,
+    lfp_params_name: str = "lowpass_400_1khz",
+    artifact_params_name: str | None = None,
     bands: Sequence[str] | str | None = None,
     band_electrodes: Sequence[int] | None = None,
     references: Mapping[int, int] | None = None,
@@ -542,7 +550,7 @@ def preflight_lfp_v2(
     Parameters
     ----------
     nwb_file_name, lfp_electrode_group_name, target_interval_list_name, \
-lfp_params, artifact_params, bands, band_electrodes, references, \
+lfp_params_name, artifact_params_name, bands, band_electrodes, references, \
 band_electrode_group_name
         As in ``run_lfp_v2``.
 
@@ -554,19 +562,19 @@ band_electrode_group_name
         margins.
     """
     bands = [bands] if isinstance(bands, str) else list(bands or ())
-    for name in (lfp_params, artifact_params, *bands):
+    for name in (lfp_params_name, artifact_params_name, *bands):
         if not isinstance(name, str | None):
             raise TypeError(
-                "lfp_params, artifact_params and bands take names of stored "
-                f"parameters, not {name!r}. Insert the values under a name in "
-                "LFPParams, LFPArtifactParams or LFPBandParams first"
+                "lfp_params_name, artifact_params_name and bands take names "
+                f"of stored parameters, not {name!r}. Insert the values under "
+                "a name in LFPParams, LFPArtifactParams or LFPBandParams first"
             )
     bands = list(dict.fromkeys(bands))
     lfp_key = {
         "nwb_file_name": nwb_file_name,
         "lfp_electrode_group_name": lfp_electrode_group_name,
         "target_interval_list_name": target_interval_list_name,
-        "lfp_params_name": lfp_params,
+        "lfp_params_name": lfp_params_name,
     }
     problems, warnings, stages = _Problems(), [], []
     attempt = problems.attempt
@@ -575,8 +583,8 @@ band_electrode_group_name
     not_inserted = [
         name
         for table, name in (
-            (LFPParams, lfp_params),
-            (LFPArtifactParams, artifact_params),
+            (LFPParams, lfp_params_name),
+            (LFPArtifactParams, artifact_params_name),
             *((LFPBandParams, band) for band in bands),
         )
         if name in _shipped_names(table)
@@ -594,19 +602,19 @@ band_electrode_group_name
             return None
         return attempt(stage, fetch_params, table, name)
 
-    lfp_row = fetch_row("LFP", LFPParams, lfp_params)
+    lfp_row = fetch_row("LFP", LFPParams, lfp_params_name)
     band_rows = {}
     for band in bands:
         row = fetch_row(band, LFPBandParams, band)
         band_rows[row["lfp_band_params_name"] if row else band] = row
     bands = list(band_rows)
     artifact_row = None
-    if artifact_params is not None:
+    if artifact_params_name is not None:
         artifact_row = fetch_row(
-            "Artifacts", LFPArtifactParams, artifact_params
+            "Artifacts", LFPArtifactParams, artifact_params_name
         )
         if artifact_row:
-            artifact_params = artifact_row["lfp_artifact_params_name"]
+            artifact_params_name = artifact_row["lfp_artifact_params_name"]
             if artifact_row["algorithm"] == "none":
                 warnings.append(_NOT_CHECKED)
     elif bands:
@@ -626,9 +634,9 @@ band_electrode_group_name
     if nwb_file_name is None:
         return LFPPreflight(
             lfp_key,
-            artifact_params,
+            artifact_params_name,
             bands,
-            problems=problems,
+            errors=problems,
             warnings=warnings,
         )
 
@@ -693,10 +701,10 @@ band_electrode_group_name
     if artifact_row:
         if registered := LFPOutput.LFPV2 & lfp_key:
             artifact_key = _artifact_key(
-                lfp_key, registered.fetch1("merge_id"), artifact_params
+                lfp_key, registered.fetch1("merge_id"), artifact_params_name
             )
         is_stored = bool(artifact_key and LFPArtifactDetection & artifact_key)
-        stages.append(StageCheck("Artifacts", artifact_params, is_stored))
+        stages.append(StageCheck("Artifacts", artifact_params_name, is_stored))
 
     # The electrodes of the bands.
     group_name, wanted, is_new = None, {}, False
@@ -757,12 +765,12 @@ band_electrode_group_name
         warnings.append(bad)
     return LFPPreflight(
         lfp_key=lfp_key,
-        artifact_params=artifact_params,
+        artifact_params_name=artifact_params_name,
         bands=bands,
         band_electrode_group_name=group_name,
         makes_band_electrode_group=is_new,
         references=wanted,
-        problems=problems,
+        errors=problems,
         warnings=warnings,
         stages=stages,
     )
@@ -776,7 +784,7 @@ class LFPPreflight:
     ----------
     lfp_key : dict
         Primary key of the LFP.
-    artifact_params, bands
+    artifact_params_name, bands
         As given to ``preflight_lfp_v2``. These and the names in ``lfp_key``
         are spelled as they are stored.
     band_electrode_group_name : str or None
@@ -785,7 +793,7 @@ class LFPPreflight:
         Whether that group would be new.
     references : dict of int to int or None
         Electrodes of the bands and the reference of each.
-    problems : list of str
+    errors : list of str
         What would stop the run, each with its fix.
     warnings : list of str
         What would not stop it but may be a mistake.
@@ -794,17 +802,22 @@ class LFPPreflight:
     """
 
     lfp_key: dict
-    artifact_params: str | None
+    artifact_params_name: str | None
     bands: list[str]
     band_electrode_group_name: str | None = None
     makes_band_electrode_group: bool = False
     references: dict[int, int | None] = field(default_factory=dict)
-    problems: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     stages: list[StageCheck] = field(default_factory=list)
 
+    @property
+    def ok(self) -> bool:
+        """Whether the run can start."""
+        return not self.errors
+
     def __bool__(self) -> bool:
-        return not self.problems
+        return self.ok
 
     def summary(self) -> str:
         """Say what a run would do, or what to fix first."""
@@ -828,8 +841,8 @@ class LFPPreflight:
                 )
             )
         lines += _bullets("Warnings", self.warnings)
-        if self.problems:
-            lines += _bullets("Fix before running", self.problems)
+        if self.errors:
+            lines += _bullets("Fix before running", self.errors)
         else:
             lines.append("  Ready to run")
         return "\n".join(lines)
@@ -879,14 +892,14 @@ def _shipped_names(table) -> list[str]:
 
 
 def _choices_of_artifact_params() -> str:
-    """Say that ``artifact_params`` is needed, and what it can be."""
+    """Say that ``artifact_params_name`` is needed, and what it can be."""
     stored = LFPArtifactParams().fetch(
         "lfp_artifact_params_name", log_export=False
     )
     names = list(dict.fromkeys([*_shipped_names(LFPArtifactParams), *stored]))
     return (
-        "artifact_params is needed to make bands and has no default. Choose "
-        f"one of {names}, where 'none' keeps the artifacts"
+        "artifact_params_name is needed to make bands and has no default. "
+        f"Choose one of {names}, where 'none' keeps the artifacts"
     )
 
 

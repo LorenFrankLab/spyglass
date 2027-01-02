@@ -75,7 +75,7 @@ def run(tables, ingest_recording, simulated):
         name,
         "all",
         "raw data valid times",
-        artifact_params="mad_default",
+        artifact_params_name="mad_default",
         bands=list(EDGES),
     )
 

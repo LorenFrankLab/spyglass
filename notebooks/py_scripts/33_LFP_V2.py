@@ -173,8 +173,8 @@ LFPElectrodeGroup.LFPElectrode & group_key
 #
 # - `target_interval_list_name`: the times to use. `raw data valid times` is the
 #   whole recording. The names for a session are in `IntervalList`.
-# - `artifact_params`: how to find artifacts. There is no default when you ask
-#   for bands. Write `"none"` if you want to keep artifacts.
+# - `artifact_params_name`: how to find artifacts. There is no default when you
+#   ask for bands. Write `"none"` if you want to keep artifacts.
 # - `bands`: names in `LFPBandParams`. Leave this out to make only the LFP.
 # - `band_electrodes`: the electrodes to filter to these bands. Leave this out
 #   to use the whole group.
@@ -186,8 +186,8 @@ settings = dict(
     nwb_file_name=nwb_file_name,
     lfp_electrode_group_name=lfp_electrode_group_name,
     target_interval_list_name="raw data valid times",
-    lfp_params="lowpass_400_1khz",
-    artifact_params="mad_default",
+    lfp_params_name="lowpass_400_1khz",
+    artifact_params_name="mad_default",
     bands=["theta_5_11", "ripple_150_250"],
     band_electrodes=[0, 4, 64],
 )
@@ -393,7 +393,7 @@ margins.round(3)
 # made again. We already have `mad_default` from the run above.
 #
 
-no_search = run_lfp_v2(**{**settings, "artifact_params": "none"})
+no_search = run_lfp_v2(**{**settings, "artifact_params_name": "none"})
 print(no_search.summary())
 
 # `find_lfp_results` lists what is stored for a session. `valid_s` is the
