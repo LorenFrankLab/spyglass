@@ -95,9 +95,16 @@ class LFPBandSelection(SpyglassMixin, dj.Manual):
         lfp_electrode_group_name = lfp_part_table.fetch1(
             "lfp_electrode_group_name"
         )
-        if (LFPOutput & lfp_key).fetch("source") == "CommonLFP":
+        source = (LFPOutput & lfp_key).fetch1("source")
+        if source == "CommonLFP":
             raise ValueError(
                 "LFP data is from CommonLFP; cannot set electrodes for this data"
+            )
+        if source == "LFPV2":
+            raise ValueError(
+                "the LFP is from LFPV2, which LFPBandV1 does not support. Make "
+                "the band with LFPBandV2, or for ripple detection make the LFP "
+                "with LFPV1"
             )
         available_electrodes = (
             LFPElectrodeGroup().LFPElectrode()

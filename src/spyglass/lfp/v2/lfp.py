@@ -1,0 +1,512 @@
+"""Tables that filter and downsample raw data to LFP."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+
+import datajoint as dj
+import numpy as np
+import pandas as pd
+import pynwb
+from hdmf.backends.hdf5 import H5DataIO
+
+from spyglass.common.common_ephys import Raw
+from spyglass.common.common_interval import (  # noqa: F401
+    Interval,
+    IntervalList,
+)
+from spyglass.common.common_nwbfile import (  # noqa: F401
+    AnalysisNwbfile,
+    Nwbfile,
+)
+from spyglass.common.common_session import Session  # noqa: F401
+from spyglass.lfp.lfp_electrode import LFPElectrodeGroup  # noqa: F401
+from spyglass.lfp.v2.filtering import filter_and_decimate
+from spyglass.lfp.v2.sources import (
+    make_source,
+    open_series,
+    series_electrode_ids,
+)
+from spyglass.lfp.v2.table_checks import (
+    delete_command,
+    FilterParams,
+    check_electrode_group,
+    check_key_fields,
+    check_session,
+    fetch_group_electrodes,
+    fetch_params,
+    fetch_times,
+    fetch_valid_times,
+    get_analysis_path,
+    insert_valid_times,
+    naming_row,
+)
+from spyglass.lfp.v2.time_segments import (
+    bounds_to_times,
+    check_raw_valid_times,
+    find_segments,
+    get_timestamps,
+    plan_output,
+)
+from spyglass.lfp.v2.valid_times import lfp_valid_times
+from spyglass.utils import SpyglassMixin
+from spyglass.utils.nwb_helper_fn import get_electrode_indices
+
+schema = dj.schema("lfp_v2")
+
+
+@schema
+class LFPParams(FilterParams, dj.Lookup):
+    """Lowpass filter and output rate of an LFP.
+
+    The filter is described by its frequencies. Its coefficients are designed
+    for the true rate of each recording. A stored row does not change: insert
+    new values under a new name.
+    """
+
+    definition = """
+    lfp_params_name: varchar(64)  # name of this set of values
+    ---
+    pass_hz: double               # frequencies up to this one are kept, in Hz
+    stop_hz: double               # frequencies from this one on are removed, in Hz
+    target_sampling_rate: double  # requested output rate, in Hz
+    min_segment_s: double         # shorter stretches are left out of the valid times, in s
+    """
+
+    _edge_columns = ("pass_hz", "stop_hz")
+    _usual_rate = 30_000.0
+    # The wider transition of the first row gives a shorter filter, which loses
+    # less data at gaps. The second has the frequencies of v1's LFP 0-400 Hz.
+    _default_rows = [
+        ("lowpass_400_1khz", 400.0, 500.0, 1000.0, 1.0),
+        ("v1_400_425_1khz", 400.0, 425.0, 1000.0, 1.0),
+    ]
+
+
+@schema
+class LFPSelection(SpyglassMixin, dj.Manual):
+    """Which electrodes and times to make an LFP from, and how."""
+
+    definition = """
+    -> LFPElectrodeGroup                                                  # the electrodes to filter
+    -> IntervalList.proj(target_interval_list_name='interval_list_name')  # the times to keep
+    -> LFPParams                                                          # the filter and output rate
+    """
+
+    @classmethod
+    def insert_selection(cls, key: Mapping) -> dict:
+        """Check a selection and insert it, unless it is already stored.
+
+        Parameters
+        ----------
+        key : mapping
+            ``nwb_file_name``, ``lfp_electrode_group_name``,
+            ``target_interval_list_name`` and ``lfp_params_name``.
+
+        Returns
+        -------
+        dict
+            Primary key of the row, to restrict ``LFPV2.populate``.
+
+        Raises
+        ------
+        ValueError
+            If ``key`` has missing or unknown fields, if its parts do not exist
+            or do not fit together, or if an LFP was made and its electrode
+            group or its times changed since. What only shows in the raw file,
+            such as NaN, is found by ``LFPV2.populate``.
+        """
+        key = check_key_fields(cls(), key)
+        with naming_row(cls.__name__, key):
+            *_, requested_times = _fetch_inputs(key)
+            if made := LFPV2 & key:
+                made.check_electrodes()
+                made.check_times(requested_times)
+        cls().insert1(key, skip_duplicates=True)
+        return key
+
+
+@schema
+class LFPV2(SpyglassMixin, dj.Computed):
+    """LFP in microvolts, filtered without crossing time gaps.
+
+    Steps
+    -----
+    1. Split the raw data at time gaps and measure its true rate.
+    2. Design the lowpass filter for that rate.
+    3. Choose the samples to keep, and find which of them are valid.
+    4. Filter each segment and store the kept samples as float32.
+    5. Register the result in ``IntervalList`` and ``LFPOutput``.
+    """
+
+    definition = """
+    -> LFPSelection
+    ---
+    -> AnalysisNwbfile         # the file with the LFP
+    -> IntervalList            # valid times: samples away from gaps and recording ends
+    lfp_object_id: varchar(40)  # object ID of the LFP in the file
+    lfp_sampling_rate: double  # true rate, not rounded, in Hz
+    electrode_ids: blob        # electrode of each column of the LFP
+    segment_times: longblob    # first and last sample time of each stored stretch without gaps, shape (n, 2), in s
+    requested_times: longblob  # target times with valid raw data when the LFP was made, shape (n, 2), in s
+    """
+
+    def make_fetch(self, key: dict) -> list:
+        """Fetch paths, ids and parameters. See ``_fetch_inputs``.
+
+        ``LFPSelection.insert_selection`` makes the same checks, but a plain
+        insert skips them.
+        """
+        with naming_row("LFPSelection", key):
+            return _fetch_inputs(key)
+
+    def make_compute(
+        self,
+        key: dict,
+        params: dict,
+        raw_path: str,
+        raw_object_id: str,
+        electrode_ids: list[int],
+        raw_valid_times: np.ndarray,
+        requested_times: np.ndarray,
+    ) -> list:
+        """Filter the raw data and write the LFP to an analysis file.
+
+        Takes what ``_fetch_inputs`` returns.
+        """
+        with (
+            naming_row("LFPSelection", key),
+            open_series(raw_path, raw_object_id) as raw,
+        ):
+            source = make_source(raw, electrode_ids)
+
+            timestamps = get_timestamps(raw)
+            check_raw_valid_times(timestamps, raw_valid_times)
+            segments = find_segments(timestamps)
+
+            lowpass = LFPParams.design(params, segments.sampling_rate)
+
+            grid = plan_output(
+                timestamps, segments, requested_times, lowpass.decimation
+            )
+            valid_times = lfp_valid_times(
+                grid,
+                timestamps,
+                lowpass.margin_samples,
+                params["min_segment_s"],
+            )
+            lfp_times = grid.read_timestamps(timestamps)
+
+            with create_file(self.analysis_table, key) as (file_name, io):
+                series = add_empty_series(
+                    io,
+                    "lfp",
+                    electrode_ids,
+                    lfp_times,
+                    filtering=lowpass.describe(),
+                    description=(
+                        "LFP in microvolts, made by spyglass "
+                        f"{self._spyglass_version} (LFPV2) with parameters "
+                        f"'{params['lfp_params_name']}'"
+                    ),
+                )
+                filter_and_decimate(
+                    source, lowpass.coefficients, grid, out=series.data.dataset
+                )
+
+        row = {
+            "analysis_file_name": file_name,
+            "lfp_object_id": series.object_id,
+            "lfp_sampling_rate": lowpass.output_rate,
+            "electrode_ids": electrode_ids,
+            "segment_times": bounds_to_times(lfp_times, grid.output_bounds),
+            "requested_times": requested_times,
+        }
+        return [valid_times, row]
+
+    def make_insert(
+        self, key: dict, valid_times: np.ndarray, row: dict
+    ) -> None:
+        """Insert the file, valid times, row and entry in ``LFPOutput``."""
+        from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
+
+        self.analysis_table.add(key["nwb_file_name"], row["analysis_file_name"])
+        interval_key = insert_valid_times(
+            key["nwb_file_name"], "lfp_v2", valid_times
+        )
+        self.insert1({**key, **interval_key, **row})
+        # LFPV1 rows on the same group and interval also match this key.
+        LFPOutput.insert1(key, part_name="LFPV2")
+
+    def fetch1_dataframe(self) -> pd.DataFrame:
+        """Fetch the LFP of one row in microvolts.
+
+        Returns
+        -------
+        pd.DataFrame, shape (n_time, n_electrodes)
+            One column for each electrode id, indexed by time in seconds.
+            ``attrs["unit"]`` is "uV". ``attrs["valid_times"]`` lists the start
+            and stop, in seconds, of each stretch away from gaps and recording
+            ends. Samples outside them are included.
+        """
+        self.ensure_single_entry()
+        try:
+            row = self.fetch_nwb()[0]
+            series = row["lfp"]
+            lfp, times = series.data[:], series.timestamps[:]
+            electrode_ids = series_electrode_ids(series)
+        finally:
+            self.close_nwb()
+        return electrode_frame(
+            lfp, times, electrode_ids, "uV", fetch_valid_times(row)
+        )
+
+    def check_electrodes(self) -> None:
+        """Raise if an electrode group changed after its LFP was made."""
+        row = self.fetch1(log_export=False)
+        with open_series(
+            get_analysis_path(row["analysis_file_name"]), row["lfp_object_id"]
+        ) as series:
+            check_electrode_group(row, series)
+
+    def check_times(self, requested_times: np.ndarray) -> None:
+        """Raise if the times to keep changed after this LFP was made.
+
+        Parameters
+        ----------
+        requested_times : np.ndarray, shape (n_intervals, 2)
+            Times that this LFP would be made for now, in seconds, from
+            ``limit_to_raw``.
+        """
+        key, made_for = self.fetch1("KEY", "requested_times", log_export=False)
+        if not np.array_equal(made_for, requested_times):
+            raise ValueError(
+                f"the target interval '{key['target_interval_list_name']}', or "
+                "the valid times of the raw data, changed after this LFP was "
+                f"made: {describe_times(made_for)} then, "
+                f"{describe_times(requested_times)} now. Put the new times in "
+                "an interval with a new name, or delete the LFP with "
+                f"{delete_command('LFPV2', key)}"
+            )
+
+
+def _fetch_inputs(key: dict) -> list:
+    """Fetch what is needed to make an LFP, and check that it fits together.
+
+    The row of ``LFPSelection`` need not exist yet.
+
+    Returns
+    -------
+    params : dict
+        Row of ``LFPParams``.
+    raw_path : str
+        Path of the raw NWB file.
+    raw_object_id : str
+        Object id of the raw series in that file.
+    electrode_ids : list of int
+        Electrodes of the group, in increasing order.
+    raw_valid_times : np.ndarray, shape (n_raw_intervals, 2)
+        Valid times stored for the raw series, in seconds.
+    requested_times : np.ndarray, shape (n_intervals, 2)
+        Target times that lie inside the raw valid times, in seconds.
+    """
+    from spyglass.lfp.lfp_merge import LFPOutput  # imports this module
+
+    check_session(key["nwb_file_name"])
+    LFPOutput.check_no_leftover("LFPV2", key)
+
+    params = fetch_params(LFPParams, key["lfp_params_name"])
+    electrode_ids = list(fetch_group_electrodes(key))
+    raw = fetch_raw(key["nwb_file_name"])
+    target = fetch_times(key["nwb_file_name"], key["target_interval_list_name"])
+    return [
+        params,
+        Nwbfile.get_abs_path(key["nwb_file_name"]),
+        raw["raw_object_id"],
+        electrode_ids,
+        raw["valid_times"],
+        limit_to_raw(target, raw),
+    ]
+
+
+def fetch_raw(nwb_file_name: str) -> dict:
+    """Look up the raw data of a session, or raise if it has none.
+
+    Returns
+    -------
+    dict
+        ``raw_object_id``, ``interval_list_name`` of its valid times, and
+        ``valid_times``, shape (n_intervals, 2), in seconds.
+    """
+    raw = Raw & {"nwb_file_name": nwb_file_name}
+    if not raw:
+        raise ValueError(
+            "the session has no raw data in Raw. Insert a file that has some, "
+            "with insert_sessions"
+        )
+    object_id, name = raw.fetch1("raw_object_id", "interval_list_name")
+    return {
+        "raw_object_id": object_id,
+        "interval_list_name": name,
+        "valid_times": fetch_times(nwb_file_name, name).times,
+    }
+
+
+def limit_to_raw(target: Interval, raw: Mapping) -> np.ndarray:
+    """Return the target times that have valid raw data, or raise if none do.
+
+    Parameters
+    ----------
+    target : Interval
+        Requested times.
+    raw : mapping
+        From ``fetch_raw``.
+
+    Returns
+    -------
+    np.ndarray, shape (n_intervals, 2)
+        In seconds.
+    """
+    valid_times = raw["valid_times"]
+    requested = target.intersect(valid_times)
+    if not len(requested):
+        raise ValueError(
+            f"the target interval ({target.times.min()} to "
+            f"{target.times.max()} s) has no valid raw data. "
+            f"'{raw['interval_list_name']}' runs from {valid_times.min()} to "
+            f"{valid_times.max()} s. Choose another interval, or correct "
+            "these valid times if they ignore the starting_time of the file"
+        )
+    return requested.times
+
+
+def describe_times(times: np.ndarray) -> str:
+    """Number and range of intervals, shape (n, 2), in seconds."""
+    n = len(times)
+    return (
+        f"{n} interval{'s' if n > 1 else ''} from {times.min()} to "
+        f"{times.max()} s"
+    )
+
+
+@contextmanager
+def create_file(
+    analysis_table, key: Mapping
+) -> Iterator[tuple[str, pynwb.NWBHDF5IO]]:
+    """Create an analysis file and open it to write.
+
+    ``make_insert`` has to register it, with ``analysis_table.add``. If the
+    block raises, the file is deleted again.
+
+    Parameters
+    ----------
+    analysis_table : dj.Table
+        ``AnalysisNwbfile``, or that of a custom schema.
+    key : mapping
+        Has the ``nwb_file_name`` that the file belongs to.
+
+    Yields
+    ------
+    analysis_file_name : str
+    io : pynwb.NWBHDF5IO
+        Closed after the block.
+    """
+    file_name = analysis_table.create(key["nwb_file_name"])
+    path = analysis_table.get_abs_path(file_name)
+    try:
+        with pynwb.NWBHDF5IO(path, "a", load_namespaces=True) as io:
+            yield file_name, io
+    except BaseException:
+        # No row names the file yet, so nothing else would find it for a day.
+        Path(path).unlink(missing_ok=True)
+        raise
+
+
+def add_empty_series(
+    io: pynwb.NWBHDF5IO,
+    name: str,
+    electrode_ids: list[int],
+    timestamps: np.ndarray,
+    filtering: str,
+    description: str,
+) -> pynwb.ecephys.ElectricalSeries:
+    """Add a series in microvolts to an analysis file, to be filled in chunks.
+
+    Parameters
+    ----------
+    io : pynwb.NWBHDF5IO
+        From ``create_file``.
+    name : str
+        Name of the series.
+    electrode_ids : list of int
+        Electrode of each column.
+    timestamps : np.ndarray, shape (n_time,)
+        Sample times in seconds.
+    filtering, description : str
+        Text stored with the series.
+
+    Returns
+    -------
+    pynwb.ecephys.ElectricalSeries
+        Series in an ``LFP`` container. Write microvolts of shape
+        (n_time, n_electrodes) into its ``data.dataset``.
+    """
+    nwbfile = io.read()
+    series = pynwb.ecephys.ElectricalSeries(
+        name=name,
+        data=H5DataIO(
+            shape=(len(timestamps), len(electrode_ids)), dtype=np.float32
+        ),
+        electrodes=nwbfile.create_electrode_table_region(
+            region=get_electrode_indices(nwbfile, electrode_ids),
+            description="electrode of each column",
+        ),
+        timestamps=timestamps,
+        conversion=1e-6,
+        filtering=filtering,
+        description=description,
+    )
+    nwbfile.create_processing_module(
+        name="ecephys", description="Filtered LFP"
+    ).add(pynwb.ecephys.LFP(electrical_series=series))
+    io.write(nwbfile)
+    return series
+
+
+def electrode_frame(
+    values: np.ndarray,
+    times: np.ndarray,
+    electrode_ids: Sequence[int],
+    unit: str,
+    valid_times: np.ndarray,
+) -> pd.DataFrame:
+    """Label a signal with its times, electrodes, unit and valid times.
+
+    Parameters
+    ----------
+    values : np.ndarray, shape (n_time, n_electrodes)
+        In ``unit``.
+    times : np.ndarray, shape (n_time,)
+        In seconds.
+    electrode_ids : sequence of int
+        Electrode of each column.
+    unit : str
+        Stored as ``attrs["unit"]``.
+    valid_times : np.ndarray, shape (n_valid, 2)
+        In seconds. Stored as ``attrs["valid_times"]``.
+
+    Returns
+    -------
+    pd.DataFrame, shape (n_time, n_electrodes)
+    """
+    frame = pd.DataFrame(
+        values,
+        index=pd.Index(times, name="time"),
+        columns=pd.Index(electrode_ids, name="electrode_id"),
+    )
+    frame.attrs["unit"] = unit
+    # A list: pandas cannot compare arrays in attrs when it joins frames.
+    frame.attrs["valid_times"] = np.asarray(valid_times).tolist()
+    return frame

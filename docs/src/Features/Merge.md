@@ -22,7 +22,9 @@ When a new version `VX` is released, the previous version `VX-1` is supported as
 follows:
 
 - **Installation**: `VX-1` is no longer supported for installation once `VX` is
-    released.
+    released. One exception: version 1 of the LFP pipeline stays installable
+    until ripple detection can use version 2 bands (see
+    [LFP](./LFP.md#ripples)).
 - **Data access**: Data generated with `VX-1` will always remain accessible. Use
     it with caution after 12 months, as it will no longer reflect ongoing
     improvements to the pipeline.

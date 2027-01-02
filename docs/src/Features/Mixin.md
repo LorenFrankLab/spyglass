@@ -30,7 +30,8 @@ class MyNewTable(SpyglassMixin, dj.Manual):
 ```
 
 **NOTE**: The mixin must be the first class inherited from in order to override
-default DataJoint functions.
+default DataJoint functions. A table that lists it after its DataJoint tier
+raises `TypeError` when it is defined.
 
 ## Fetching NWB Files
 
@@ -345,3 +346,34 @@ recommended replacement is the tri-part make pattern (`make_fetch`,
 `make_compute`, `make_insert`), which keeps the database insert inside a
 transaction while allowing long computations to run without holding a lock. See
 [Populate and Long-Running Computations](./Populate.md) for a migration guide.
+
+## Parameter Tables
+
+A parameter table inherits `SpyglassParams` in place of `SpyglassMixin`.
+Downstream rows refer to a parameter row by name, so new content under the same
+name silently changes what those rows mean. `update1` and
+`insert(..., replace=True)` raise `ValueError`. To change parameters, insert a
+new named row.
+
+```python
+import datajoint as dj
+
+from spyglass.utils import SpyglassParams
+
+schema = dj.schema("my_schema")
+
+
+@schema
+class MyParams(SpyglassParams, dj.Lookup):
+    definition = """
+    params_name: varchar(32)
+    ---
+    params: blob
+    """
+```
+
+To guard a part table too, list `ParamsMixin` (from `spyglass.utils.mixins`)
+before `SpyglassMixinPart`.
+
+For a maintenance edit of a row that nothing references yet, pass
+`allow_mutation=True` to `update1`. `insert(replace=True)` has no escape hatch.

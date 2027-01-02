@@ -29,6 +29,11 @@ info.connection.query(
 from spyglass.common.common_user import UserEnvironment
 
 UserEnvironment().alter()
+
+# Declare the LFP V2 tables and the `LFPV2` part of `LFPOutput`. An admin must
+# import this first: until then, `import spyglass.lfp` and `insert_sessions` fail
+# for other users.
+from spyglass.lfp.v2 import lfp_band
 ```
 
 ### Breaking Changes
@@ -82,6 +87,42 @@ info = (
 rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 ```
 
+#### `LFPOutput` Gains an `LFPV2` Part (#1743)
+
+**Impact**: older versions have no code for this part, so everyone who shares a
+database must upgrade. If an `LFPV1` and an `LFPV2` share an electrode group and
+interval, the key of one matches both. Finding the parent of an entry by that
+key then raises, and `insert` raises if the key matches two rows of one source.
+
+**Migration guide**:
+
+```python
+# OLD: the key may also match LFPV2 rows
+LFPOutput.insert([lfp_key])
+LFPOutput.merge_get_parent(lfp_key)
+
+# NEW: name the source on insert, and use its own tables
+LFPOutput.insert([lfp_key], part_name="LFPV1")
+lfp = LFPV1 & lfp_key
+merge_id = (LFPOutput.LFPV1 & lfp_key).fetch1("merge_id")
+```
+
+#### Spyglass Classes Go Before the DataJoint Tier (#1734)
+
+A table that lists a Spyglass class after its DataJoint tier now raises
+`TypeError` when it is defined. In that order DataJoint's own `insert`,
+`delete`, `restrict` and similar methods shadow the Spyglass overrides, so
+cautious delete and other checks were silently skipped.
+
+```python
+# OLD: imported, but Spyglass's delete and insert overrides never ran
+class MyTable(dj.Manual, SpyglassMixin): ...
+
+
+# NEW: Spyglass class first
+class MyTable(SpyglassMixin, dj.Manual): ...
+```
+
 ### Documentation
 
 - Add LFP artifact detection to the LFP notebook #1641
@@ -91,6 +132,7 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - Document admin-only table declaration and MySQL role activation #1678
 - Rewrite the Data Sync notebook for the shared-store workflow, keeping kachery
     in an appendix #1686
+- Add an LFP V2 notebook, and a page on what changed since version 1 #1743
 
 ### Infrastructure
 
@@ -142,6 +184,8 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
 - `UserEnvironment.env_hash` now includes the Spyglass commit, so a dev clone
     logs one row per commit. `RecordingRecomputeSelection` keys on `env_id`, so
     each row carries its own recompute selections. #1601
+- Add `SpyglassParams` for parameter tables, which rejects in-place edits of
+    parameter rows #1734
 - `convert_dataset_type` keeps a chunked dataset's `maxshape` and leaves the
     original dataset in place when the dtype conversion fails #1711
 - Ingest the test NWB file only for tests that request it, and start the test
@@ -162,6 +206,23 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
         `waveform_extraction_params` whose `ms_before` and `ms_after` differ.
         Existing rows keep the old values; delete and repopulate them to update
         #1711
+
+- LFP
+
+    - Add version 2 of the pipeline in `spyglass.lfp.v2`. See
+        `docs/src/Features/LFP.md` for what changed. `LFPV1` and its data are
+        unchanged #1743
+    - `LFPV2` stores microvolts at the true sampling rate, and is not filtered
+        across time gaps #1743
+    - `LFPArtifactDetection` searches `LFPV1`, `LFPV2` and `ImportedLFP`. Its
+        `mad_default` needs an artifact on more than 25% of the electrodes, not
+        10% as in version 1, because that marks fewer ripples #1743
+    - `LFPV1` refuses to compute an LFP whose old entry is still in `LFPOutput`,
+        and says how to delete it #1743
+    - `LFPBandV2` leaves artifacts out of its valid times, including those on a
+        reference electrode. Ripple detection cannot use its bands yet #1743
+    - `run_lfp_v2` makes an LFP, its artifacts and its bands in one call, and
+        `preflight_lfp_v2` checks the call first #1743
 
 - Position
 

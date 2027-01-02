@@ -10,6 +10,7 @@ from spyglass.utils.mixins import (
     ExportMixin,
     HelperMixin,
     IngestionMixin,
+    ParamsMixin,
     PopulateMixin,
     RestrictByMixin,
 )
@@ -120,7 +121,7 @@ class SpyglassMixin(
 
         Defaults to 'default' if no entry is found.
 
-        TODO: Split SpyglassMixin to SpyglassParamsMixin.
+        TODO: Move to ParamsMixin once BurstPairParams inherit SpyglassParams.
         """
         pk = self.primary_key[0]
         blob_fields = [
@@ -302,3 +303,7 @@ class SpyglassIngestion(SpyglassMixin, IngestionMixin):
     Provides additional methods and properties to automate population of table
     entries from raw NWB files.
     """
+
+
+class SpyglassParams(SpyglassMixin, ParamsMixin):
+    """Mixin for Spyglass parameter tables; see ``ParamsMixin``."""

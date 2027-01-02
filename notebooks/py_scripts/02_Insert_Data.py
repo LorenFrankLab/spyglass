@@ -359,8 +359,11 @@ sgc.IntervalList & {"nwb_file_name": nwb_copy_file_name}
 # | position                  | sg.common.PositionSource                            |
 # | lfp_v0                    | sg.common.LFP                                       |
 # | lfp_v1                    | sg.lfp.v1.LFPV1                                     |
+# | lfp_v2                    | sg.lfp.v2.LFPV2                                     |
 # | lfp_band                  | sg.common.LFPBand,<br> sg.lfp.analysis.v1.LFPBandV1 |
+# | lfp_band_v2               | sg.lfp.v2.LFPBandV2                                 |
 # | lfp_artifact              | sg.lfp.v1.LFPArtifactDetection                      |
+# | lfp_artifact_v2           | sg.lfp.v2.LFPArtifactDetection                      |
 # | spikesorting_artifact_v0  | sg.spikesorting.ArtifactDetection                   |
 # | spikesorting_artifact_v1  | sg.spikesorting.v1.ArtifactDetection                |
 # | spikesorting_recording_v0 | sg.spikesorting.SpikeSortingRecording               |

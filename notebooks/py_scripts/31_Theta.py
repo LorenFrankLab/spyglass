@@ -13,6 +13,9 @@
 # ---
 
 # # Theta phase and power
+#
+# _This notebook uses version 1 of the LFP pipeline. For theta phase and power with
+# version 2, see the [LFP V2](./33_LFP_V2.ipynb) notebook._
 
 # ## Overview
 #

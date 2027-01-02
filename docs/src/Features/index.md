@@ -7,6 +7,8 @@ Spyglass.
     analysis NWB files.
 - [Export](./Export.md) - How to export an analysis.
 - [FigURL](./FigURL.md) - How to use FigURL to share figures.
+- [LFP](./LFP.md) - Version 2 of the LFP pipeline: what changed since version 1,
+    and its limits.
 - [Merge Tables](./Merge.md) - Tables for pipeline versioning
 - [Mixin](./Mixin.md) - Spyglass-specific functionalities to DataJoint tables,
     including fetching NWB files, long-distance restrictions, and permission
