@@ -268,10 +268,10 @@ store, if one of them has it.
 
 ### Ripples
 
-Version 2 bands cannot be used for ripple detection yet. Version 1 bands
-(`LFPBandV1`) made from an `LFPV2` are not supported either. For ripples, make
-both the LFP and the band with version 1. Version 1 therefore stays installable
-until ripple detection can use version 2 bands. This is an exception to the
+Version 2 bands cannot be used for ripple detection yet, and version 1 bands
+(`LFPBandV1`) cannot be made from an `LFPV2`. For ripples, make both the LFP and
+the band with version 1. Version 1 therefore stays installable until ripple
+detection can use version 2 bands. This is an exception to the
 [version support policy](./Merge.md#version-support-policy).
 
 Version 1 can make false ripples beside a gap in the raw data. In 14 animals, it

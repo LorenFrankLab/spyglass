@@ -1036,3 +1036,20 @@ def test_rate_is_not_rounded(ingest_recording, make_band_key, populate_band):
     )
     stored = row.fetch1("lfp_band_sampling_rate")
     assert stored == pytest.approx(rate / 10, abs=1e-4)
+
+
+def test_version_1_band_refuses_a_version_2_lfp(waves, make_lfp):
+    """Otherwise it would ask for a filter that cannot be added."""
+    from spyglass.lfp.analysis.v1.lfp_band import LFPBandSelection
+
+    merge_id, _ = make_lfp("LFPV2", waves.name, "read", waves.electrodes)
+    with pytest.raises(ValueError, match="LFPBandV2"):
+        LFPBandSelection().set_lfp_band_electrodes(
+            nwb_file_name=waves.name,
+            lfp_merge_id=merge_id,
+            electrode_list=waves.electrodes[:1],
+            filter_name="any",
+            interval_list_name="raw data valid times",
+            reference_electrode_list=[-1],
+            lfp_band_sampling_rate=1000,
+        )
