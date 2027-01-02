@@ -53,6 +53,32 @@ def test_lfp_band_compute_signal(lfp_band_v1):
     ), "LFPBand hilbert signal off."
 
 
+@pytest.mark.parametrize(
+    "electrode_list", [None, [0, 3, 7], [7, 0, 3], [3, 0], [7]]
+)
+def test_lfp_band_signal_has_the_right_label(
+    lfp_band_v1, monkeypatch, electrode_list
+):
+    """Each column is its own electrode, in the order asked for."""
+    amplitudes = {0: 200, 3: 300, 7: 500}
+    times = np.arange(1000) / 1000
+    wave = np.sin(2 * np.pi * 8 * times)
+    series = SimpleNamespace(
+        electrodes=SimpleNamespace(data=np.array(list(amplitudes))),
+        data=np.outer(wave, list(amplitudes.values())),
+        timestamps=times,
+    )
+    monkeypatch.setattr(
+        type(lfp_band_v1), "fetch_nwb", lambda self: [{"lfp_band": series}]
+    )
+    power = lfp_band_v1.compute_signal_power(electrode_list)
+    expected = electrode_list or list(amplitudes)
+    assert list(power.columns) == [f"electrode {e}" for e in expected]
+    np.testing.assert_allclose(
+        power.iloc[500], [amplitudes[e] ** 2 for e in expected], rtol=1e-6
+    )
+
+
 def test_lfp_band_compute_phase(lfp_band_v1):
     phase_sum = lfp_band_v1.compute_signal_phase([0]).iloc[:, 0].sum()
     assert (

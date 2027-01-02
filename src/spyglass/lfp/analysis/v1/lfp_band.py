@@ -672,10 +672,13 @@ class LFPBandV1(SpyglassMixin, dj.Computed):
         analytic_signal_df = pd.DataFrame(
             hilbert(filtered_band.data[:, electrode_index], axis=0),
             index=pd.Index(filtered_band.timestamps, name="time"),
-            columns=[f"electrode {e}" for e in electrode_list],
+            columns=[
+                f"electrode {e}" for e in band_electrodes[electrode_index]
+            ],
         )
 
-        return analytic_signal_df
+        # The file has its own order, whichever order was asked for.
+        return analytic_signal_df[[f"electrode {e}" for e in electrode_list]]
 
     def compute_signal_phase(
         self, electrode_list: Optional[list[int]] = None
