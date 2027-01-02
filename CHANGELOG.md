@@ -163,6 +163,12 @@ rows = SpikeSortingOutput().get_sort_group_info(merge_keys).fetch(as_dict=True)
         Existing rows keep the old values; delete and repopulate them to update
         #1711
 
+- LFP
+
+    - `LFPBandV1` phase, power and analytic signal name each column after the
+        electrode it holds. Names were swapped when `electrode_list` was not in
+        the order of the file; recompute those results #1744
+
 - Position
 
     - Separate `DLCPosVideo`, `TrodesPosVideo`, and `PositionVideo` to tri-part
