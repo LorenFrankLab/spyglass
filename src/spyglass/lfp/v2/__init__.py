@@ -20,6 +20,38 @@ Each ``make_compute`` calls these in turn. They work on arrays, not on tables:
 The tables and the preflight share ``table_checks``, with checks and lookups,
 and ``stored_lfp``, which finds an LFP from any source of ``LFPOutput``.
 
-This file imports nothing: the merge table ``LFPOutput`` imports the tables in
-this package, so importing them here would create an import cycle.
+The tables and the functions of ``pipeline`` can be imported from here. They
+load on first use, because the merge table ``LFPOutput`` imports this package.
 """
+
+from importlib import import_module
+
+_MODULES = {
+    "LFPParams": "lfp",
+    "LFPSelection": "lfp",
+    "LFPV2": "lfp",
+    "LFPArtifactParams": "lfp_artifact",
+    "LFPArtifactSelection": "lfp_artifact",
+    "LFPArtifactDetection": "lfp_artifact",
+    "LFPBandElectrodeGroup": "lfp_band",
+    "LFPBandParams": "lfp_band",
+    "LFPBandSelection": "lfp_band",
+    "LFPBandV2": "lfp_band",
+    "describe_lfp_electrodes": "pipeline",
+    "find_lfp_results": "pipeline",
+    "initialize_lfp_v2_defaults": "pipeline",
+    "preflight_lfp_v2": "pipeline",
+    "run_lfp_v2": "pipeline",
+}
+
+__all__ = list(_MODULES)
+
+
+def __getattr__(name: str):
+    if name not in _MODULES:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getattr(import_module(f"{__name__}.{_MODULES[name]}"), name)
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})

@@ -20,7 +20,7 @@ Examples
 Once for each database, insert the shipped parameters.
 
 >>> from spyglass.lfp import LFPElectrodeGroup
->>> from spyglass.lfp.v2.pipeline import (
+>>> from spyglass.lfp.v2 import (
 ...     describe_lfp_electrodes,
 ...     initialize_lfp_v2_defaults,
 ...     preflight_lfp_v2,

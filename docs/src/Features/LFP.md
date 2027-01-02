@@ -22,10 +22,9 @@ where you say what you want, and a result table.
 
 `LFPV2` rows are also registered in `LFPOutput`. The electrodes of a band, and
 the reference of each, are in `LFPBandElectrodeGroup`. Some names are the same
-as in version 1, so check your imports: these tables are in the modules `lfp`,
-`lfp_artifact` and `lfp_band` of `spyglass.lfp.v2`.
+as in version 1, so check that you import these tables from `spyglass.lfp.v2`.
 
-`spyglass.lfp.v2.pipeline` has functions for everyday use:
+`spyglass.lfp.v2` also has functions for everyday use:
 
 | Function                     | What it does                                       |
 | ---------------------------- | -------------------------------------------------- |
@@ -225,7 +224,7 @@ left out for ripple, and shorter than 1 s for theta and the LFP.
 **Look at the artifacts that were removed.** The times are in seconds.
 
 ```python
-from spyglass.lfp.v2.lfp_artifact import LFPArtifactDetection
+from spyglass.lfp.v2 import LFPArtifactDetection
 
 artifacts = LFPArtifactDetection & run.artifact_key
 for start, stop in artifacts.fetch1("artifact_times")[:5]:

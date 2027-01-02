@@ -720,9 +720,10 @@ def test_import_first(lfp, dj_config):
     script = (
         "import datajoint as dj; "
         f"dj.config.load({dj_config!r}); "
+        "from spyglass.lfp.v2 import *; "
         "from spyglass.lfp import LFPOutput; "
-        "from spyglass.lfp.v2.lfp import LFPV2; "
-        "import spyglass.lfp.v2.lfp_band; "
+        "from spyglass.lfp.v2.lfp import LFPV2 as same; "
+        "assert LFPV2 is same and run_lfp_v2 and LFPBandV2; "
         "assert 'LFPV2' in LFPOutput().parts(camel_case=True)"
     )
     done = subprocess.run(

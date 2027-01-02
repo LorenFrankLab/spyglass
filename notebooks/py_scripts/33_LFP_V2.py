@@ -49,19 +49,17 @@ import pandas as pd
 
 from spyglass.common import IntervalList
 from spyglass.lfp import LFPElectrodeGroup, LFPOutput
-from spyglass.lfp.v2.lfp import LFPV2, LFPParams, LFPSelection
-from spyglass.lfp.v2.lfp_artifact import (
+from spyglass.lfp.v2 import (
     LFPArtifactDetection,
     LFPArtifactParams,
     LFPArtifactSelection,
-)
-from spyglass.lfp.v2.lfp_band import (
     LFPBandElectrodeGroup,
     LFPBandParams,
     LFPBandSelection,
     LFPBandV2,
-)
-from spyglass.lfp.v2.pipeline import (
+    LFPParams,
+    LFPSelection,
+    LFPV2,
     describe_lfp_electrodes,
     find_lfp_results,
     initialize_lfp_v2_defaults,
