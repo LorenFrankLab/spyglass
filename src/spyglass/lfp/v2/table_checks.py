@@ -366,7 +366,7 @@ def fetch_group_electrodes(group_key: Mapping) -> dict[int, bool]:
 
 
 def insert_valid_times(
-    nwb_file_name: str, prefix: str, valid_times: np.ndarray
+    nwb_file_name: str, pipeline: str, valid_times: np.ndarray
 ) -> dict:
     """Store the valid times of a result under a new name.
 
@@ -374,8 +374,8 @@ def insert_valid_times(
     ----------
     nwb_file_name : str
         Session of the result.
-    prefix : str
-        Start of the name, which says what the times are for.
+    pipeline : str
+        What the times are for. Also the start of the name.
     valid_times : np.ndarray, shape (n_valid, 2)
         In seconds.
 
@@ -388,10 +388,10 @@ def insert_valid_times(
     # stays behind when an earlier result is deleted.
     interval_key = {
         "nwb_file_name": nwb_file_name,
-        "interval_list_name": f"{prefix}_{uuid4()}",
+        "interval_list_name": f"{pipeline}_{uuid4()}",
     }
     IntervalList.insert1(
-        {**interval_key, "valid_times": valid_times, "pipeline": "lfp_v2"}
+        {**interval_key, "valid_times": valid_times, "pipeline": pipeline}
     )
     return interval_key
 

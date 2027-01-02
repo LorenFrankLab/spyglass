@@ -114,7 +114,8 @@ def test_raw_to_band(
 
     # The interval that others can use holds the same valid times.
     interval = (tables.intervals & row.fetch1()).fetch1()
-    assert interval["interval_list_name"].startswith("lfp_v2_band_")
+    assert interval["interval_list_name"].startswith("lfp_band_v2_")
+    assert interval["pipeline"] == "lfp_band_v2"
     assert interval["valid_times"].tolist() == band.attrs["valid_times"]
 
 

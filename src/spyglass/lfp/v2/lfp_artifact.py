@@ -192,7 +192,7 @@ class LFPArtifactDetection(SpyglassMixin, dj.Computed):
     ) -> None:
         """Insert the artifact-free times, the row and its electrodes."""
         interval_key = insert_valid_times(
-            key["nwb_file_name"], "lfp_v2_artifact", valid_times
+            key["nwb_file_name"], "lfp_artifact_v2", valid_times
         )
         self.insert1(
             {

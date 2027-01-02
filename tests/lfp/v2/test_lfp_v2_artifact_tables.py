@@ -358,8 +358,8 @@ def test_pulse_is_found(tables, waves, make_lfp, detect_in, source):
 
     # The interval is what is left of the valid times.
     interval = (tables.intervals & row.fetch1()).fetch1()
-    assert interval["interval_list_name"].startswith("lfp_v2_artifact_")
-    assert interval["pipeline"] == "lfp_v2"
+    assert interval["interval_list_name"].startswith("lfp_artifact_v2_")
+    assert interval["pipeline"] == "lfp_artifact_v2"
     free = interval["valid_times"]
     assert len(free) == len(artifacts) + 1
     np.testing.assert_allclose(free[:-1, 1], artifacts[:, 0] - 1e-3)

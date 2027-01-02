@@ -405,7 +405,7 @@ class LFPBandV2(SpyglassMixin, dj.Computed):
         """Insert the file, the valid times and the row."""
         self.analysis_table.add(key["nwb_file_name"], row["analysis_file_name"])
         interval_key = insert_valid_times(
-            key["nwb_file_name"], "lfp_v2_band", valid_times
+            key["nwb_file_name"], "lfp_band_v2", valid_times
         )
         self.insert1({**key, **interval_key, **row})
 
