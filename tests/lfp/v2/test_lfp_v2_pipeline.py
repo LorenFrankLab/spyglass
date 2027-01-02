@@ -118,6 +118,7 @@ def _stage_lines(summary):
 # ---------------------------------- The run ----------------------------------
 
 
+@pytest.mark.slow
 def test_run_and_repeat(pipeline, tables, session, count_rows):
     """A repeat gives the same ids and adds no row to any table."""
     call = dict(
@@ -1363,6 +1364,7 @@ def test_failure_keeps_a_selection_that_was_there(
 # ---------------------------------- Look up ----------------------------------
 
 
+@pytest.mark.slow
 def test_find_results_across_settings(
     pipeline,
     tables,
@@ -1466,6 +1468,7 @@ def test_describe_electrodes(pipeline, tables, session):
     assert "good" not in found.lfp_electrode_groups[11]
 
 
+@pytest.mark.slow
 def test_export_holds_one_session(
     pipeline, tables, session, second_session, add_target, exported_sessions
 ):

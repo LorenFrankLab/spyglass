@@ -12,6 +12,9 @@ from scipy.signal import oaconvolve, welch
 
 from tests.lfp.v2.simulated_session import RATE, simulate_session
 
+# Simulating and running the session takes about a minute.
+pytestmark = pytest.mark.slow
+
 START = 1000.0
 EDGES = {"ripple_150_250": (140, 150, 250, 260), "theta_5_11": (4, 5, 11, 12)}
 # How far the filter spreads a burst of muscle, in seconds.
