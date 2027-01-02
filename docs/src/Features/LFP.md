@@ -39,10 +39,11 @@ as in version 1, so check that you import these tables from `spyglass.lfp.v2`.
 Values from version 2 differ from those of version 1, even with the same filter
 frequencies. These are the reasons.
 
-**Microvolts.** Version 2 stores microvolts. Version 1 stores the numbers of the
-raw file (counts), as whole numbers if the raw data are. The two have the same
-size only if one raw count is 1 uV, which means that the `conversion` of the raw
-series is 1e-6.
+**Microvolts.** Version 2 stores microvolts, as 32-bit numbers. So its files are
+twice as large as those of version 1 if the raw data are 16-bit. Version 1
+stores the numbers of the raw file (counts), as whole numbers if the raw data
+are. The two have the same size only if one raw count is 1 uV, which means that
+the `conversion` of the raw series is 1e-6.
 
 **True sampling rate.** Version 2 measures the sampling rate from the raw data
 and designs the filter for it. It stores the output rate without rounding, so
@@ -101,9 +102,10 @@ do not warn about this, so look at the valid share in the summary.
 
 **Invalid samples are `NaN` when you load a band.** To see what was stored
 there, use `fetch1_dataframe(include_invalid=True)`. The file itself still holds
-the filtered straight lines, and so does what `fetch_nwb` returns. When you load
-an `LFPV2`, all samples are included, also those near gaps and ends. Its valid
-times are in `attrs["valid_times"]` of the dataframe.
+the filtered straight lines and a margin on each side of your interval, and so
+does what `fetch_nwb` returns. When you load an `LFPV2`, all samples are
+included, also those near gaps and ends. Its valid times are in
+`attrs["valid_times"]` of the dataframe.
 
 **Phase up to the edges of the interval.** `LFPBandV2` stores a margin of the
 band on each side of your interval. So phase and power are right up to its
@@ -136,7 +138,10 @@ at the lowest point of the wave.
 | `min_interval_len`                                           | `LFPBandParams.min_segment_s`. It applies after artifacts and margins are left out                    |
 | The list of times without artifacts, as `interval_list_name` | The name of the artifact parameters. Your target interval stays the one you chose                     |
 | `LFPBandV1`                                                  | `LFPBandV2`                                                                                           |
+| Dataframe columns numbered from 0                            | The electrode ids, so `df[4]` is electrode 4 and no longer the fifth one. Also from `LFPOutput`       |
 | Columns `electrode 0`, `electrode 1` in phase and power      | Columns `0`, `1`: the electrode ids                                                                   |
+| Names like `<interval> lfp band 1000Hz` in `IntervalList`    | A random name. Get it from the result with `fetch1("interval_list_name")`                             |
+| `filter_name`, `filter_sampling_rate` in a key               | `lfp_params_name`, `lfp_band_params_name`. DataJoint ignores the old names without an error           |
 | `RippleLFPSelection` and `RippleTimesV1`                     | No equivalent yet                                                                                     |
 
 ## Shipped parameters
@@ -153,7 +158,9 @@ that it "removes", less than 1% is left. Between the two, the filter falls off.
     output. **Use this one** unless you have a reason not to.
 - `v1_400_425_1khz`: keeps up to 400 Hz, removes from 425 Hz on, 1000 Hz output.
     Use it to compare with version 1, which has the same frequencies. Its filter
-    is four times as long, so it loses more data at gaps.
+    is four times as long, so it loses more data at gaps. To get the same sample
+    times as version 1, compare the whole recording. For a part of it, they can
+    be up to one output sample apart, so interpolate before you subtract.
 
 ### Artifacts
 
@@ -250,6 +257,31 @@ The filters were compared with version 1 on one epoch from each of 14 animals,
 and the artifact detection was run on the same epochs. The tables and
 `run_lfp_v2` were run on simulated recordings, a short test file and one real
 recording.
+
+### Only lowpass for the LFP, and only bandpass for bands
+
+`LFPParams` describes a lowpass filter, and `LFPBandParams` a bandpass filter
+with all four frequencies above 0. Version 1 takes any filter in
+`FirFilterParameters`, such as a highpass, a 60 Hz notch or a band from 0 to 4
+Hz. Use version 1 for those, or filter the dataframe of an `LFPV2` yourself.
+
+### Artifact times that you found yourself
+
+Version 2 only removes artifacts that it found itself. You cannot give it other
+times, such as those of stimulation pulses. You can leave them out of your
+target interval, but the filter still reads them, so leave out some time on each
+side too. How much depends on their size. For an artifact of 5 mV and 200 ms,
+this much of it is left:
+
+| Parameters       | Right beside it | After one edge margin | Nothing left after |
+| ---------------- | --------------- | --------------------- | ------------------ |
+| `theta_5_11`     | 1100 uV         | 66 uV                 | 2.7 s              |
+| `ripple_150_250` | 880 uV          | 35 uV                 | 0.27 s             |
+
+### References marked as bad
+
+An electrode marked as bad in `Electrode` cannot be a reference. Version 1
+accepts one.
 
 ### Timestamps that go backwards
 
