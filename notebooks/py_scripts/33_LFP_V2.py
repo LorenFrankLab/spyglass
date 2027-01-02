@@ -517,8 +517,8 @@ LFPBandV2 & band_key
 lfp_merge_id = band_key["lfp_merge_id"]
 LFPOutput & {"merge_id": lfp_merge_id}
 
-# `LFPOutput` also returns dataframes, but it numbers the columns from 0 instead
-# of naming the electrodes. Use `LFPV2` for the electrode ids.
+# `LFPOutput` returns the same dataframe as `LFPV2`. For an LFP of version 1, it
+# numbers the columns from 0 and returns counts of the raw data.
 #
 
 (LFPOutput & {"merge_id": lfp_merge_id}).fetch1_dataframe().head()

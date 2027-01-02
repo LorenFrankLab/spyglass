@@ -322,10 +322,8 @@ def test_populate_test_recording(
         output = lfp.LFPOutput & part.fetch1("KEY")
         assert output.fetch1("source") == "LFPV2"
         merged = output.fetch1_dataframe()
-        assert list(merged.columns) == [0, 1]
-        assert merged.attrs["unit"] == "uV"
-        np.testing.assert_array_equal(merged, df)
-        np.testing.assert_array_equal(merged.index, df.index)
+        pd.testing.assert_frame_equal(merged, df)
+        assert merged.attrs == df.attrs
     finally:
         (tables.group & key).delete(safemode=False)
         (tables.intervals & interval).delete(safemode=False)

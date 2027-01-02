@@ -91,14 +91,17 @@ class LFPOutput(_Merge, SpyglassMixin):
         Returns
         -------
         pd.DataFrame, shape (n_time, n_electrodes)
-            LFP indexed by time in seconds, with columns numbered from 0 in the
-            order of the file. Values are as stored: microvolts for ``LFPV2``
-            rows, but the counts of the raw data for ``LFPV1`` rows.
-            ``LFPV2.fetch1_dataframe`` names the columns by electrode.
-            ``attrs["unit"]`` is "uV" for ``LFPV2`` rows and missing for others.
+            LFP indexed by time in seconds. For ``LFPV2`` rows, what
+            ``LFPV2.fetch1_dataframe`` returns: microvolts, with a column for
+            each electrode id. For other rows, the values as stored, which are
+            counts of the raw data for ``LFPV1``, with columns numbered from 0
+            in the order of the file.
         """
-        # Note: `proj` below facilitates operator syntax eg Table & restrict
         _ = self.ensure_single_entry()
+        if self.fetch1("source") == "LFPV2":
+            part = self.LFPV2 & self.fetch1("KEY")
+            return (LFPV2 & part.fetch1()).fetch1_dataframe()
+        # Note: `proj` below facilitates operator syntax eg Table & restrict
         try:
             nwb_lfp = self.fetch_nwb(self.proj())[0]
             lfp = pd.DataFrame(
@@ -108,6 +111,4 @@ class LFPOutput(_Merge, SpyglassMixin):
         finally:
             # Same projection the fetch used, or release misses the sources
             self.close_nwb(self.proj())
-        if self.fetch1("source") == "LFPV2":
-            lfp.attrs["unit"] = "uV"
         return lfp
